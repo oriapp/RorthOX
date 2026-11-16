@@ -140,14 +140,14 @@ wait_open() {
     return 1
 }
 
-# wait_line <text> <seconds>: until a screen line is <text>, or "> " and <text> (the shell's prompt
-# can land in front of a program's line). The typed command line never matches.
+# wait_line <text> <seconds>: until a screen line is <text> once the shell's prompt is taken out
+# (has_row). The typed command line never matches.
 wait_line() {
     local text="$1" deadline=$((SECONDS + $2))
     while ((SECONDS < deadline)); do
         qemu_running || { echo "  QEMU is not running, stopped waiting for \"$text\""; return 1; }
         screen_snapshot
-        if awk -v t="$text" '$0 == t || $0 == "> " t { found = 1 } END { exit !found }' "$Q_OUT/screen.txt"; then
+        if has_row "$Q_OUT/screen.txt" "$text"; then
             echo "  \"$text\" on screen after ${SECONDS} s"
             return 0
         fi
@@ -233,10 +233,14 @@ if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
 fi
 qemu_stop || true
 cp "$Q_OUT/debugcon.log" "$OUT/debugcon-boot1.log" 2> /dev/null || true
+# Program lines are checked without the shell's prompt (rows_without_prompt).
+rows() { if [ -f "$1" ]; then rows_without_prompt "$1" > "$2"; else : > "$2"; fi; }
+rows "$OUT/screen-copy.txt" "$OUT/rows-copy.txt"
+rows "$OUT/boot1/screen.txt" "$OUT/rows-boot1.txt"
 
 check "boot 1: shell started"                         "$OUT/boot1-banner.txt"   "banner" line
 check "write: create, write, append, seek, read, truncate, copy" "$OUT/screen-write.txt" "filetest: write PASS"
-check "copy.elf (written by filetest) runs"           "$OUT/screen-copy.txt"    "copied1" line
+check "copy.elf (written by filetest) runs"           "$OUT/rows-copy.txt"      "copied1" line
 check "errors: handles, paths, pointers, operands, 17th open" "$OUT/screen-errors.txt" "filetest: errors PASS"
 check "parent: handle not valid in the child"         "$OUT/screen-parent.txt"  "filetest: child PASS"
 check "parent: handle still valid in the parent"      "$OUT/screen-parent.txt"  "filetest: parent PASS"
@@ -247,7 +251,7 @@ grep -c '^open=16$' "$OUT/open-files.txt" > "$OUT/held.txt" || true
 grep -c '^open=0$' "$OUT/open-files.txt" > "$OUT/released.txt" || true
 check "16 open files while hold and crash run"        "$OUT/held.txt"           "2" line
 check "all released after exit and after #UD"         "$OUT/released.txt"       "3" line
-check "the shell still runs programs afterwards"      "$OUT/boot1/screen.txt"   "after1" line
+check "the shell still runs programs afterwards"      "$OUT/rows-boot1.txt"     "after1" line
 check "no kernel panic (boot 1)"                      "$OUT/boot1/debugcon.log" "PANIC" absent
 
 # From outside: mtools, the FAT, fsck.fat.
@@ -305,8 +309,9 @@ if [ -f "$OUT/screen-write.txt" ] && grep -qF "filetest: write PASS" "$OUT/scree
     fi
     qemu_stop || true
 fi
+rows "$OUT/screen-copy2.txt" "$OUT/rows-copy2.txt"
 check "boot 2: everything reads back after a reboot"  "$OUT/screen-verify.txt" "filetest: verify PASS"
-check "boot 2: copy.elf still runs"                   "$OUT/screen-copy2.txt"  "copied2" line
+check "boot 2: copy.elf still runs"                   "$OUT/rows-copy2.txt"    "copied2" line
 check "no kernel panic (boot 2)"                      "$OUT/boot2/debugcon.log" "PANIC" absent
 
 [ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"

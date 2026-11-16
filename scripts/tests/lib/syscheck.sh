@@ -24,16 +24,24 @@ wait_exits() {
     check "$2 the same shell task, process and id" "$1/state-exits.txt" "PASS exits_same_shell" line
     grep -qx "PASS exits_task_count" "$1/state-exits.txt" 2> /dev/null && ! grep -q '^FAIL' "$1/state-exits.txt"
 }
-# wait_recovery: until one snapshot shows the recovery run itself: "Blank loaded", the argv line
-# "recovery" (the echoed "blank.elf recovery" doesn't match) and an exit below it. Counting exit
-# rows is not enough: while the tty scrolls, one row can show up twice for a moment.
+# recovery_ran <screen>: the recovery run itself, four rows in a row once the shell's prompt is
+# taken out (rows_without_prompt): "Blank loaded", the argv lines "blank.elf" and "recovery" and
+# its exit. The typed "blank.elf recovery" isn't one of them.
+recovery_ran() {
+    rows_without_prompt "$1" | awk '{ row[NR] = $0 } END {
+        for (i = 1; i + 3 <= NR; i++)
+            if (row[i] == "Blank loaded" && row[i + 1] == "blank.elf" && row[i + 2] == "recovery" &&
+                row[i + 3] == "Process was terminated") exit 0
+        exit 1 }'
+}
+# wait_recovery: until one snapshot shows the recovery run (recovery_ran). Counting exit rows is not
+# enough: while the tty scrolls, one row can show up twice for a moment.
 wait_recovery() {
     local deadline=$((SECONDS + 15))
     while ((SECONDS < deadline)); do
         qemu_running || return 1
         screen_snapshot
-        if grep -qF 'Blank loaded' "$Q_OUT/screen.txt" &&
-            awk '$0 == "recovery" { r = 1 } r && /Process was terminated/ { f = 1 } END { exit !f }' "$Q_OUT/screen.txt"; then
+        if recovery_ran "$Q_OUT/screen.txt"; then
             return 0
         fi
         sleep 0.2
@@ -96,7 +104,8 @@ run_syscheck() {
     # A fresh positive control proves the shell/keyboard survived, not just the caller.
     type_line 'blank.elf recovery'
     wait_recovery || return 1
-    check "$mode recovery argument" "$out/screen.txt" 'recovery' line
+    rows_without_prompt "$out/screen.txt" > "$out/screen-rows.txt"
+    check "$mode recovery argument" "$out/screen-rows.txt" 'recovery' line
     check "$mode recovery program" "$out/screen.txt" 'Blank loaded'
     qemu_stop
 }

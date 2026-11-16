@@ -51,6 +51,19 @@ vga_to_text() {
         sed 's/ *$//'
 }
 
+# rows_without_prompt <screen>: the rows with the shell's prompt taken out. The shell prints "> "
+# as soon as it has started a program, so the prompt can land anywhere in that program's output:
+# in front of a row, inside it (printf writes a character at a time) or at its end (">", as the
+# trailing blank is stripped). One prompt at most lands in a row, and a typed command line like
+# "blank.elf after" never becomes the program's own line "after".
+rows_without_prompt() {
+    awk '{ if (!sub(/> /, "")) sub(/>$/, "") } 1' "$1"
+}
+# has_row <screen> <text>: one of those rows is <text>.
+has_row() {
+    awk -v t="$2" '{ if (!sub(/> /, "")) sub(/>$/, "") } $0 == t { f = 1 } END { exit !f }' "$1"
+}
+
 # The accelerator is chosen once: by the runner before any test starts, else here before this test's
 # first QEMU. Exits 2 if RORTHOX_ACCEL=kvm and KVM doesn't work.
 qemu_accel() {
