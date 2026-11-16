@@ -16,11 +16,12 @@
 # shell (the loader finds and runs the new file), errors (bad handles, paths, pointers and stack
 # operands, wrong modes, 17th open, read-only file, directory), parent/child (a handle number is
 # only valid in the process that opened it; the parent stops waiting once the child has created
-# CHILD.TXT, so the child can still be printing after the parent ended: the test waits until each
-# one's last line is followed by "Process was terminated"), nospace (until -ENOSPC), fullroot
-# (until -ENOSPC), hold and crash (16 handles open at exit and at a #UD). The kernel's global
-# descriptor table (file_descriptors, from build/kernel.map) is read with the QEMU monitor: 16
-# entries while a program holds its handles, none after it ended, by exit or by the fault.
+# CHILD.TXT, so the child can still be printing after the parent ended: the test waits for each
+# one's last line and until the kernel's process slots hold only the shell), nospace (until
+# -ENOSPC), fullroot (until -ENOSPC), hold and crash (16 handles open at exit and at a #UD). The
+# kernel's global descriptor table (file_descriptors, from build/kernel.map) is read with the QEMU
+# monitor: 16 entries while a program holds its handles, none after it ended, by exit or by the
+# fault.
 #
 # After boot 1: mdir/mtype show every file with the expected bytes, both FATs are the same, every
 # cluster up to the last usable one is taken and the partial cluster after it is not, the root is
@@ -127,6 +128,17 @@ open_files() {
     wait_file "$Q_OUT/fd.bin" 2048 || { echo -1; return; }
     od -An -v -tx4 -w4 "$Q_OUT/fd.bin" | awk '$1 != "00000000" { n++ } END { print n + 0 }'
 }
+# The kernel's process slots (processes, static in process.c): how many are in use. A slot is
+# cleared while the program ends, before the kernel returns to ring 3, where keys are taken.
+. ./scripts/tests/lib/kernel-symbols.sh
+kernel_symbols_or_stop "$OUT" file-syscalls || exit 1
+process_slots() {
+    local size=$((0x$MAX_PROCESSES * 4))
+    rm -f "$Q_OUT/processes.bin"
+    qemu_cmd "pmemsave 0x$SYM_PROCESSES $size \"$Q_OUT/processes.bin\""
+    wait_file "$Q_OUT/processes.bin" "$size" || { echo -1; return; }
+    od -An -v -tx4 -w4 "$Q_OUT/processes.bin" | awk '$1 != "00000000" { n++ } END { print n + 0 }'
+}
 # wait_open <n> <seconds>: until the table holds n open files (it changes while a program ends).
 wait_open() {
     local deadline=$((SECONDS + $2)) n=-1
@@ -172,8 +184,10 @@ step() {
     return 1
 }
 # ended <tag> <mode>...: until one screen shows, for each mode, the row "filetest: end <mode>"
-# right above a row "Process was terminated" (either may start with the shell's "> "): every one
-# of those programs has printed its last line and ended. Keeps that screen as screen-<tag>.txt.
+# (has_row), and then the kernel's process slots hold only the shell:
+# every one of those programs has printed its last line and ended, so the next keys go to the
+# shell. Its exit row isn't enough: the other program can print between a program's last line
+# and its exit. Keeps that screen as screen-<tag>.txt.
 ended() {
     local tag="$1" deadline=$((SECONDS + RUN_TIMEOUT)) m all
     shift
@@ -183,11 +197,9 @@ ended() {
         screen_snapshot
         all=1
         for m in "$@"; do
-            awk -v t="filetest: end $m" '{ sub(/^> /, "") }
-                prev == t && $0 == "Process was terminated" { found = 1 }
-                { prev = $0 } END { exit !found }' "$Q_OUT/screen.txt" || { all=0; break; }
+            has_row "$Q_OUT/screen.txt" "filetest: end $m" || { all=0; break; }
         done
-        if [ "$all" = 1 ]; then
+        if [ "$all" = 1 ] && [ "$(process_slots)" = 1 ]; then
             echo "  filetest $* ended after ${SECONDS} s"
             cp "$Q_OUT/screen.txt" "$OUT/screen-$tag.txt"
             return 0

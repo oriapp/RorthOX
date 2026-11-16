@@ -53,11 +53,45 @@ int bad_stack(int command, unsigned int sp);
 static char *buf;
 static char *mode;
 
+// Each line goes to the screen in one print call. printf writes one character per syscall, so
+// in parent/child mode the other program's output could land inside a line.
+static char line[160];
+static int line_length;
+
+static void add(const char *s)
+{
+    while (*s && line_length < (int)sizeof(line) - 2)
+    {
+        line[line_length++] = *s++;
+    }
+}
+
+static void put_line(void)
+{
+    line[line_length++] = '\n';
+    line[line_length] = 0;
+    print(line);
+    line_length = 0;
+}
+
+static void say(const char *what, const char *more)
+{
+    add("filetest: ");
+    add(what);
+    add(more);
+    put_line();
+}
+
 static int fail(const char *what, int value)
 {
-    printf("filetest: %s FAIL ", mode);
-    print(what);
-    printf(" (%i)\n", value);
+    add("filetest: ");
+    add(mode);
+    add(" FAIL ");
+    add(what);
+    add(" (");
+    add(itoa(value));
+    add(")");
+    put_line();
     return 1;
 }
 
@@ -223,7 +257,10 @@ static int write_mode(void)
     CHECK(fd == 1, "create in SUB", fd);
     CHECK(rorthox_write(fd, "note\n", 5) == 5, "note write", 0);
     CHECK(rorthox_close(fd) == 0, "close", 0);
-    printf("filetest: write copied %i bytes\n", total);
+    add("filetest: write copied ");
+    add(itoa(total));
+    add(" bytes");
+    put_line();
     return 0;
 }
 
@@ -474,7 +511,7 @@ static int nospace_mode(void)
     fd = rorthox_open("0:/SCRATCH.TXT", RORTHOX_FILE_APPEND);
     CHECK(fd == 1 && rorthox_write(fd, "+more", 5) == 5, "write into a cluster the file has", 0);
     CHECK(rorthox_close(fd) == 0, "close", 0);
-    printf("filetest: nospace bytes %i\n", total);
+    say("nospace bytes ", itoa(total));
     return 0;
 }
 
@@ -500,7 +537,7 @@ static int fullroot_mode(void)
     fd = rorthox_open("0:/SCRATCH.TXT", RORTHOX_FILE_APPEND);
     CHECK(fd == 1 && rorthox_write(fd, "+root", 5) == 5, "write to a file in a full root", 0);
     CHECK(rorthox_close(fd) == 0, "close", 0);
-    printf("filetest: fullroot created %i\n", created);
+    say("fullroot created ", itoa(created));
     return 0;
 }
 
@@ -628,8 +665,8 @@ int main(int argc, char **argv)
     else fail("unknown mode", 0);
     if (!res)
     {
-        printf("filetest: %s PASS\n", mode);
+        say(mode, " PASS");
     }
-    printf("filetest: end %s\n", mode);
+    say("end ", mode);
     return res;
 }
