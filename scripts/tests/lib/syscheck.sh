@@ -67,7 +67,9 @@ run_syscheck() {
     SYSCHECK_SOCK="$SYSCHECK_GDB/gdb-$mode"
     QEMU_FLAGS="$flags -gdb unix:$SYSCHECK_SOCK,server=on,wait=off" qemu_start "$IMAGE" "$out"
     rm -f "$out"/state-*.txt "$out"/state-*.txt.log "$out/shell.txt"
-    wait_screen "$RORTHOX_NAME v$RORTHOX_VERSION" 20 || return 1
+    # Under a loaded host the boot can take far longer than the usual 1-3 s (the kernel reads
+    # shell.elf from the disk), so the bound is the 60 s the other boot waits use.
+    wait_screen "$RORTHOX_NAME v$RORTHOX_VERSION" "${BOOT_TIMEOUT:-60}" || return 1
     guest_state "$SYSCHECK_SOCK" "$out/state-boot.txt" boot owner=first save="$out/shell.txt" || return 1
     type_line "syscheck.elf $mode"
     wait_screen "syscheck: armed" 20 || return 1
