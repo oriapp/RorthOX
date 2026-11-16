@@ -431,8 +431,8 @@ build/config/image-files.sha256: image_files_check
 ./build/disk/streamer.o: ./kernel/disk/streamer.c
 		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/streamer.c -o ./build/disk/streamer.o
 
-./build/fs/fat/fat16.o: ./kernel/fs/fat/fat16.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs -I ./kernel/fat $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/fat/fat16.c -o ./build/fs/fat/fat16.o
+./build/fs/fat/fat16.o: ./kernel/fs/fat/fat16.c Makefile
+	i686-elf-gcc $(INCLUDES) -I ./kernel/fs -I ./kernel/fat $(KERNEL_FLAGS) -Os -std=gnu99 -c ./kernel/fs/fat/fat16.c -o ./build/fs/fat/fat16.o
 
 ./build/fs/fat/vfat.o: ./kernel/fs/fat/vfat.c
 	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/fat/vfat.c -o ./build/fs/fat/vfat.o
