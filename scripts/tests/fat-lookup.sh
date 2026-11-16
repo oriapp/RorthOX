@@ -23,10 +23,12 @@
 # has ended, the shell is the same task and gets the keys again. bin/os.bin must not change.
 #
 # Needs python3. Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=60   STATE_TIMEOUT=20 (for each rendezvous)
+#      HOST_OPT=-O0 (the host check's optimization)   HOST_ONLY=1 (stop after the host check)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 STATE_TIMEOUT="${STATE_TIMEOUT:-20}"
@@ -123,7 +125,7 @@ check "fixture: last.bin reads back unchanged"                   "$OUT/fixture.t
 
 echo "fat-lookup: host check of lookup and seek"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=diskstreamer_seek \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=diskstreamer_seek \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/fat-lookup.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
@@ -143,6 +145,12 @@ fi
 echo "exit=$host_status" > "$OUT/host-status.txt"
 check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
 check "host check: every lookup and seek case passed" "$OUT/host-check.log" "fat-lookup host check: 0 of 10 cases failed" line
+# HOST_ONLY=1: stop after the host check (scripts/tests/fat-size.sh runs it that way at -Os).
+if [ "${HOST_ONLY:-0}" != 0 ]; then
+    [ "$failures" -eq 0 ] || { echo "fat-lookup: $failures check(s) failed" >&2; exit 1; }
+    echo "fat-lookup: host checks passed"
+    exit 0
+fi
 
 echo "fat-lookup: kernel symbols"
 guest_state_setup "$OUT"

@@ -18,10 +18,12 @@
 # read whole files through the same code. bin/os.bin must not change.
 #
 # Env: HOST_CC=cc
+#      HOST_OPT=-O0 (the host check's optimization)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 . ./scripts/qemu-lib.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/file-read
@@ -70,7 +72,7 @@ check "fixture: pat.bin's chain was moved"      "$OUT/fixture.txt" "pat.bin chai
 
 echo "file-read: host check of fread"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/file-read.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \

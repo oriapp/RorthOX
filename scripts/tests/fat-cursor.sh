@@ -23,10 +23,12 @@
 #
 # The image with FRAG.BIN and the one after the rewrite must pass fsck.fat -n (scripts/tests/lib/
 # fsck-fat.sh). Built with AddressSanitizer. Env: HOST_CC=cc   FSCK_FAT=fsck.fat
+#      HOST_OPT=-O0 (the host check's optimization)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 FSCK_FAT="${FSCK_FAT:-fsck.fat}"
 . ./scripts/qemu-lib.sh   # only for check() and finish()
 . ./scripts/tests/lib/fsck-fat.sh
@@ -39,7 +41,7 @@ rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.img "$OUT"/*.log
 
 echo "fat-cursor: host check of the read cursors"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/fat-cursor.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \

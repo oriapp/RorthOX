@@ -16,10 +16,12 @@
 # bin/os.bin must not change.
 #
 # Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=60
+#      HOST_OPT=-O0 (the host check's optimization)   HOST_ONLY=1 (stop after the host check)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 . ./scripts/qemu-lib.sh
@@ -87,7 +89,7 @@ check "fixture: fatchain.elf data reaches cluster 3"     "$OUT/fixture.txt" "fat
 
 echo "fat-chain: host check of multi-cluster reads"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/fat-chain.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
@@ -107,6 +109,12 @@ fi
 echo "exit=$host_status" > "$OUT/host-status.txt"
 check "host check built and exited with status 0"         "$OUT/host-status.txt" "exit=0" line
 check "host check: every file read back through the FAT"  "$OUT/host-check.log"  "fat-chain host check: 0 of 3 files failed" line
+# HOST_ONLY=1: stop after the host check (scripts/tests/fat-size.sh runs it that way at -Os).
+if [ "${HOST_ONLY:-0}" != 0 ]; then
+    [ "$failures" -eq 0 ] || { echo "fat-chain: $failures check(s) failed" >&2; exit 1; }
+    echo "fat-chain: host checks passed"
+    exit 0
+fi
 
 qemu_start "$OUT/fat-chain.bin" "$OUT"
 if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then

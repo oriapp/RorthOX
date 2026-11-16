@@ -18,10 +18,12 @@
 # bin/os.bin must not change.
 #
 # Env: HOST_CC=cc
+#      HOST_OPT=-O0 (the host check's optimization)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-entry
 FATIMG="python3 -B scripts/tests/lib/fatimg.py"
 mkdir -p "$OUT"
@@ -54,7 +56,7 @@ echo "  pair.bin $pair_chain, four.bin $four_chain"
 echo "fat-entry: host check of FAT16 entry values"
 host_status="not built"
 rm -f "$OUT/host-check.log"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/fat-entry.c kernel/fs/fat/vfat.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/disk/streamer.c \

@@ -24,10 +24,12 @@
 # and the same task. bin/os.bin must not change.
 #
 # Needs python3. Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=60   STATE_TIMEOUT=20 (for each rendezvous)
+#      HOST_OPT=-O0 (the host check's optimization)   HOST_ONLY=1 (stop after the host check)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 STATE_TIMEOUT="${STATE_TIMEOUT:-20}"
@@ -80,7 +82,7 @@ check "fixture: bad lies past the end of the image"           "$OUT/fixture.txt"
 
 echo "fat-directory: host check of subdirectory loading"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=diskstreamer_seek \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=diskstreamer_seek \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/fat-directory.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
@@ -101,6 +103,12 @@ check "host check built and exited with status 0"                "$OUT/host-stat
 check "host check: every subdirectory case passed"               "$OUT/host-check.log"   "fat-directory host check: 0 of"
 check "host check: allocations inside the loader failed in turn" "$OUT/host-reached.txt" "allocations reached" line
 check "host check: reads of dir and dir/sub failed in turn"      "$OUT/host-reached.txt" "reads reached" line
+# HOST_ONLY=1: stop after the host check (scripts/tests/fat-size.sh runs it that way at -Os).
+if [ "${HOST_ONLY:-0}" != 0 ]; then
+    [ "$failures" -eq 0 ] || { echo "fat-directory: $failures check(s) failed" >&2; exit 1; }
+    echo "fat-directory: host checks passed"
+    exit 0
+fi
 
 echo "fat-directory: kernel symbols"
 guest_state_setup "$OUT"

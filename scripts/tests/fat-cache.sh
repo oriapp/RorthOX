@@ -21,10 +21,12 @@
 #     a difference (either copy changed behind the cache gives -EIO, a file write is refused).
 #
 # Built with AddressSanitizer. Env: HOST_CC=cc
+#      HOST_OPT=-O0 (the host check's optimization)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
 . ./scripts/qemu-lib.sh   # only for check() and finish()
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-cache
@@ -35,7 +37,7 @@ rm -f "$OUT"/host-* "$OUT"/*.txt
 
 echo "fat-cache: host check of the FAT sector cache"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
+if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
         -I kernel -I build/config -I scripts/tests/host \
         scripts/tests/host/fat-cache.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
         kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
