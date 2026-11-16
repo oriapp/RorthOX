@@ -249,13 +249,55 @@ static void deep_path(char *out, int extra)
     out[n] = 0;
 }
 
+// Two 4096-byte allocations with b right after a. Every process and the kernel share one
+// first-fit heap, so two mallocs in a row need not be adjacent: the next free block can be a
+// one-block hole with someone's live allocation after it. Blocks passed over while searching
+// stay allocated (in held) until release_held(), so a later malloc can't take them back.
+#define HELD_MAX 64
+static char *held[HELD_MAX];
+static int held_count;
+
+static int adjacent_pair(char **a, char **b)
+{
+    char *x = malloc(4096);
+    while (x && held_count < HELD_MAX)
+    {
+        char *y = malloc(4096);
+        if (!y)
+        {
+            break;
+        }
+        if (y == x + 4096)
+        {
+            *a = x;
+            *b = y;
+            return 1;
+        }
+        held[held_count++] = x;
+        x = y;
+    }
+    if (x)
+    {
+        free(x);
+    }
+    return 0;
+}
+
+static void release_held(void)
+{
+    while (held_count > 0)
+    {
+        free(held[--held_count]);
+    }
+}
+
 // The word after a 4096-byte allocation, made unowned by freeing the allocation behind it. The
 // supervisor-only freed page keeps the given value, which an unchecked kernel read would see.
 static unsigned int edge(char **keep, unsigned int fill)
 {
-    char *a = malloc(4096);
-    char *b = malloc(4096);
-    if (!a || !b)
+    char *a;
+    char *b;
+    if (!adjacent_pair(&a, &b))
     {
         return 0;
     }
@@ -324,9 +366,17 @@ static int errors_mode(void)
     CHECK(deep > 0, "the 107-byte path", deep);
     CHECK(rorthox_read(deep, buf, 100) == 5 && same(buf, "keep\n", 5), "the deep file changed", 0);
     CHECK(rorthox_close(deep) == 0, "close", 0);
-    char *p = malloc(4096);
-    char *q = malloc(4096);
-    CHECK(p && q, "malloc", 0);
+    // The layout two mallocs in a row get wrong: a one-block hole (the lowest free block, as the
+    // heap is first fit) with a live allocation of this program right after it.
+    char *hole, *after;
+    CHECK(adjacent_pair(&hole, &after), "two adjacent allocations", 0);
+    free(hole);
+    // p and the unowned block q after it. r0 and r1 are allocated while q is still taken, so they
+    // can't be q; after free(q) only this program's own mallocs could take q, and "freed" (the
+    // one before the checks) is freed again.
+    char *p, *q, *r0, *r1;
+    CHECK(adjacent_pair(&p, &q), "two adjacent allocations", 0);
+    CHECK(adjacent_pair(&r0, &r1), "two adjacent allocations", 0);
     free(q);
     memcpy(p + 4096 - 12, "0:/KEEP.TXT", 12);
     int k = rorthox_open(p + 4096 - 12, RORTHOX_FILE_READ);
@@ -347,7 +397,8 @@ static int errors_mode(void)
     char *freed = malloc(4096);
     free(freed);
     memset(p, 'Z', 4096);
-    CHECK(rorthox_read(fd, p, 4097) == -EINVARG, "read past the end of an allocation", 0);
+    int got = rorthox_read(fd, p, 4097);
+    CHECK(got == -EINVARG, "read past the end of an allocation", got);
     CHECK(p[0] == 'Z' && p[4095] == 'Z', "a failed read wrote", 0);
     CHECK(rorthox_read(fd, (void *)"constant", 4) == -EINVARG, "read into read-only memory", 0);
     CHECK(rorthox_read(fd, (void *)0x100000, 4) == -EINVARG, "read into the kernel", 0);
@@ -358,11 +409,8 @@ static int errors_mode(void)
           rorthox_stat(fd, (void *)0x100000) == -EINVARG, "stat into bad memory", 0);
     CHECK(rorthox_stat(fd, &st) == 0 && st.filesize == 5, "stat", st.filesize);
     // A buffer may span two allocations (and the page edge between them).
-    char *r = malloc(4096);
-    CHECK(r == p + 4096, "two adjacent allocations", 0);
-    CHECK(rorthox_read(fd, r - 2, 5) == 5 && same(r - 2, "keep\n", 5), "read across two allocations", 0);
+    CHECK(rorthox_read(fd, r1 - 2, 5) == 5 && same(r1 - 2, "keep\n", 5), "read across two allocations", 0);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_SET) == 0, "seek", 0);
-    free(r);
     CHECK(rorthox_write(wfd, p, 4097) == -EINVARG, "write past the end of an allocation", 0);
     CHECK(rorthox_write(wfd, freed, 10) == -EINVARG && rorthox_write(wfd, (void *)0x100000, 1) == -EINVARG &&
           rorthox_write(wfd, 0, 1) == -EINVARG, "write from bad memory", 0);
@@ -398,6 +446,10 @@ static int errors_mode(void)
         CHECK(rorthox_close(i) == 0, "close of handle", i);
     }
     free(p);
+    free(r0);
+    free(r1);
+    free(after);
+    release_held();
     free(path);
     return 0;
 }
