@@ -20,7 +20,7 @@ SECTIONS
 
     .rodata : ALIGN(4096) /* Aligned to 4096 bytes */
     {
-        *(.rodata)
+        *(.rodata .rodata.*)
     }
 
     .data : ALIGN(4096) /* Aligned to 4096 bytes */
