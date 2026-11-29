@@ -198,6 +198,8 @@ cp -pr kernel "$R/"
 [ ! -d include ] || cp -pr include "$R/"
 cp -pr build/config "$R/build/"
 cp -p build/fs/fat/fat16.o build/fs/fat/fat16.d "$R/build/fs/fat/"
+# the object has to be newer than the copied sources, whatever the checkout order was
+touch "$R/build/fs/fat/fat16.o"
 mk -C "$R" -q ./build/fs/fat/fat16.o > "$OUT/rebuild-before.log" 2>&1 && record "fat16.o up to date before"
 sed '/-c \.\/kernel\/fs\/fat\/fat16\.c -o \.\/build\/fs\/fat\/fat16\.o$/ s/$/ -O1/' Makefile > "$R/Makefile"
 [ "$(grep -c -- '-o ./build/fs/fat/fat16.o -O1$' "$R/Makefile")" = 1 ] && record "recipe changed"
