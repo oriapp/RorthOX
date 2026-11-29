@@ -834,8 +834,10 @@ isolate every resource or protect against every kernel bug.
   rename; syscall 20 removes files only. Syscall 25 can grow subdirectories, but the root (511 file entries) is fixed-size and syscall 13 never
   grows a directory: a full one gives `-ENOSPC` there.
   Only the clusters that fit inside the real disk can be written (see [Disk image](#disk-image)), and every file,
-  even a 1-byte one, takes a whole 2 KiB cluster on the default image. There are no permissions: any program can write any file that
-  isn't marked read-only. Reads walk cluster chains with a cap at the volume's cluster count rather than detecting
+  even a 1-byte one, takes a whole 2 KiB cluster on the default image. There are no permissions: any program can write or remove any file that
+  isn't marked read-only (unless it is in a read-only directory or open).
+  Syscall 13 never reuses the slots of removed long-name records, so after many long-named files are removed, 25 can use that space and 13 cannot.
+  Removing a file frees its whole cluster chain without checking whether another entry shares those clusters (a crafted image can have that; truncating does the same). Reads walk cluster chains with a cap at the volume's cluster count rather than detecting
   loops, so a crafted image can still make them slow; file writes refuse looped or broken file chains.
 - **Filesystem speed.** The FAT code keeps one sector of the first FAT (256 entries) in memory and looks chain links
   up there, so following a chain reads a FAT sector from the disk once per run of links in that sector instead of once
