@@ -48,6 +48,8 @@ int rorthox_readdir(const char *path, uint32_t cursor, struct rorthox_dirent *ou
 int rorthox_open(const char *path, int mode);
 // ASCII long names, paths up to 259 characters; creation may grow a subdirectory.
 int rorthox_open_long(const char *path, int mode);
+// Removes a file (never a directory) by its short or ASCII long name; refused while it is open.
+int rorthox_unlink(const char *path);
 // Byte counts, at most 4096 per call. Larger requests may return short counts; loop to finish.
 int rorthox_read(int fd, void *buffer, unsigned int count);
 int rorthox_write(int fd, const void *buffer, unsigned int count);

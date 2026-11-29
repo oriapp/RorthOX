@@ -62,3 +62,20 @@ void *isr80h_command_open_long(struct interrupt_frame *frame)
     }
     return ERROR(process_open_file_policy(task->process, path, mode, FILE_OPEN_EXTENDED));
 }
+
+void *isr80h_command_unlink(struct interrupt_frame *frame)
+{
+    struct task *task = task_current();
+    uint32_t path_address = 0;
+    if (task_get_stack_item(task, 0, &path_address) < 0)
+    {
+        return ERROR(-EINVARG);
+    }
+    char path[RORTHOX_FS_PATH_MAX];
+    int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
+    if (res < 0)
+    {
+        return ERROR(res);
+    }
+    return ERROR(file_unlink(path));
+}

@@ -38,12 +38,12 @@ Everything in this list is checked by `make test` or was run in QEMU.
 - **Disk:** ATA PIO (LBA28) with polling and status checks: reads, writes (WRITE SECTORS), FLUSH CACHE, and IDENTIFY
   DEVICE to find out whether and how far the disk can be written.
 - **FAT16:** a path parser (`0:/dir/file`), a small VFS and a FAT16 driver with ASCII VFAT long names,
-  8.3 aliases, subdirectories and cluster chains. It can create files in existing directories, truncate them, overwrite them in place and append to them.
+  8.3 aliases, subdirectories and cluster chains. It can create files in existing directories, truncate them, overwrite them in place, append to them and remove them.
   Every change goes to the disk in a fixed order with a flush after each step (see
   [Writing files](#writing-files)), and both FAT copies are kept the same.
 - **Files from programs:** syscalls 13-18 open, read, write, seek, stat and close files. Each process has its own
   16 handles, which are closed when it exits or faults. Syscall 24 lists directories; 25 opens ASCII long names
-  and can grow subdirectories when creating files. A file written this way stays on the disk image and can be
+  and can grow subdirectories when creating files; 20 removes a file. A file written this way stays on the disk image and can be
   read back after a reboot, and a program copied this way can be run from the shell.
 - **Programs:** ELF32 executables up to 8 MiB per file by default (each load segment gets its own zeroed memory, mapped
   writable only when the segment is) and flat binaries up to 1 MiB, loaded at 0x400000 and run in ring 3 with their own
@@ -65,7 +65,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 22 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
+- **Syscalls:** 23 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
   from user memory goes through a checked copy: only memory the program owns and has mapped, so a bad pointer can't
   crash the kernel. The call fails instead and the program carries on. A file read or write checks the whole buffer
   before it touches the disk.
@@ -235,6 +235,7 @@ numbers are in `config.mk`, the handlers in `kernel/isr80h/`, the wrappers in `p
 | 17 | `rorthox_stat(fd, out)` | writes the file's size and flags (bit 0: read-only) into a `struct rorthox_file_stat` |
 | 18 | `rorthox_close(fd)` | closes a handle |
 | 19 | `rorthox_get_ticks()` | returns delivered timer ticks since boot as a `uint32_t`, with no arguments |
+| 20 | `rorthox_unlink(path)` | removes a file by its short or ASCII long name and frees its clusters; returns 0 |
 | 24 | `rorthox_readdir(path, cursor, out)` | returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success |
 | 25 | `rorthox_open_long(path, mode)` | opens an ASCII long name, returning a normal handle (1-16); creation may grow a subdirectory |
 
@@ -272,6 +273,12 @@ in `include/rorthox/status.h`. Errors come back as negative numbers.
   or an unterminated 260-byte path give `-EINVARG` even with all handles in use. Then a handle is reserved: the 17th
   open gives `-EMFILE` for either a valid or a malformed copied path. With a free handle, complete path syntax is
   checked before filesystem lookup. A failed open releases its reserved slot and never truncates on `-EMFILE`.
+- **Unlink (syscall 20)** takes the same paths as 25 and removes one file, by its long name or its 8.3 alias, with
+  its long-name records, and frees its clusters in both FATs. It refuses a directory or the root (`-EINVARG`), a
+  read-only file or a file in a read-only directory (`-ERDONLY`), and a file that is open through any handle of any
+  process, by either name (`-EISTKN`); the volume label is not a file (`-ENOENT`). A file whose long-name records
+  are damaged or not ASCII is `-EIO`. Error order: a bad pointer or an unterminated 260-byte path is `-EINVARG`, then
+  the path syntax (`.` and `..` are never names), then the lookup and the checks above, then the disk.
 - **Reads and writes** move at most 4096 bytes per call and can return less than asked for, so programs loop.
   The whole buffer the program passes is checked first: if any part of it isn't the program's own memory (or, for a
   read, isn't writable), the call fails with nothing transferred and the position unchanged. A count of 0 does
@@ -286,11 +293,11 @@ in `include/rorthox/status.h`. Errors come back as negative numbers.
 
 | Error | Value | When |
 |---|---|---|
-| `EIO` | -1 | disk error, broken or inconsistent FAT data, a path that goes through a file (`0:/OLD.BIN/X`), or writing after an earlier write error |
+| `EIO` | -1 | disk error, broken or inconsistent FAT data, a path that goes through a file (`0:/OLD.BIN/X`), unlink of a file with a damaged long name, or writing after an earlier write error |
 | `EINVARG` | -2 | bad path, mode, origin, pointer or count; a directory; a seek outside the file |
 | `ENOMEM` | -3 | the kernel heap is full |
-| `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25, or the disk can't be written |
-| `EISTKN` | -8 | the requested short alias is occupied by a volume label |
+| `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25, unlink of a read-only file or in a read-only directory, or the disk can't be written |
+| `EISTKN` | -8 | the requested short alias is occupied by a volume label, or unlink of a file that is open |
 | `ENOENT` | -10 | the file (for reading) or a parent directory doesn't exist |
 | `EBADF` | -11 | not an open handle of this process, or the wrong kind of handle |
 | `ENOSPC` | -12 | no free 2 KiB cluster left on the default image, a full directory through 13, a full fixed root, or directory growth past 2 MiB through 25 |
@@ -358,6 +365,13 @@ records, but never a live short entry whose long records have not been flushed. 
 complete name set on disk; the root still cannot grow. Syscall 13 keeps its existing short-name, no-growth policy.
 If a stop leaves orphan long records at the end of a directory, every later create in that directory fails with
 `-EIO` (syscall 13 included) until `fsck.fat` repairs the image.
+
+`rorthox_unlink` checks everything (name, attributes, open handles, both FATs, the whole chain) before it writes.
+Then it marks the short entry deleted (first byte 0xE5, flush), its long-name records (flush), and frees the chain
+in FAT 1 (flush) and FAT 2 (flush). Deleted slots are never set to 0, so entries behind them stay visible. A stop
+after the short entry leaves orphan long-name records and lost clusters; a stop after the long-name records, lost
+clusters; a stop between the two FATs, FAT copies that differ. In no case is the name still live with its clusters
+freed.
 
 There's no rollback and no journal. If a disk write or flush fails, or a FAT read fails after the call has already
 written data (an overwrite that goes on into its next cluster looks that cluster up in the FAT) or while it checks
@@ -815,8 +829,8 @@ isolate every resource or protect against every kernel bug.
   (syscall 11) and overwrite text that the kernel or another program printed.
 - **Program lookup.** The search list is fixed when the kernel is built. There's no current directory and no
   environment, so there's no `PATH` to change at run time.
-- **Filesystem.** Long names are ASCII only; there is no Unicode/OEM conversion. There is no mkdir, delete or
-  rename. Syscall 25 can grow subdirectories, but the root (511 file entries) is fixed-size and syscall 13 never
+- **Filesystem.** Long names are ASCII only; there is no Unicode/OEM conversion. There is no mkdir, rmdir or
+  rename; syscall 20 removes files only. Syscall 25 can grow subdirectories, but the root (511 file entries) is fixed-size and syscall 13 never
   grows a directory: a full one gives `-ENOSPC` there.
   Only the clusters that fit inside the real disk can be written (see [Disk image](#disk-image)), and every file,
   even a 1-byte one, takes a whole 2 KiB cluster on the default image. There are no permissions: any program can write any file that
@@ -855,7 +869,8 @@ isolate every resource or protect against every kernel bug.
   some of their results: the root of the default image holds 511 files (it held 64), a file takes a 2 KiB cluster
   (it took 64 KiB), so `-ENOSPC` comes in 2 KiB steps; syscall 13 never grows a directory, so a subdirectory holds
   62 short entries through 13 while 25 grows it; and 13 can open a file that 25 made through its 8.3 alias, but
-  it can't see or create long names. Images made with the earlier layout read as before.
+  it can't see or create long names. A file open through 13 (or 25) can't be removed: unlink gives `-EISTKN`
+  until the handle is closed. Images made with the earlier layout read as before.
 - **Crash safety.** Writes follow a fixed order (see [Writing files](#writing-files)), but there is no journal and
   no rollback: a crash or a device error can leave lost clusters, FAT copies that differ (then RorthOX refuses to
   write until the image is repaired), a file with more clusters than its size (it reads, but append and write
@@ -879,7 +894,8 @@ isolate every resource or protect against every kernel bug.
   crafted one, plus FAT-chain work). A creation then writes and flushes up to 21 long-name records and the short
   entry, and growing a directory adds at most two zero-filled clusters, each with its FAT entries written to both
   copies and flushed: one call can delay timer ticks and keys for as long as dozens of synchronous disk writes.
-  Truncating an existing file frees its old chain in the same call.
+  Truncating an existing file frees its old chain in the same call. Syscall 20 makes the same lookup, then writes
+  up to 21 directory slots and every FAT entry of the file's chain in both copies, with four flushes.
 - **One bad directory record.** The long-name lookup fails closed: a subdirectory record whose first cluster is
   outside the data area (a label, `.` and `..` are skipped) makes every lookup in that directory, by long name or by
   short alias, fail with `-EIO` until the image is repaired, and a listing fails when it reaches that record.

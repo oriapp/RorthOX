@@ -166,16 +166,83 @@ out:
     return failed;
 }
 
+// A file that must be gone: no open by either name finds it.
+static int absent(const char *path)
+{
+    return rorthox_open_long(path, RORTHOX_FILE_READ) == -ENOENT;
+}
+
+static int unlink_test(void)
+{
+    int fd = 0, failed = 1, res;
+    char unterminated[260], text[8] = {0};
+    char *span = 0;
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: unlink FAIL %s\n", label); goto out; } } while (0)
+    res = rorthox_unlink("0:/ROOT.TXT");
+    EXPECT(res == 0, "root file result");
+    EXPECT(absent("0:/ROOT.TXT") && rorthox_open("0:/ROOT.TXT", RORTHOX_FILE_READ) < 0, "root file gone");
+    EXPECT(rorthox_unlink("0:/ROOT.TXT") == -ENOENT, "second unlink");
+    EXPECT(rorthox_unlink("0:/d/NESTED.TXT") == 0 && absent("0:/d/NESTED.TXT"), "nested file");
+    EXPECT(rorthox_unlink("0:/d/Nested long name in d.txt") == 0 && absent("0:/d/Nested long name in d.txt") &&
+        absent("0:/d/NESTED~1.TXT"), "nested long name");
+    EXPECT(rorthox_unlink("0:/A long file name for unlink test.txt") == 0, "long name");
+    EXPECT(absent("0:/A long file name for unlink test.txt") && absent("0:/ALONGF~1.TXT"), "long name gone");
+    EXPECT(rorthox_unlink("0:/SECOND~1.TXT") == 0 && absent("0:/Second long name.txt"), "unlink by alias");
+    EXPECT(rorthox_unlink("0:/empty.txt") == 0 && absent("0:/EMPTY.TXT"), "empty file");
+    // The freed name can be used again.
+    fd = rorthox_open_long("0:/A long file name for unlink test.txt", RORTHOX_FILE_WRITE);
+    EXPECT(fd == 1 && rorthox_write(fd, "again", 5) == 5 && rorthox_close(fd) == 0, "name reused");
+    fd = 0;
+    EXPECT(rorthox_unlink("0:/RO.TXT") == -ERDONLY, "read-only file");
+    EXPECT(rorthox_unlink("0:/rodir/IN.TXT") == -ERDONLY, "read-only parent");
+    // Open through 13 (8.3) or 25 (long name), under either name: refused while open.
+    fd = rorthox_open("0:/BUSY.TXT", RORTHOX_FILE_READ);
+    EXPECT(fd == 1 && rorthox_unlink("0:/BUSY.TXT") == -EISTKN, "busy through 13");
+    EXPECT(rorthox_close(fd) == 0, "busy close");
+    fd = rorthox_open_long("0:/Busy long name.txt", RORTHOX_FILE_APPEND);
+    EXPECT(fd == 1 && rorthox_unlink("0:/BUSYLO~1.TXT") == -EISTKN &&
+        rorthox_unlink("0:/Busy long name.txt") == -EISTKN, "busy through 25, both names");
+    EXPECT(rorthox_close(fd) == 0, "busy long close");
+    fd = 0;
+    EXPECT(rorthox_unlink("0:/BUSY.TXT") == 0 && absent("0:/BUSY.TXT"), "busy file after close");
+    EXPECT(rorthox_unlink("0:/d") == -EINVARG && rorthox_unlink("0:/rodir") == -EINVARG, "directory refused");
+    EXPECT(rorthox_unlink("0:/missing.txt") == -ENOENT && rorthox_unlink("0:/nodir/x.txt") == -ENOENT, "missing");
+    EXPECT(rorthox_unlink("0:/RORTHOX") == -ENOENT && rorthox_unlink("0:/rorthox") == -ENOENT, "volume label");
+    EXPECT(rorthox_unlink("0:/") == -EINVARG && rorthox_unlink("0:/d/.") == -EINVARG &&
+        rorthox_unlink("0:/d/..") == -EINVARG && rorthox_unlink("0://x") == -EINVARG, "path syntax");
+    for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
+    EXPECT(rorthox_unlink(unterminated) == -EINVARG, "unterminated path");
+    EXPECT(rorthox_unlink(0) == -EINVARG && rorthox_unlink((char *)0x100000) == -EINVARG, "bad path pointers");
+    EXPECT(bad_stack(SYSCALL_UNLINK, 0x100000) == -EINVARG, "bad operand");
+    span = malloc(4097);
+    EXPECT(span, "allocation");
+    // Mapped padding is writable, but not owned for syscall copying.
+    for (int i = 0; i < 11; i++) span[4096 + i] = "0:/KEEP.TXT"[i];
+    EXPECT(rorthox_unlink(span + 4096) == -EINVARG, "partial path ownership");
+    fd = rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_READ);
+    EXPECT(fd == 1 && rorthox_read(fd, text, 4) == 4 && strncmp(text, "keep", 4) == 0, "refused calls left KEEP.TXT");
+    EXPECT(rorthox_close(fd) == 0, "keep close");
+    fd = 0;
+    failed = 0;
+out:
+    if (fd > 0) rorthox_close(fd);
+    if (span) free(span);
+    printf("fstest: unlink %s\n", failed ? "FAIL" : "PASS");
+#undef EXPECT
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strncmp(argv[1], "open-long", 10) == 0) return open_long_test();
+    if (argc == 2 && strncmp(argv[1], "unlink", 7) == 0) return unlink_test();
     if (argc == 3 && strncmp(argv[1], "bad", 4) == 0)
     {
         return bad_mode(argv[2]);
     }
     if (argc != 4 || strncmp(argv[1], "list", 5) != 0)
     {
-        printf("fstest: use list path expected-count, bad path or open-long\n");
+        printf("fstest: use list path expected-count, bad path, open-long or unlink\n");
         return 1;
     }
     int expected = 0;

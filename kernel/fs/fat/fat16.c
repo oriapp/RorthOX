@@ -187,6 +187,7 @@ static int fat16_read_bytes(struct disk *disk, void *private, void *out, uint32_
 static int fat16_write_bytes(struct disk *disk, void *private, const void *in, uint32_t count);
 static int fat16_seek_signed(void *private, int offset, FILE_SEEK_MODE whence);
 static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t index, struct rorthox_dirent *out);
+static int fat16_unlink(struct disk *disk, struct path_part *path);
 
 int fat16_resolve(struct disk *disk);
 void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode);
@@ -208,7 +209,8 @@ struct filesystem fat16_fs =
         .read_bytes = fat16_read_bytes,
         .write_bytes = fat16_write_bytes,
         .seek_signed = fat16_seek_signed,
-        .readdir = fat16_readdir
+        .readdir = fat16_readdir,
+        .unlink = fat16_unlink
     };
 
 struct filesystem *fat16_init()
@@ -980,6 +982,8 @@ struct fat_record
     int pos;
     int lfn_valid;
     int lfn_present;
+    int lfn_count;     // long-name slots right before the record, positions in lfn_pos
+    int lfn_pos[20];
     char name[256];
     char short_name[13];
 };
@@ -991,6 +995,7 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
     vfat_lfn_reset(&lfn);
     lfn.started = cursor->lfn_partial;
     cursor->lfn_partial = 0;
+    record->lfn_count = 0;
     for (;;)
     {
         int res = fat16_directory_next(cursor, &record->entry, &record->pos);
@@ -1010,17 +1015,24 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
         if (raw[0] == 0xE5)
         {
             vfat_lfn_reset(&lfn);
+            record->lfn_count = 0;
             continue;
         }
         if ((raw[11] & 0x3F) == 0x0F)
         {
             vfat_lfn_feed(&lfn, raw);
+            if (record->lfn_count < 20)
+            {
+                record->lfn_pos[record->lfn_count] = record->pos;
+            }
+            record->lfn_count++;
             continue;
         }
         if ((raw[11] & FAT_FILE_VOLUME_LABEL) || memcmp(raw, ".          ", 11) == 0 ||
             memcmp(raw, "..         ", 11) == 0)
         {
             vfat_lfn_reset(&lfn);
+            record->lfn_count = 0;
             continue;
         }
         if ((raw[11] & FAT_FILE_SUBDIRECTORY) &&
@@ -1037,7 +1049,7 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
 }
 
 static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path, int *parent,
-                                      struct fat_record *target, int parent_only)
+                                      struct fat_record *target, struct fat_record *directory, int parent_only)
 {
     int cluster = 0;
     int depth = 0;
@@ -1090,6 +1102,10 @@ static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path,
                 return -EIO;
             }
             cluster = fat16_get_first_cluster(&target->entry);
+            if (directory)
+            {
+                *directory = *target;
+            }
         }
     }
     return 0;
@@ -1098,7 +1114,7 @@ static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path,
 static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int *parent,
                                  struct fat_record *target)
 {
-    return fat16_lookup_extended_core(disk, path, parent, target, 0);
+    return fat16_lookup_extended_core(disk, path, parent, target, 0, 0);
 }
 
 // Count/validate the chain without reading directory data; remember the cursor's cluster.
@@ -2425,7 +2441,7 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
 {
     struct fat_record parent_entry;
     int parent;
-    int res = fat16_lookup_extended_core(disk, path, &parent, &parent_entry, 1);
+    int res = fat16_lookup_extended_core(disk, path, &parent, &parent_entry, 0, 1);
     if (res < 0)
     {
         return ERROR(res);
@@ -2487,6 +2503,129 @@ out:
         return ERROR(res);
     }
     return item;
+}
+
+// Tombstone one slot: only its first byte changes, and never to 0x00 (live slots may follow).
+static int fat16_delete_slot(struct disk *disk, int pos)
+{
+    uint8_t mark = 0xE5;
+    return fat16_write_at(disk, pos, &mark, sizeof(mark));
+}
+
+static void fat16_publish_deleted(struct disk *disk, int pos)
+{
+    struct fat_private *private = disk->fs_private;
+    struct fat_directory *root = &private->root_directory;
+    int offset = pos - root->sector_pos * disk->sector_size;
+    if (offset >= 0 && offset < private->header.primary_header.root_dir_entries * 32 && offset % 32 == 0)
+    {
+        root->item[offset / 32].filename[0] = 0xE5;
+    }
+}
+
+// IF=0, kernel addresses only. Everything is checked and the chain collected before the first write.
+// Then the short record and its long-name records are unpublished (each step flushed) before the
+// chain is freed in FAT1 and FAT2: an interruption can leave orphan long-name records or lost
+// clusters, never a live name pointing at freed clusters. No rollback; a failed write disables mutation.
+static int fat16_unlink(struct disk *disk, struct path_part *path)
+{
+    struct fat_private *private = disk->fs_private;
+    struct fat_record record;
+    struct fat_record directory;
+    int parent;
+    int res = fat16_lookup_extended_core(disk, path, &parent, &record, &directory, 0);
+    if (res < 0)
+    {
+        return res;
+    }
+    if (record.entry.attribute & FAT_FILE_SUBDIRECTORY)
+    {
+        return -EINVARG;
+    }
+    if (record.lfn_present && (!record.lfn_valid || record.lfn_count < 1 || record.lfn_count > 20))
+    {
+        return -EIO;
+    }
+    if ((parent && (directory.entry.attribute & FAT_FILE_READ_ONLY)) ||
+        (record.entry.attribute & FAT_FILE_READ_ONLY))
+    {
+        return -ERDONLY;
+    }
+    // Handles of every type opened on this record, by entry position.
+    for (struct fat_file_descriptor *desc = private->descriptors; desc; desc = desc->next)
+    {
+        if (desc->item->entry_pos == record.pos)
+        {
+            return -EISTKN;
+        }
+    }
+    res = fat16_prepare_write(disk);
+    if (res < 0)
+    {
+        return res;
+    }
+    uint16_t *chain;
+    int count;
+    res = fat16_collect_chain(disk, &record.entry, &chain, &count);
+    if (res < 0)
+    {
+        return res;
+    }
+    int lfn_count = record.lfn_present ? record.lfn_count : 0;
+    res = fat16_delete_slot(disk, record.pos);
+    if (res == 0)
+    {
+        res = fat16_flush(disk);
+    }
+    if (res < 0)
+    {
+        goto out;
+    }
+    fat16_publish_deleted(disk, record.pos);
+    for (int i = 0; i < lfn_count; i++)
+    {
+        res = fat16_delete_slot(disk, record.lfn_pos[i]);
+        if (res < 0)
+        {
+            goto out;
+        }
+    }
+    if (lfn_count)
+    {
+        res = fat16_flush(disk);
+        if (res < 0)
+        {
+            goto out;
+        }
+        for (int i = 0; i < lfn_count; i++)
+        {
+            fat16_publish_deleted(disk, record.lfn_pos[i]);
+        }
+    }
+    for (int copy = 0; count && copy < 2; copy++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            res = fat16_set_entry(disk, copy, chain[i], 0);
+            if (res < 0)
+            {
+                goto out;
+            }
+        }
+        res = fat16_flush(disk);
+        if (res < 0)
+        {
+            goto out;
+        }
+    }
+out:
+    if (res < 0)
+    {
+        private->fat_cache_valid = 0;
+        private->mutation_disabled = 1;
+    }
+    kfree(chain);
+    return res;
 }
 
 static int fat16_write_bytes(struct disk *disk, void *private_data, const void *in, uint32_t count)

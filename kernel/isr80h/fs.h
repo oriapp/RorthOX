@@ -6,4 +6,6 @@ void *isr80h_command_readdir(struct interrupt_frame *frame);
 
 void *isr80h_command_open_long(struct interrupt_frame *frame);
 
+void *isr80h_command_unlink(struct interrupt_frame *frame);
+
 #endif
