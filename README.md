@@ -42,7 +42,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   Every change goes to the disk in a fixed order with a flush after each step (see
   [Writing files](#writing-files)), and both FAT copies are kept the same.
 - **Files from programs:** syscalls 13-18 open, read, write, seek, stat and close files. Each process has its own
-  16 handles, which are closed when it exits or faults. A file written this way stays on the disk image and can be
+  16 handles, which are closed when it exits or faults. Syscall 24 lists directories, including supported ASCII VFAT names. A file written this way stays on the disk image and can be
   read back after a reboot, and a program copied this way can be run from the shell.
 - **Programs:** ELF32 executables up to 8 MiB per file by default (each load segment gets its own zeroed memory, mapped
   writable only when the segment is) and flat binaries up to 1 MiB, loaded at 0x400000 and run in ring 3 with their own
@@ -64,7 +64,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 20 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
+- **Syscalls:** 21 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
   from user memory goes through a checked copy: only memory the program owns and has mapped, so a bad pointer can't
   crash the kernel. The call fails instead and the program carries on. A file read or write checks the whole buffer
   before it touches the disk.
@@ -234,6 +234,7 @@ numbers are in `config.mk`, the handlers in `kernel/isr80h/`, the wrappers in `p
 | 17 | `rorthox_stat(fd, out)` | writes the file's size and flags (bit 0: read-only) into a `struct rorthox_file_stat` |
 | 18 | `rorthox_close(fd)` | closes a handle |
 | 19 | `rorthox_get_ticks()` | returns delivered timer ticks since boot as a `uint32_t`, with no arguments |
+| 24 | `rorthox_readdir(path, cursor, out)` | returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success |
 
 `sleep` takes milliseconds, not seconds like POSIX `sleep`. The kernel turns them into timer ticks:
 `ceil(ms / 10) + 2` at 100 Hz. The two extra ticks cover a tick that may already be pending when the sleep starts
@@ -249,7 +250,7 @@ valid, including values with the high bit set: this call does not return errors.
 The file syscalls are declared in `include/rorthox/file.h` (programs get it through `rorthox.h`), the error codes
 in `include/rorthox/status.h`. Errors come back as negative numbers.
 
-- **Paths** are absolute and start with `0:/` (`0:/NOTES.TXT`, `0:/DIR/A.TXT`), up to 107 characters. Every part is
+- **Open paths (syscall 13)** are absolute and start with `0:/` (`0:/NOTES.TXT`, `0:/DIR/A.TXT`), up to 107 characters. Every part is
   an ASCII 8.3 name: 1-8 characters, optionally a dot and 1-3 more, printable ASCII without spaces or
   `" * + , : ; < = > ? [ \ ] |`. Lower case is fine: names are matched without regard to case, and new files are
   stored in upper case. Anything else is `-EINVARG` before the disk is touched.
@@ -283,6 +284,33 @@ in `include/rorthox/status.h`. Errors come back as negative numbers.
 | `ENOSPC` | -12 | no free 2 KiB cluster left on the default image, or the directory is full |
 | `EMFILE` | -13 | the process already has 16 open files |
 | `EFBIG` | -14 | the file would pass 2 GiB - 1 |
+
+### Listing directories
+
+`rorthox_readdir(path, cursor, out)` accepts `0:/` or an absolute directory path of at most 259 characters
+including the prefix (260 bytes with NUL). Components have 1-255 printable ASCII characters, excluding
+`" * / : < > ? \ |`; no empty, `.` or `..` components, leading/trailing spaces, trailing dots or trailing slash
+except root. Internal spaces, multiple dots and `+ , ; = [ ]` are allowed. Matching ignores ASCII case.
+
+Start at cursor 0 and pass each positive result to the next call. Cursor equal to allocated slots is EOF;
+a larger cursor is `-EINVARG`. A cursor inside an LFN run returns its short alias, not a partial name.
+There is no snapshot: restart at 0 after a namespace change. Output is unchanged on errors or EOF, but all
+280 output bytes must be owned, writable user memory even at EOF. Missing paths give `-ENOENT`, a file
+instead of a directory gives `-EINVARG`, inconsistent metadata or ambiguous lookup gives `-EIO`.
+
+`struct rorthox_dirent` is 280 bytes: 32-bit filesize and FAT attributes at offsets 0 and 4, name[256] at 8,
+short_name[13] at 264, and three zero reserved bytes at 277. Every byte is initialized; names are NUL-terminated
+and directories have size 0. Hidden/system entries are included; labels, dot entries, deleted slots and orphan
+LFNs are not. Malformed or unsupported LFNs fall back to the alias. Nonprintable/OEM alias bytes display as `?`
+(including stored first-byte 0x05); NTRes lowercase bits affect ASCII letters only. Such substitutions are not
+lookup names. Syscall 13 and program loading still use their existing short-name rules.
+
+Listing scans target data from the cursor, with at most one preceding slot for LFN context. Over a full listing,
+target data reads are bounded by the scanned sectors plus a constant per call. Each call still resolves the
+ancestors and walks the target FAT chain to count slots and locate its cluster: up to 1,024 clusters at 2 KiB
+(or 4,096 at 512 bytes), with no persistent directory cache. With interrupts off, one call can scan about 16 MiB
+of directory storage on the supported image, or 128 x 2 MiB along a crafted path, plus FAT-chain work; listing
+large/deep directories can delay scheduling and keyboard input.
 
 ### Writing files
 
@@ -790,6 +818,18 @@ isolate every resource or protect against every kernel bug.
   (zero-filling a new 2 KiB cluster on the default image, several flushes) delays timer ticks, which makes the clock and sleeps run
   late, and keys typed meanwhile can be lost. After a timeout or a drive error the driver returns `-EIO` and doesn't
   reset the drive; if it happened during a file write or flush, file writes stay off until the next boot.
+- **Directory work with interrupts off.** Syscall 24 looks its path up with interrupts off, scanning each directory
+  on the path whole (the long-name lookup checks that no second record answers to the name). A directory holds at
+  most 65,536 slots (2 MiB); more is `-EIO`. The call then scans from its cursor to the next entry, so a directory
+  full of deleted slots is scanned in one call, and it walks the target's cluster chain (up to 1,024 clusters at
+  2 KiB, 4,096 at 512 bytes). On a valid image the directories on one path are distinct, so a call reads at most
+  the image's directory storage (about 16 MiB on the default image). A crafted image can point every level of a path at
+  one 2 MiB directory: a path of 128 components, the most 259 bytes hold, then makes a call scan 128 x 2 MiB
+  (256 MiB; the 512-slot root is one small part of it). Timer ticks and keys are delayed meanwhile, as during disk writes.
+- **One bad directory record.** The long-name lookup fails closed: a subdirectory record whose first cluster is
+  outside the data area (a label, `.` and `..` are skipped) makes every lookup in that directory, by long name or by
+  short alias, fail with `-EIO` until the image is repaired, and a listing fails when it reaches that record. The
+  This is deliberate: skipping the bad record could hide a second record with the same name.
 - **Handles and truncation.** If one handle truncates a file that another handle has open past the new end, that
   other handle keeps its position: reads there return 0, and a write or a `RORTHOX_SEEK_CUR` by 0 from there gives
   `-EINVARG` until the file is long enough again.

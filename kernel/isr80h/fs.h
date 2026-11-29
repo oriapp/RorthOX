@@ -1,0 +1,7 @@
+#ifndef ISR80H_FS_H
+#define ISR80H_FS_H
+
+struct interrupt_frame;
+void *isr80h_command_readdir(struct interrupt_frame *frame);
+
+#endif

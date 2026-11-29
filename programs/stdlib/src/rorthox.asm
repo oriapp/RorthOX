@@ -22,6 +22,7 @@ global rorthox_seek:function
 global rorthox_stat:function
 global rorthox_close:function
 global rorthox_get_ticks:function
+global rorthox_readdir:function
 
 ; void print(const char message);
 print:
@@ -234,5 +235,19 @@ rorthox_exit:
     mov ebp, esp
     mov eax, SYSCALL_EXIT ; Command process exit
     int SYSCALL_VECTOR
+    pop ebp
+    ret
+
+
+; int rorthox_readdir(const char *path, uint32_t cursor, struct rorthox_dirent *out);
+rorthox_readdir:
+    push ebp
+    mov ebp, esp
+    push dword[ebp+16]
+    push dword[ebp+12]
+    push dword[ebp+8]
+    mov eax, SYSCALL_READDIR
+    int SYSCALL_VECTOR
+    add esp, 12
     pop ebp
     ret

@@ -326,6 +326,20 @@ int file_open_policy(const char *filename, FILE_MODE mode, FILE_OPEN_POLICY poli
     return fd;
 }
 
+int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent *out)
+{
+    if (!path || !out)
+    {
+        return -EINVARG;
+    }
+    struct disk *disk = disk_get(path->drive_no);
+    if (!disk || !disk->filesystem)
+    {
+        return -EIO;
+    }
+    return disk->filesystem->readdir ? disk->filesystem->readdir(disk, path->first, cursor, out) : -EUNIMP;
+}
+
 int file_read(int fd, void *buffer, uint32_t count)
 {
     struct file_descriptor *desc = file_get_descriptor(fd);

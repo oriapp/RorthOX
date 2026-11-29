@@ -34,6 +34,7 @@ enum
 typedef unsigned int FILE_STAT_FLAGS;
 
 struct disk;
+struct rorthox_dirent;
 typedef void*(*FS_OPEN_FUNCTION)(struct disk *disk, struct path_part *path, FILE_MODE mode);
 typedef int (*FS_READ_FUNCTION)(struct disk *disk, void *private, uint32_t size, uint32_t nmemb, char *out);
 typedef int (*FS_RESOLVE_FUNCTION)(struct disk *disk);
@@ -64,6 +65,7 @@ struct filesystem
     int (*read_bytes)(struct disk *disk, void *private, void *out, uint32_t count);
     int (*write_bytes)(struct disk *disk, void *private, const void *in, uint32_t count);
     int (*seek_signed)(void *private, int offset, FILE_SEEK_MODE whence);
+    int (*readdir)(struct disk *disk, struct path_part *path, uint32_t cursor, struct rorthox_dirent *out);
     char name[20];
 };
 
@@ -95,6 +97,8 @@ int file_read(int fd, void *buffer, uint32_t count);
 int file_write(int fd, const void *buffer, uint32_t count);
 int file_seek(int fd, int offset, FILE_SEEK_MODE whence);
 int file_validate_path(const char *filename);
+// A validated extended path (root allowed) and kernel output buffer.
+int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent *out);
 
 void fs_insert_filesystem(struct filesystem *filesystem);
 struct filesystem *fs_resolve(struct disk *disk);

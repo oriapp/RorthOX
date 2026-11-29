@@ -24,6 +24,26 @@ _Static_assert(sizeof(struct rorthox_file_stat) == 8, "file stat must be 8 bytes
 _Static_assert(offsetof(struct rorthox_file_stat, flags) == 0, "file stat flags must be at 0");
 _Static_assert(offsetof(struct rorthox_file_stat, filesize) == 4, "file stat size must be at 4");
 
+struct rorthox_dirent
+{
+    uint32_t filesize;
+    uint32_t attributes;
+    char name[256];
+    char short_name[13];
+    uint8_t reserved[3];
+};
+
+_Static_assert(sizeof(struct rorthox_dirent) == 280, "directory entry size");
+_Static_assert(offsetof(struct rorthox_dirent, filesize) == 0, "directory entry filesize");
+_Static_assert(offsetof(struct rorthox_dirent, attributes) == 4, "directory entry attributes");
+_Static_assert(offsetof(struct rorthox_dirent, name) == 8, "directory entry name");
+_Static_assert(offsetof(struct rorthox_dirent, short_name) == 264, "directory entry alias");
+_Static_assert(offsetof(struct rorthox_dirent, reserved) == 277, "directory entry reserved");
+
+// Start with cursor 0; returns the next cursor, 0 at end, or a negative error.
+// Errors and EOF leave out unchanged. Restart at 0 after changing the directory.
+int rorthox_readdir(const char *path, uint32_t cursor, struct rorthox_dirent *out);
+
 // Absolute 0:/ paths. WRITE truncates or creates; APPEND creates or writes at the current EOF.
 int rorthox_open(const char *path, int mode);
 // Byte counts, at most 4096 per call. Larger requests may return short counts; loop to finish.

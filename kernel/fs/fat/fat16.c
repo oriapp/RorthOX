@@ -1,5 +1,6 @@
 #include "fat16.h"
 #include "vfat.h"
+#include "../../../include/rorthox/file.h"
 #include "config.h"
 #include "string/string.h"
 #include "disk/disk.h"
@@ -168,6 +169,7 @@ struct fat_directory_cursor
     int index;
     int clusters;
     int loaded_sector;
+    int lfn_partial;
     char buffer[RORTHOX_SECTOR_SIZE];
 };
 
@@ -183,6 +185,7 @@ static int fat16_check_file_chain(struct disk *disk, struct fat_file_descriptor 
 static int fat16_read_bytes(struct disk *disk, void *private, void *out, uint32_t count);
 static int fat16_write_bytes(struct disk *disk, void *private, const void *in, uint32_t count);
 static int fat16_seek_signed(void *private, int offset, FILE_SEEK_MODE whence);
+static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t index, struct rorthox_dirent *out);
 
 int fat16_resolve(struct disk *disk);
 void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode);
@@ -203,7 +206,8 @@ struct filesystem fat16_fs =
         .close = fat16_close,
         .read_bytes = fat16_read_bytes,
         .write_bytes = fat16_write_bytes,
-        .seek_signed = fat16_seek_signed
+        .seek_signed = fat16_seek_signed,
+        .readdir = fat16_readdir
     };
 
 struct filesystem *fat16_init()
@@ -983,6 +987,8 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
 {
     struct vfat_lfn lfn;
     vfat_lfn_reset(&lfn);
+    lfn.started = cursor->lfn_partial;
+    cursor->lfn_partial = 0;
     for (;;)
     {
         int res = fat16_directory_next(cursor, &record->entry, &record->pos);
@@ -1079,6 +1085,104 @@ static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int 
         }
     }
     return 0;
+}
+
+// Count/validate the chain without reading directory data; remember the cursor's cluster.
+static int fat16_directory_at(struct disk *disk, int first, uint32_t index, struct fat_directory_cursor *cursor)
+{
+    struct fat_private *private = disk->fs_private;
+    uint32_t slots = first ? private->header.primary_header.sectors_per_cluster * disk->sector_size / 32 :
+        private->header.primary_header.root_dir_entries;
+    uint32_t count = slots;
+    uint32_t start = index ? index - 1 : 0;
+    int selected = first;
+    if (first)
+    {
+        count = 0;
+        int cluster = first;
+        for (;;)
+        {
+            if (!fat16_valid_cluster(disk, cluster) || !slots || count > 65536 - slots)
+            {
+                return -EIO;
+            }
+            if (start >= count && start - count < slots)
+            {
+                selected = cluster;
+            }
+            count += slots;
+            int next = fat16_get_fat_entry(disk, cluster);
+            if (next < 0)
+            {
+                return next;
+            }
+            if (next >= RORTHOX_FAT16_EOC_START)
+            {
+                break;
+            }
+            cluster = next;
+        }
+    }
+    if (index >= count)
+    {
+        return index == count ? 0 : -EINVARG;
+    }
+    int res = fat16_directory_start(disk, selected, cursor);
+    if (res < 0)
+    {
+        return res;
+    }
+    cursor->index = first ? start % slots : start;
+    cursor->clusters = first ? start / slots + 1 : 0;
+    if (index)
+    {
+        struct fat_directory_item previous;
+        int pos;
+        res = fat16_directory_next(cursor, &previous, &pos);
+        if (res <= 0)
+        {
+            return res < 0 ? res : -EIO;
+        }
+        cursor->lfn_partial = previous.filename[0] && previous.filename[0] != 0xE5 && previous.attribute == 0x0F;
+    }
+    return 1;
+}
+
+static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t index, struct rorthox_dirent *out)
+{
+    struct fat_record record;
+    int cluster = 0, parent;
+    if (path)
+    {
+        int res = fat16_lookup_extended(disk, path, &parent, &record);
+        if (res < 0)
+        {
+            return res;
+        }
+        if (!(record.entry.attribute & FAT_FILE_SUBDIRECTORY))
+        {
+            return -EINVARG;
+        }
+        cluster = fat16_get_first_cluster(&record.entry);
+    }
+    struct fat_directory_cursor cursor;
+    int res = fat16_directory_at(disk, cluster, index, &cursor);
+    if (res <= 0)
+    {
+        return res;
+    }
+    // A cursor inside an LFN run has no first fragment: return its short alias, never a partial name.
+    res = fat16_scan_record(&cursor, &record);
+    if (res <= 0)
+    {
+        return res;
+    }
+    memset(out, 0, sizeof(*out));
+    out->filesize = record.entry.attribute & FAT_FILE_SUBDIRECTORY ? 0 : record.entry.filesize;
+    out->attributes = record.entry.attribute;
+    strncpy(out->name, record.name, sizeof(out->name));
+    strncpy(out->short_name, record.short_name, sizeof(out->short_name));
+    return (cursor.clusters ? (cursor.clusters - 1) * cursor.slots : 0) + cursor.index;
 }
 
 static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_part *path)

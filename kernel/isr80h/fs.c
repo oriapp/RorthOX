@@ -1,0 +1,45 @@
+#include "fs.h"
+#include "fs/file.h"
+#include "task/task.h"
+#include "kernel.h"
+#include "status.h"
+#include "../../include/rorthox/file.h"
+
+void *isr80h_command_readdir(struct interrupt_frame *frame)
+{
+    struct task *task = task_current();
+    uint32_t path_address = 0, cursor = 0, address = 0;
+    if (task_get_stack_item(task, 0, &path_address) < 0 ||
+        task_get_stack_item(task, 1, &cursor) < 0 || task_get_stack_item(task, 2, &address) < 0)
+    {
+        return ERROR(-EINVARG);
+    }
+    char path[RORTHOX_FS_PATH_MAX];
+    int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
+    if (res < 0)
+    {
+        return ERROR(res);
+    }
+    struct path_root *root = pathparser_parse_extended(path, 1);
+    if (ISERR(root))
+    {
+        return root;
+    }
+    struct rorthox_dirent out;
+    // IF=0 and kernel CR3: validate the whole output before any directory traversal, even at EOF.
+    res = task_validate_user_span(task, address, sizeof(out), 1);
+    if (res == 0)
+    {
+        res = file_readdir(root, cursor, &out);
+        if (res > 0)
+        {
+            int copied = task_copy_to_user(task, address, &out, sizeof(out));
+            if (copied < 0)
+            {
+                res = copied;
+            }
+        }
+    }
+    pathparser_free_extended(root);
+    return ERROR(res);
+}
