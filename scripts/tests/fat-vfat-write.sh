@@ -9,8 +9,8 @@
 # the long-name records proved equal to mtools' own); positions, counts and answers come from the layout
 # rules, not from the code.
 #
-# scripts/tests/host/fat-vfat-write.c create, a 251-character name (20 long-name records and the alias,
-# 21 slots; 247 characters in a subdirectory) in six layouts: an empty root, the full directory DIR
+# scripts/tests/host/fat-vfat-write.c create, a 255-character name (20 long-name records and the alias,
+# 21 slots; 251 characters in a subdirectory) in six layouts: an empty root, the full directory DIR
 # that has to grow (512-byte and 2 KiB clusters), a root with exactly 21 free slots (the new end mark has
 # no slot), a root with 21 deleted long-name slots (reused), an empty root with a deleted record right
 # behind the new name (the end mark replaces it). In each:

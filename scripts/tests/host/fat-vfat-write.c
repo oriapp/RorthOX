@@ -9,7 +9,7 @@
  *
  * Usage:
  *   fat-vfat-write create <image> <out dir> <mode> <expected records> [export]
- *       creates 'nnn...n.txt' (251 characters, 247 in a subdirectory: 20 long-name records and the alias
+ *       creates 'nnn...n.txt' (255 characters, 251 in a subdirectory: 20 long-name records and the alias
  *       NNNNNN~1.TXT, 21 slots) in one of four layouts (0 empty root, 1 the full directory DIR of
  *       dir-grow-fixtures.py, 2 a root with exactly 21 free slots at its end, 3 a root with 21 deleted
  *       long-name slots, 4 an empty root with a deleted record behind the 21 slots), then checks:
