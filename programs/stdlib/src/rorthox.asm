@@ -23,6 +23,7 @@ global rorthox_stat:function
 global rorthox_close:function
 global rorthox_get_ticks:function
 global rorthox_readdir:function
+global rorthox_open_long:function
 
 ; void print(const char message);
 print:
@@ -249,5 +250,17 @@ rorthox_readdir:
     mov eax, SYSCALL_READDIR
     int SYSCALL_VECTOR
     add esp, 12
+    pop ebp
+    ret
+
+; int rorthox_open_long(const char *path, int mode);
+rorthox_open_long:
+    push ebp
+    mov ebp, esp
+    push dword[ebp+12]
+    push dword[ebp+8]
+    mov eax, SYSCALL_OPEN_LONG
+    int SYSCALL_VECTOR
+    add esp, 8
     pop ebp
     ret

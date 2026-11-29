@@ -116,6 +116,15 @@ static uint32_t put(uint32_t address, const char *s)
 static struct task the_task;
 struct task *task_current() { return &the_task; }
 
+// fs.c also holds the open-25 handler; listing never calls it.
+struct process;
+void abort(void);
+int process_open_file_policy(struct process *process, const char *path, int mode, FILE_OPEN_POLICY policy)
+{
+    abort();
+    return -1;
+}
+
 int task_get_stack_item(struct task *task, int index, uint32_t *value)
 {
     if (index == bad_operand || index < 0 || index > 2) return -EINVARG;

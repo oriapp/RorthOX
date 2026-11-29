@@ -46,6 +46,8 @@ int rorthox_readdir(const char *path, uint32_t cursor, struct rorthox_dirent *ou
 
 // Absolute 0:/ paths. WRITE truncates or creates; APPEND creates or writes at the current EOF.
 int rorthox_open(const char *path, int mode);
+// ASCII long names, paths up to 259 characters; creation may grow a subdirectory.
+int rorthox_open_long(const char *path, int mode);
 // Byte counts, at most 4096 per call. Larger requests may return short counts; loop to finish.
 int rorthox_read(int fd, void *buffer, unsigned int count);
 int rorthox_write(int fd, const void *buffer, unsigned int count);

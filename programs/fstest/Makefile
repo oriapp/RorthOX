@@ -1,4 +1,4 @@
-FILES=./build/fstest.o
+FILES=./build/fstest.o ./build/stack.o
 CONFIG_DIR ?= $(abspath ../../build/config)
 # Only the user library headers and the build config are needed.
 INCLUDES= -I ../stdlib/src -I$(CONFIG_DIR)
@@ -14,6 +14,9 @@ build:
 
 ./build/fstest.o: ./fstest.c $(CONFIG_DIR)/rorthox-config.h
 	i686-elf-gcc ${INCLUDES} -I./ $(FLAGS) -std=gnu99 -c ./fstest.c -o ./build/fstest.o
+
+./build/stack.o: ../filetest/stack.asm $(CONFIG_DIR)/rorthox-config.inc
+	nasm -f elf32 -g -I$(CONFIG_DIR)/ ../filetest/stack.asm -o ./build/stack.o
 
 .PHONY: all clean
 
