@@ -198,9 +198,12 @@ cp -pr kernel "$R/"
 [ ! -d include ] || cp -pr include "$R/"
 cp -pr build/config "$R/build/"
 cp -p build/fs/fat/fat16.o build/fs/fat/fat16.d "$R/build/fs/fat/"
-# the object has to be newer than the copied sources, whatever the checkout order was
-touch "$R/build/fs/fat/fat16.o"
+# every copied output has to be newer than every copied source, whatever the checkout order was
+# (CI checks the sources out after the build job made the outputs)
+find "$R/Makefile" "$R/config.mk" "$R/kernel" "$R/include" -exec touch -h -d @946684800 {} + 2> /dev/null || true
+find "$R/build" -type f -exec touch {} +
 mk -C "$R" -q ./build/fs/fat/fat16.o > "$OUT/rebuild-before.log" 2>&1 && record "fat16.o up to date before"
+[ -s "$OUT/rebuild-before.log" ] && sed 's/^/  rebuild-before: /' "$OUT/rebuild-before.log" | head -n 20 || true
 sed '/-c \.\/kernel\/fs\/fat\/fat16\.c -o \.\/build\/fs\/fat\/fat16\.o$/ s/$/ -O1/' Makefile > "$R/Makefile"
 [ "$(grep -c -- '-o ./build/fs/fat/fat16.o -O1$' "$R/Makefile")" = 1 ] && record "recipe changed"
 if mk -C "$R" ./build/fs/fat/fat16.o > "$OUT/rebuild.log" 2>&1; then
