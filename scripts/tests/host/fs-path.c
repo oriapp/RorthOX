@@ -26,10 +26,10 @@
  *   allocation      the parser's one allocation failing: -ENOMEM, nothing left; an extended
  *                   open for reading, writing and appending with each allocation failing in turn:
  *                   -ENOMEM, nothing left, no descriptor slot taken; then reading opens the file
- *                   and writing or appending is -EUNIMP
- *   fail closed     an extended open of any FAT path for writing or appending is -EUNIMP without
- *                   one disk read or write (even with no disk at all); a bad extended path, mode or policy
- *                   is -EINVARG; the legacy policy behaves as file_open
+ *                   and writing or appending is -ERDONLY (blank.elf is read-only)
+ *   fail closed     a bad extended path, mode or policy is -EINVARG without one disk read or write; an
+ *                   extended open of the read-only programs for writing or appending is -ERDONLY and
+ *                   writes nothing; the legacy policy behaves as file_open
  *
  * Each case runs in its own process, so a crash (a read past an input) fails that case only.
  * Usage: fs-path <image>. Prints one line per failed check, one line per case
@@ -375,9 +375,8 @@ static void c_allocation(void)
 
     // An extended open in each mode, each allocation failing in turn: refused, nothing left, no
     // slot taken. Reading opens the file (path, FAT descriptor, file item and its entry copy,
-    // descriptor); writing and appending take the path and a descriptor (and its slot) before the
-    // filesystem refuses them.
-    static const int allocations[] = {5, 2, 2};
+    // descriptor); writing and appending find it the same way and refuse it as read-only.
+    static const int allocations[] = {5, 5, 5};
     for (int mode = FILE_MODE_READ; mode <= FILE_MODE_APPEND; mode++)
     {
         int n;
@@ -395,7 +394,7 @@ static void c_allocation(void)
             }
             else
             {
-                CHECK(res == (failed ? -ENOMEM : -EUNIMP), "mode %d, allocation %d failing: %d", mode, n, res);
+                CHECK(res == (failed ? -ENOMEM : -ERDONLY), "mode %d, allocation %d failing: %d", mode, n, res);
             }
             CHECK(kalloc_live() == live && !kalloc_bad_frees() && !kalloc_poison_errors(),
                   "mode %d, allocation %d failing: %d left", mode, n, kalloc_live() - live);
@@ -421,22 +420,7 @@ static void c_fail_closed(void)
     struct disk *d = disk_get(0);
     int live = kalloc_live();
     fimg_reset_counts();
-    const char *paths[] = {"0:/blank.elf", "0:/BLANK.ELF", "0:/shell.elf", "0:/long name.txt", "0:/NEW.TXT",
-                           "0:/new file.txt", "0:/dir/new file.txt", "0:/blank.elf/x"};
-    for (unsigned int i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
-    {
-        for (int mode = FILE_MODE_WRITE; mode <= FILE_MODE_APPEND; mode++)
-        {
-            int res = file_open_policy(paths[i], mode, FILE_OPEN_EXTENDED);
-            CHECK(res == -EUNIMP, "extended open of %s, mode %d: %d, want -EUNIMP", paths[i], mode, res);
-        }
-    }
     struct path_part part = {"blank.elf", 0};
-    for (int mode = FILE_MODE_WRITE; mode <= FILE_MODE_APPEND; mode++)
-    {
-        void *p = d->filesystem->open_policy(0, &part, mode, FILE_OPEN_EXTENDED);
-        CHECK(ERROR_I(p) == -EUNIMP, "FAT open_policy with no disk, mode %d: %d", mode, ERROR_I(p));
-    }
     CHECK(ERROR_I(d->filesystem->open_policy(d, &part, FILE_MODE_READ, 2)) == -EINVARG, "FAT open_policy, policy 2");
     CHECK(ERROR_I(d->filesystem->open_policy(0, &part, FILE_MODE_READ, -1)) == -EINVARG, "FAT open_policy, policy -1");
 
@@ -462,6 +446,21 @@ static void c_fail_closed(void)
           fimg_counts.flushes);
     CHECK(kalloc_live() == live && !kalloc_bad_frees() && !kalloc_poison_errors(),
           "nothing left (%d live, %d bad frees)", kalloc_live() - live, kalloc_bad_frees());
+
+    // The programs of the image are read-only: an extended open for writing or appending refuses them,
+    // by any spelling of the name, and writes nothing.
+    const char *programs[] = {"0:/blank.elf", "0:/BLANK.ELF", "0:/shell.elf"};
+    for (unsigned int i = 0; i < sizeof(programs) / sizeof(programs[0]); i++)
+    {
+        for (int mode = FILE_MODE_WRITE; mode <= FILE_MODE_APPEND; mode++)
+        {
+            int res = file_open_policy(programs[i], mode, FILE_OPEN_EXTENDED);
+            CHECK(res == -ERDONLY, "extended open of %s, mode %d: %d, want -ERDONLY", programs[i], mode, res);
+        }
+    }
+    CHECK(fimg_counts.writes == 0 && fimg_counts.flushes == 0, "refused programs: %d writes, %d flushes",
+          fimg_counts.writes, fimg_counts.flushes);
+    CHECK(kalloc_live() == live && !kalloc_bad_frees() && !kalloc_poison_errors(), "refused programs leave nothing");
 
     // The legacy policy is file_open: the strict names, then the file.
     CHECK(file_open_policy("0:/long name.txt", FILE_MODE_READ, FILE_OPEN_LEGACY) == -EINVARG, "legacy, long name");

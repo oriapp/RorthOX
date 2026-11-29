@@ -345,7 +345,7 @@ static void case_lookup(void)
     // layer would, and loads nothing for it).
     root->first->next = NULL;
     int live = kalloc_live();
-    struct fat_item *item = fat16_get_extended_file(disk_get(0), root->first);
+    struct fat_item *item = fat16_get_extended_file(disk_get(0), root->first, 0);
     CHECK(item == ERROR(-EINVARG), "the directory gave %p", (void *)item);
     CHECK(kalloc_live() == live, "%d allocations left", kalloc_live() - live);
     root->first->next = NULL;

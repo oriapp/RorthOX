@@ -181,6 +181,7 @@ static int fat16_directory_next(struct fat_directory_cursor *cursor, struct fat_
 static int fat16_prepare_write(struct disk *disk);
 static int fat16_truncate(struct disk *disk, struct fat_item *item);
 static struct fat_item *fat16_create(struct disk *disk, struct path_part *path);
+static struct fat_item *fat16_create_extended(struct disk *disk, struct path_part *path);
 static int fat16_check_file_chain(struct disk *disk, struct fat_file_descriptor *desc);
 static int fat16_read_bytes(struct disk *disk, void *private, void *out, uint32_t count);
 static int fat16_write_bytes(struct disk *disk, void *private, const void *in, uint32_t count);
@@ -978,6 +979,7 @@ struct fat_record
     struct fat_directory_item entry;
     int pos;
     int lfn_valid;
+    int lfn_present;
     char name[256];
     char short_name[13];
 };
@@ -1010,7 +1012,7 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
             vfat_lfn_reset(&lfn);
             continue;
         }
-        if (raw[11] == 0x0F)
+        if ((raw[11] & 0x3F) == 0x0F)
         {
             vfat_lfn_feed(&lfn, raw);
             continue;
@@ -1027,14 +1029,15 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
             return -EIO;
         }
         vfat_short_name(raw, record->short_name);
+        record->lfn_present = lfn.started;
         record->lfn_valid = vfat_lfn_finish(&lfn, raw);
         strncpy(record->name, record->lfn_valid ? lfn.name : record->short_name, sizeof(record->name));
         return 1;
     }
 }
 
-static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int *parent,
-                                 struct fat_record *target)
+static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path, int *parent,
+                                      struct fat_record *target, int parent_only)
 {
     int cluster = 0;
     int depth = 0;
@@ -1047,6 +1050,11 @@ static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int 
         if (++depth > RORTHOX_FS_COMPONENTS_MAX || !vfat_name_valid(path->part))
         {
             return -EINVARG;
+        }
+        if (parent_only && !path->next)
+        {
+            *parent = cluster;
+            return 0;
         }
         struct fat_directory_cursor cursor;
         int res = fat16_directory_start(disk, cluster, &cursor);
@@ -1085,6 +1093,12 @@ static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int 
         }
     }
     return 0;
+}
+
+static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int *parent,
+                                 struct fat_record *target)
+{
+    return fat16_lookup_extended_core(disk, path, parent, target, 0);
 }
 
 // Count/validate the chain without reading directory data; remember the cursor's cluster.
@@ -1261,10 +1275,13 @@ static int fat16_choose_alias(struct disk *disk, int parent, const char *name, u
         else
         {
             char short_name[13];
+            // Not a "" literal: kernel.bin is linked without merging strings, and the ELF link that the
+            // symbol tests compare with it would put an empty string inside another one.
+            char no_name[1] = {0};
             vfat_short_name(raw, short_name);
             for (int i = 0; i < 2; i++)
             {
-                uint32_t n = vfat_alias_number(&basis, i ? (supported ? lfn.name : "") : short_name);
+                uint32_t n = vfat_alias_number(&basis, i ? (supported ? lfn.name : no_name) : short_name);
                 if (n && n <= limit)
                 {
                     vfat_alias_candidate(&basis, n, candidate);
@@ -1348,7 +1365,7 @@ static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t ind
     return (cursor.clusters ? (cursor.clusters - 1) * cursor.slots : 0) + cursor.index;
 }
 
-static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_part *path)
+static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_part *path, int writing)
 {
     struct fat_record record;
     int parent;
@@ -1360,6 +1377,18 @@ static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_p
     if (record.entry.attribute & FAT_FILE_SUBDIRECTORY)
     {
         return ERROR(-EINVARG);
+    }
+    if (writing)
+    {
+        if (record.lfn_present && !record.lfn_valid)
+        {
+            return ERROR(-EIO);
+        }
+        res = fat16_alias_slots(disk, parent);
+        if (res < 0)
+        {
+            return ERROR(res);
+        }
     }
     struct fat_item *item = fat16_new_fat_item_for_directory_item(disk, &record.entry);
     if (!item)
@@ -1381,18 +1410,13 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
     {
         return ERROR(-EINVARG);
     }
-    // Extended creation must not use the legacy short-name buffers.
-    if (policy == FILE_OPEN_EXTENDED && mode != FILE_MODE_READ)
-    {
-        return ERROR(-EUNIMP);
-    }
     struct fat_file_descriptor *descriptor = 0;
     int err_code = 0;
     if (mode > FILE_MODE_APPEND)
     {
         return ERROR(-EINVARG);
     }
-    if (mode != FILE_MODE_READ)
+    if (mode != FILE_MODE_READ && policy == FILE_OPEN_LEGACY)
     {
         err_code = fat16_prepare_write(disk);
         if (err_code < 0)
@@ -1408,11 +1432,11 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
         goto err_out;
     }
 
-    descriptor->item = policy == FILE_OPEN_EXTENDED ? fat16_get_extended_file(disk, path) :
+    descriptor->item = policy == FILE_OPEN_EXTENDED ? fat16_get_extended_file(disk, path, mode != FILE_MODE_READ) :
         fat16_get_directory_entry(disk, path);
     if (descriptor->item == ERROR(-ENOENT) && mode != FILE_MODE_READ)
     {
-        descriptor->item = fat16_create(disk, path);
+        descriptor->item = policy == FILE_OPEN_EXTENDED ? fat16_create_extended(disk, path) : fat16_create(disk, path);
     }
     else if (!ISERR(descriptor->item) && mode != FILE_MODE_READ)
     {
@@ -1425,6 +1449,14 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
         {
             err_code = -ERDONLY;
             goto err_out;
+        }
+        if (policy == FILE_OPEN_EXTENDED)
+        {
+            err_code = fat16_prepare_write(disk);
+            if (err_code < 0)
+            {
+                goto err_out;
+            }
         }
         err_code = mode == FILE_MODE_WRITE ? fat16_truncate(disk, descriptor->item) :
                    fat16_check_file_chain(disk, descriptor);
@@ -2277,10 +2309,51 @@ static int fat16_reserve_slots(struct disk *disk, int parent, int needed, struct
     return 0;
 }
 
+// The reservation is only as good as the FAT it was made from: before the first write, the new clusters
+// must still be free and the old tail must still end the chain. A FAT read that fails here stops later
+// changes, like any other failed read of an extension.
+static int fat16_check_reservation(struct disk *disk, struct fat_slot_reservation *slots)
+{
+    struct fat_private *private = disk->fs_private;
+    if (slots->extra > 2 || !fat16_valid_cluster(disk, slots->old_tail))
+    {
+        return -EIO;
+    }
+    int value = 0;
+    for (int i = 0; i < slots->extra && value >= 0; i++)
+    {
+        if (!fat16_valid_cluster(disk, slots->chain[i]) || slots->chain[i] > private->max_writable)
+        {
+            return -EIO;
+        }
+        value = fat16_get_fat_entry(disk, slots->chain[i]);
+        if (value > 0)
+        {
+            return -EIO;
+        }
+    }
+    if (value >= 0)
+    {
+        value = fat16_get_fat_entry(disk, slots->old_tail);
+    }
+    if (value < 0)
+    {
+        private->fat_cache_valid = 0;
+        private->mutation_disabled = 1;
+        return -EIO;
+    }
+    return value >= RORTHOX_FAT16_EOC_START ? 0 : -EIO;
+}
+
 static int fat16_extend_directory(struct disk *disk, struct fat_slot_reservation *slots)
 {
     int res = fat16_prepare_write(disk);
     if (res < 0 || !slots->extra)
+    {
+        return res;
+    }
+    res = fat16_check_reservation(disk, slots);
+    if (res < 0)
     {
         return res;
     }
@@ -2302,6 +2375,118 @@ static int fat16_extend_directory(struct disk *disk, struct fat_slot_reservation
         return -EIO;
     }
     return res;
+}
+
+// All storage and descriptors are reserved before this point. Publish the short entry last.
+static int fat16_publish_record(struct disk *disk, struct fat_slot_reservation *slots,
+                                uint8_t records[20][32], struct fat_directory_item *entry)
+{
+    int count = slots->count - 1;
+    struct fat_directory_item end;
+    memset(&end, 0, sizeof(end));
+    int marker = slots->consumed_end && slots->end_pos >= 0;
+    int res;
+    if (marker)
+    {
+        res = fat16_write_at(disk, slots->end_pos, &end, sizeof(end));
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    for (int i = 0; i < count; i++)
+    {
+        res = fat16_write_at(disk, slots->pos[i], records[i], 32);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    if (count || marker)
+    {
+        res = fat16_flush(disk);
+        if (res < 0)
+        {
+            return res;
+        }
+        if (marker)
+        {
+            fat16_publish(disk, slots->end_pos, &end);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            fat16_publish(disk, slots->pos[i], (struct fat_directory_item *)records[i]);
+        }
+    }
+    return fat16_commit_item(disk, slots->pos[count], entry);
+}
+
+static struct fat_item *fat16_create_extended(struct disk *disk, struct path_part *path)
+{
+    struct fat_record parent_entry;
+    int parent;
+    int res = fat16_lookup_extended_core(disk, path, &parent, &parent_entry, 1);
+    if (res < 0)
+    {
+        return ERROR(res);
+    }
+    if (parent && (parent_entry.entry.attribute & FAT_FILE_READ_ONLY))
+    {
+        return ERROR(-ERDONLY);
+    }
+    while (path->next)
+    {
+        path = path->next;
+    }
+    struct fat_directory_item entry;
+    memset(&entry, 0, sizeof(entry));
+    int count = 0;
+    res = fat16_choose_alias(disk, parent, path->part, (uint8_t *)&entry, &count);
+    if (res < 0)
+    {
+        return ERROR(res);
+    }
+    uint8_t records[20][32];
+    if (count)
+    {
+        res = vfat_lfn_encode(path->part, (uint8_t *)&entry, (uint8_t *)records, sizeof(records));
+        if (res < 0)
+        {
+            return ERROR(res);
+        }
+    }
+    entry.creation_date = 0x0021;
+    fat16_modified(&entry);
+    struct fat_item *item = fat16_new_fat_item_for_directory_item(disk, &entry);
+    if (!item)
+    {
+        return ERROR(-ENOMEM);
+    }
+    struct fat_slot_reservation slots;
+    res = fat16_reserve_slots(disk, parent, count + 1, &slots);
+    if (res < 0)
+    {
+        goto out;
+    }
+    item->entry_pos = slots.pos[count];
+    res = fat16_extend_directory(disk, &slots);
+    if (res == 0)
+    {
+        res = fat16_publish_record(disk, &slots, records, &entry);
+    }
+    if (res < 0)
+    {
+        struct fat_private *private = disk->fs_private;
+        private->fat_cache_valid = 0;
+        private->mutation_disabled = 1;
+    }
+out:
+    if (res < 0)
+    {
+        fat16_fat_item_free(item);
+        return ERROR(res);
+    }
+    return item;
 }
 
 static int fat16_write_bytes(struct disk *disk, void *private_data, const void *in, uint32_t count)
