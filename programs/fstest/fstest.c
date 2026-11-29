@@ -118,6 +118,10 @@ static int open_long_test(void)
     EXPECT(rorthox_open_long("0:/Mixed.txt", 3) == -EINVARG && rorthox_open_long("0:/Mixed.txt", -1) == -EINVARG, "bad modes");
     EXPECT(rorthox_open_long("0://bad", 0) == -EINVARG && rorthox_open_long("0:/missing.txt", 0) == -ENOENT, "failed opens");
     for (int mode = 0; mode <= 2; mode++) EXPECT(rorthox_open_long("0:/full", mode) == -EINVARG, "directory refused");
+    for (int mode = 0; mode <= 2; mode++) EXPECT(rorthox_open_long("0:/d", mode) == -EINVARG && rorthox_open_long("0:/", mode) == -EINVARG, "directory or root refused");
+    // The volume label is not a file: nothing opens or creates a file under its name.
+    EXPECT(rorthox_open_long("0:/RORTHOX", RORTHOX_FILE_READ) == -ENOENT && rorthox_open_long("0:/rorthox", RORTHOX_FILE_READ) == -ENOENT, "label read");
+    EXPECT(rorthox_open_long("0:/RORTHOX", RORTHOX_FILE_WRITE) == -EISTKN && rorthox_open_long("0:/rorthox", RORTHOX_FILE_APPEND) == -EISTKN, "label create");
     EXPECT(rorthox_open_long("0:/RO.TXT", RORTHOX_FILE_WRITE) == -ERDONLY &&
         rorthox_open_long("0:/RO.TXT", RORTHOX_FILE_APPEND) == -ERDONLY, "read-only target");
     operands = malloc(sizeof(*operands));
