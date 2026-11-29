@@ -2093,6 +2093,217 @@ static int fat16_allocate(struct disk *disk, uint16_t *chain, int needed)
     return count == needed ? 0 : -ENOSPC;
 }
 
+static int fat16_zero_clusters(struct disk *disk, uint16_t *chain, int count, int *changed)
+{
+    struct fat_private *private = disk->fs_private;
+    int bytes = private->header.primary_header.sectors_per_cluster * disk->sector_size;
+    char zero[512];
+    memset(zero, 0, sizeof(zero));
+    for (int i = 0; i < count; i++)
+    {
+        int pos = fat16_cluster_to_sector(private, chain[i]) * disk->sector_size;
+        for (int offset = 0; offset < bytes; offset += sizeof(zero))
+        {
+            int res = fat16_write_at(disk, pos + offset, zero, sizeof(zero));
+            if (res < 0)
+            {
+                return res;
+            }
+            *changed = 1;
+        }
+    }
+    return 0;
+}
+
+// The detached extension must be durable in both copies before attaching the old tail.
+static int fat16_link_extension(struct disk *disk, uint16_t *chain, int count, int old_tail)
+{
+    for (int copy = 0; copy < 2; copy++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            int res = fat16_set_entry(disk, copy, chain[i], i + 1 < count ? chain[i + 1] : 0xFFFF);
+            if (res < 0)
+            {
+                return res;
+            }
+        }
+        int res = fat16_flush(disk);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    if (old_tail)
+    {
+        for (int copy = 0; copy < 2; copy++)
+        {
+            int res = fat16_set_entry(disk, copy, old_tail, chain[0]);
+            if (res < 0)
+            {
+                return res;
+            }
+            res = fat16_flush(disk);
+            if (res < 0)
+            {
+                return res;
+            }
+        }
+    }
+    return 0;
+}
+
+struct fat_slot_reservation
+{
+    int pos[21];
+    int count;
+    int end_pos;             // next slot, or -1 at allocated end; publish a 0x00 here if consumed_end
+    int consumed_end;
+    int old_tail;
+    int extra;
+    uint16_t chain[2];
+};
+
+// Extended policy only, IF=0. No writes or allocations; no intervening mutation before extension/publication.
+static int fat16_reserve_slots(struct disk *disk, int parent, int needed, struct fat_slot_reservation *out)
+{
+    if (!disk || !disk->fs_private || !out || needed < 1 || needed > 21)
+    {
+        return -EINVARG;
+    }
+    int res = fat16_prepare_write(disk);
+    if (res < 0)
+    {
+        return res;
+    }
+    int slots = fat16_alias_slots(disk, parent);
+    if (slots < 0)
+    {
+        return slots;
+    }
+    struct fat_private *private = disk->fs_private;
+    struct fat_slot_reservation result;
+    memset(&result, 0, sizeof(result));
+    result.count = needed;
+    result.end_pos = -1;
+    struct fat_directory_cursor cursor;
+    res = fat16_directory_start(disk, parent, &cursor);
+    if (res < 0)
+    {
+        return res;
+    }
+    struct fat_directory_item item;
+    int pos, run = 0, found = 0, ended = 0, previous_lfn = 0, orphan_tail = 0;
+    while ((res = fat16_directory_next(&cursor, &item, &pos)) > 0)
+    {
+        if (parent && cursor.cluster > private->max_writable)
+        {
+            return -EIO;
+        }
+        int first = item.filename[0];
+        int free = !first || first == 0xE5;
+        if (ended && !free)
+        {
+            return -EIO;
+        }
+        if (!first)
+        {
+            ended = 1;
+            orphan_tail |= previous_lfn;
+        }
+        if (found && result.end_pos < 0)
+        {
+            result.end_pos = pos;
+        }
+        if (!found)
+        {
+            if (free && !previous_lfn && !orphan_tail)
+            {
+                result.pos[run++] = pos;
+                result.consumed_end |= ended;
+                found = run == needed;
+            }
+            else
+            {
+                run = 0;
+                result.consumed_end = 0;
+            }
+        }
+        previous_lfn = fat16_is_lfn(&item);
+    }
+    if (res < 0)
+    {
+        return res;
+    }
+    if (!found)
+    {
+        // Do not append immediately after an orphan LFN, or skip its 0x00 tail to hide a new name.
+        if (orphan_tail || previous_lfn)
+        {
+            return -EIO;
+        }
+        if (!parent)
+        {
+            return -ENOSPC;
+        }
+        int per_cluster = cursor.slots;
+        result.extra = (needed - run + per_cluster - 1) / per_cluster;
+        if (result.extra > 2 || slots + result.extra * per_cluster > 65536)
+        {
+            return -ENOSPC;
+        }
+        result.old_tail = cursor.cluster;
+        res = fat16_allocate(disk, result.chain, result.extra);
+        if (res < 0)
+        {
+            return res;
+        }
+        int available = result.extra * per_cluster;
+        for (int i = 0; i < available && run < needed; i++)
+        {
+            int cluster = result.chain[i / per_cluster];
+            int start = fat16_cluster_to_sector(private, cluster) * disk->sector_size;
+            result.pos[run++] = start + (i % per_cluster) * 32;
+            if (run == needed && i + 1 < available)
+            {
+                cluster = result.chain[(i + 1) / per_cluster];
+                start = fat16_cluster_to_sector(private, cluster) * disk->sector_size;
+                result.end_pos = start + ((i + 1) % per_cluster) * 32;
+            }
+        }
+        result.consumed_end = 1;
+    }
+    *out = result;
+    return 0;
+}
+
+static int fat16_extend_directory(struct disk *disk, struct fat_slot_reservation *slots)
+{
+    int res = fat16_prepare_write(disk);
+    if (res < 0 || !slots->extra)
+    {
+        return res;
+    }
+    int changed = 0;
+    res = fat16_zero_clusters(disk, slots->chain, slots->extra, &changed);
+    if (res == 0)
+    {
+        res = fat16_flush(disk);
+    }
+    if (res == 0)
+    {
+        res = fat16_link_extension(disk, slots->chain, slots->extra, slots->old_tail);
+    }
+    if (res < 0 && changed)
+    {
+        struct fat_private *private = disk->fs_private;
+        private->fat_cache_valid = 0;
+        private->mutation_disabled = 1;
+        return -EIO;
+    }
+    return res;
+}
+
 static int fat16_write_bytes(struct disk *disk, void *private_data, const void *in, uint32_t count)
 {
     struct fat_file_descriptor *desc = private_data;
@@ -2176,20 +2387,10 @@ static int fat16_write_bytes(struct disk *disk, void *private_data, const void *
         cursor.index = index;
         cursor.valid = 1;
     }
-    char zero[512];
-    memset(zero, 0, sizeof(zero));
-    for (int i = 0; i < extra; i++)
+    res = fat16_zero_clusters(disk, chain, extra, &changed);
+    if (res < 0)
     {
-        int pos = fat16_cluster_to_sector(private, chain[i]) * disk->sector_size;
-        for (int offset = 0; offset < bytes; offset += sizeof(zero))
-        {
-            res = fat16_write_at(disk, pos + offset, zero, sizeof(zero));
-            if (res < 0)
-            {
-                goto out;
-            }
-            changed = 1;
-        }
+        goto out;
     }
     uint32_t position = start;
     uint32_t left = count;
@@ -2240,38 +2441,10 @@ static int fat16_write_bytes(struct disk *disk, void *private_data, const void *
     }
     if (extra)
     {
-        // The detached extension must be durable in both copies before attaching the old tail.
-        for (int copy = 0; copy < 2; copy++)
+        res = fat16_link_extension(disk, chain, extra, old_tail);
+        if (res < 0)
         {
-            for (int i = 0; i < extra; i++)
-            {
-                res = fat16_set_entry(disk, copy, chain[i], i + 1 < extra ? chain[i + 1] : 0xFFFF);
-                if (res < 0)
-                {
-                    goto out;
-                }
-            }
-            res = fat16_flush(disk);
-            if (res < 0)
-            {
-                goto out;
-            }
-        }
-        if (old_count)
-        {
-            for (int copy = 0; copy < 2; copy++)
-            {
-                res = fat16_set_entry(disk, copy, old_tail, chain[0]);
-                if (res < 0)
-                {
-                    goto out;
-                }
-                res = fat16_flush(disk);
-                if (res < 0)
-                {
-                    goto out;
-                }
-            }
+            goto out;
         }
     }
     if (!old_count)

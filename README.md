@@ -813,6 +813,15 @@ isolate every resource or protect against every kernel bug.
   a FAT entry reads and rewrites its sector in each copy and empties the cache, as do write preparation and any failed
   write or flush. The first write after boot still reads and compares both FATs whole (64 sectors on the default
   image).
+- **Directory storage.** The extended directory backend can append clusters up to 2 MiB (65,536 raw slots),
+  but no public creation call uses it yet. The root never grows, and syscall 13 still refuses a full directory
+  with `-ENOSPC`. A 2 KiB directory cluster containing `.` and `..` has room for 62 short entries through 13.
+  Legacy opens and program loading (13, 6 and 7) materialize subdirectories: a grown 2 MiB directory can need
+  2 MiB of temporary heap per level, with two levels held at once during traversal. Failure releases that memory.
+  Directory walking keeps interrupts off: an extended path can scan about 16 MiB on the default image,
+  or 128 x 2 MiB on a crafted one, plus FAT-chain work (see [Listing directories](#listing-directories)).
+  The loader of whole directories that 13, 6 and 7 still use has no 65,536-slot limit: on a crafted image it
+  can allocate up to all the free heap per path level and scan with interrupts off.
 - **Crash safety.** Writes follow a fixed order (see [Writing files](#writing-files)), but there is no journal and
   no rollback: a crash or a device error can leave lost clusters, FAT copies that differ (then RorthOX refuses to
   write until the image is repaired), a file with more clusters than its size (it reads, but append and write
