@@ -1148,6 +1148,169 @@ static int fat16_directory_at(struct disk *disk, int first, uint32_t index, stru
     return 1;
 }
 
+// Validate allocated storage before allocating the collision bitmap, even past a 0x00 tail.
+static int fat16_alias_slots(struct disk *disk, int first)
+{
+    struct fat_private *private = disk->fs_private;
+    if (!first)
+    {
+        return private->header.primary_header.root_dir_entries;
+    }
+    uint32_t slots = private->header.primary_header.sectors_per_cluster * disk->sector_size / 32;
+    uint32_t count = 0;
+    int cluster = first;
+    for (;;)
+    {
+        if (!fat16_valid_cluster(disk, cluster) || !slots || slots > 65536 || count > 65536 - slots)
+        {
+            return -EIO;
+        }
+        count += slots;
+        int next = fat16_get_fat_entry(disk, cluster);
+        if (next < 0)
+        {
+            return next;
+        }
+        if (next >= RORTHOX_FAT16_EOC_START)
+        {
+            return count;
+        }
+        cluster = next;
+    }
+}
+
+// IF=0, kernel addresses only. No disk writes; release all alias state before publication.
+// A name that isn't a direct 8.3 name gets a tail that is free among the aliases and long names
+// of <parent>; whether <name> itself exists is not checked here, so a caller resolves existing
+// names first and chooses an alias only for a name that is free.
+static int fat16_choose_alias(struct disk *disk, int parent, const char *name, uint8_t alias[11], int *lfn_count)
+{
+    if (!disk || !disk->fs_private || !alias || !lfn_count)
+    {
+        return -EINVARG;
+    }
+    struct vfat_alias basis;
+    int res = vfat_alias_basis(name, &basis);
+    if (res < 0)
+    {
+        return res;
+    }
+    int slots = fat16_alias_slots(disk, parent);
+    if (slots < 0)
+    {
+        return slots;
+    }
+    uint32_t limit = 2 * (uint32_t)slots + 1;
+    if (limit > 999999)
+    {
+        limit = 999999;
+    }
+    uint8_t *bitmap = basis.direct ? 0 : kzalloc((limit + 7) / 8);
+    if (!basis.direct && !bitmap)
+    {
+        return -ENOMEM;
+    }
+    uint8_t candidate[32] = {0};
+    vfat_alias_candidate(&basis, basis.direct ? 0 : 1, candidate);
+    char spelling[13];
+    vfat_short_name(candidate, spelling);
+    struct fat_directory_cursor cursor;
+    res = fat16_directory_start(disk, parent, &cursor);
+    if (res < 0)
+    {
+        goto out;
+    }
+    struct vfat_lfn lfn;
+    vfat_lfn_reset(&lfn);
+    struct fat_directory_item item;
+    int pos;
+    int scanned = 0;
+    while ((res = fat16_directory_next(&cursor, &item, &pos)) > 0)
+    {
+        // The directory was sized above; a longer walk means the media changed in between.
+        if (++scanned > slots)
+        {
+            res = -EIO;
+            goto out;
+        }
+        uint8_t *raw = (uint8_t *)&item;
+        if (!raw[0])
+        {
+            break;
+        }
+        if (raw[0] == 0xE5)
+        {
+            vfat_lfn_reset(&lfn);
+            continue;
+        }
+        if (item.attribute == 0x0F)
+        {
+            vfat_lfn_feed(&lfn, raw);
+            continue;
+        }
+        int supported = !(item.attribute & FAT_FILE_VOLUME_LABEL) && vfat_lfn_finish(&lfn, raw);
+        if (basis.direct)
+        {
+            if (istrncmp((char *)raw, (char *)candidate, 11) == 0 ||
+                (supported && istrncmp(lfn.name, spelling, 256) == 0))
+            {
+                res = -EISTKN;
+                goto out;
+            }
+        }
+        else
+        {
+            char short_name[13];
+            vfat_short_name(raw, short_name);
+            for (int i = 0; i < 2; i++)
+            {
+                uint32_t n = vfat_alias_number(&basis, i ? (supported ? lfn.name : "") : short_name);
+                if (n && n <= limit)
+                {
+                    vfat_alias_candidate(&basis, n, candidate);
+                    if (!i && istrncmp((char *)raw, (char *)candidate, 11) != 0)
+                    {
+                        continue;
+                    }
+                    bitmap[(n - 1) / 8] |= 1 << ((n - 1) % 8);
+                }
+            }
+        }
+        vfat_lfn_reset(&lfn);
+    }
+    if (res < 0)
+    {
+        goto out;
+    }
+    uint32_t tail = 0;
+    if (!basis.direct)
+    {
+        for (tail = 1; tail <= limit; tail++)
+        {
+            if (!(bitmap[(tail - 1) / 8] & (1 << ((tail - 1) % 8))))
+            {
+                break;
+            }
+        }
+        if (tail > limit)
+        {
+            res = -ENOSPC;
+            goto out;
+        }
+    }
+    res = vfat_alias_candidate(&basis, tail, alias);
+    if (!res)
+    {
+        *lfn_count = basis.lfn ? (strlen(name) + 12) / 13 : 0;
+    }
+out:
+    if (bitmap)
+    {
+        kfree(bitmap);
+    }
+    return res;
+}
+
 static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t index, struct rorthox_dirent *out)
 {
     struct fat_record record;

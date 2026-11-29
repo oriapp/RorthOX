@@ -23,4 +23,20 @@ int vfat_lfn_finish(struct vfat_lfn *state, const uint8_t alias[11]);
 void vfat_short_name(const uint8_t entry[32], char out[13]);
 int vfat_short_match(const uint8_t entry[32], const char *name);
 
+struct vfat_alias
+{
+    uint8_t base[8];
+    uint8_t extension[3];
+    uint8_t length;
+    uint8_t extension_length;
+    uint8_t direct;
+    uint8_t lfn;
+};
+
+int vfat_alias_basis(const char *name, struct vfat_alias *basis);
+int vfat_alias_candidate(const struct vfat_alias *basis, uint32_t tail, uint8_t alias[11]);
+uint32_t vfat_alias_number(const struct vfat_alias *basis, const char *name);
+// Capacity is in bytes; success returns the number of physical LFN entries (short entry excluded).
+int vfat_lfn_encode(const char *name, const uint8_t alias[11], uint8_t *records, uint32_t capacity);
+
 #endif
