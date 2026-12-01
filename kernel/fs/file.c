@@ -357,6 +357,23 @@ int file_unlink(const char *filename)
     return res;
 }
 
+int file_mkdir(const char *filename)
+{
+    struct path_root *root = pathparser_parse_extended(filename, 0);
+    if (ISERR(root))
+    {
+        return ERROR_I(root);
+    }
+    int res = -EIO;
+    struct disk *disk = disk_get(root->drive_no);
+    if (disk && disk->filesystem)
+    {
+        res = disk->filesystem->mkdir ? disk->filesystem->mkdir(disk, root->first) : -EUNIMP;
+    }
+    pathparser_free_extended(root);
+    return res;
+}
+
 int file_read(int fd, void *buffer, uint32_t count)
 {
     struct file_descriptor *desc = file_get_descriptor(fd);

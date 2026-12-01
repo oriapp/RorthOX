@@ -232,17 +232,106 @@ out:
     return failed;
 }
 
+// A directory that exists and lists empty (no `.`, `..` or anything else).
+static int empty_dir(const char *path)
+{
+    struct rorthox_dirent out;
+    return rorthox_readdir(path, 0, &out) == 0;
+}
+
+// Find name in the listing of dir; its attributes and size must be those of a directory.
+static int listed_dir(const char *dir, const char *name)
+{
+    struct rorthox_dirent out;
+    uint32_t cursor = 0;
+    int next;
+    while ((next = rorthox_readdir(dir, cursor, &out)) > 0)
+    {
+        if (istrncmp(out.name, name, sizeof(out.name)) == 0) return out.attributes == 0x10 && out.filesize == 0;
+        cursor = next;
+    }
+    return 0;
+}
+
+static int mkdir_test(void)
+{
+    int fd = 0, failed = 1;
+    char unterminated[260], text[8] = {0}, path[16];
+    char *span = 0;
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: mkdir FAIL %s\n", label); goto out; } } while (0)
+    EXPECT(rorthox_mkdir("0:/A long directory name for mkdir") == 0, "long name result");
+    EXPECT(empty_dir("0:/A long directory name for mkdir") && listed_dir("0:/", "A long directory name for mkdir"),
+        "long name listed");
+    EXPECT(rorthox_mkdir("0:/NEWDIR") == 0 && empty_dir("0:/NEWDIR") && listed_dir("0:/", "NEWDIR"), "short name");
+    EXPECT(rorthox_mkdir("0:/NEWDIR/Sub dir") == 0 && empty_dir("0:/NEWDIR/Sub dir") &&
+        listed_dir("0:/NEWDIR", "Sub dir"), "nested");
+    EXPECT(rorthox_mkdir("0:/A long directory name for mkdir/INNER") == 0 &&
+        empty_dir("0:/ALONGD~1/inner"), "nested in a long name");
+    EXPECT(rorthox_mkdir("0:/d/Nested in d") == 0 && empty_dir("0:/d/Nested in d"), "nested in an old directory");
+    // A file made through 25 inside the new directory.
+    fd = rorthox_open_long("0:/NEWDIR/Sub dir/File in a new directory.txt", RORTHOX_FILE_WRITE);
+    EXPECT(fd == 1 && rorthox_write(fd, "inside", 6) == 6 && rorthox_close(fd) == 0, "file in it");
+    fd = rorthox_open_long("0:/newdir/SUB DIR/file in a new directory.txt", RORTHOX_FILE_READ);
+    EXPECT(fd == 1 && rorthox_read(fd, text, 7) == 6 && strncmp(text, "inside", 6) == 0 && rorthox_close(fd) == 0,
+        "file read back");
+    fd = 0;
+    // The full directory has to grow for a long name.
+    EXPECT(rorthox_mkdir("0:/full/Grown directory") == 0 && empty_dir("0:/full/Grown directory"), "growth");
+    // A new directory holds 62 entries in its first cluster; the 63rd grows it.
+    EXPECT(rorthox_mkdir("0:/grow") == 0, "grow");
+    memcpy(path, "0:/grow/D00", 12);
+    for (int i = 0; i < 62; i++)
+    {
+        path[9] = '0' + i / 10;
+        path[10] = '0' + i % 10;
+        EXPECT(rorthox_mkdir(path) == 0, "grow entry");
+    }
+    EXPECT(rorthox_mkdir("0:/grow/The 63rd entry") == 0 && empty_dir("0:/grow/The 63rd entry") &&
+        empty_dir("0:/grow/D61"), "grow past one cluster");
+    // Existing names, in either namespace and any case: files, directories, aliases and the label.
+    EXPECT(rorthox_mkdir("0:/NEWDIR") == -EISTKN && rorthox_mkdir("0:/newdir") == -EISTKN, "existing directory");
+    EXPECT(rorthox_mkdir("0:/a LONG directory name for MKDIR") == -EISTKN &&
+        rorthox_mkdir("0:/ALONGD~1") == -EISTKN, "existing long name and alias");
+    EXPECT(rorthox_mkdir("0:/KEEP.TXT") == -EISTKN && rorthox_mkdir("0:/d") == -EISTKN, "existing file");
+    EXPECT(rorthox_mkdir("0:/RORTHOX") == -EISTKN && rorthox_mkdir("0:/rorthox") == -EISTKN, "volume label");
+    EXPECT(rorthox_mkdir("0:/nodir/x") == -ENOENT && rorthox_mkdir("0:/nodir/y/z") == -ENOENT, "missing parent");
+    EXPECT(rorthox_mkdir("0:/KEEP.TXT/x") == -EIO, "file as parent");
+    EXPECT(rorthox_mkdir("0:/rodir/x") == -ERDONLY, "read-only parent");
+    EXPECT(rorthox_mkdir("0:/") == -EINVARG && rorthox_mkdir("0:/NEWDIR/.") == -EINVARG &&
+        rorthox_mkdir("0:/NEWDIR/..") == -EINVARG && rorthox_mkdir("0://x") == -EINVARG &&
+        rorthox_mkdir("0:/x/") == -EINVARG && rorthox_mkdir("0:/bad?") == -EINVARG, "path syntax");
+    for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
+    EXPECT(rorthox_mkdir(unterminated) == -EINVARG, "unterminated path");
+    EXPECT(rorthox_mkdir(0) == -EINVARG && rorthox_mkdir((char *)0x100000) == -EINVARG, "bad path pointers");
+    EXPECT(bad_stack(SYSCALL_MKDIR, 0x100000) == -EINVARG, "bad operand");
+    span = malloc(4097);
+    EXPECT(span, "allocation");
+    // Mapped padding is writable, but not owned for syscall copying.
+    for (int i = 0; i < 11; i++) span[4096 + i] = "0:/SPANDIR"[i];
+    EXPECT(rorthox_mkdir(span + 4096) == -EINVARG, "partial path ownership");
+    EXPECT(rorthox_open_long("0:/SPANDIR", RORTHOX_FILE_READ) == -ENOENT &&
+        rorthox_open_long("0:/rodir/x", RORTHOX_FILE_READ) == -ENOENT, "refused calls made nothing");
+    failed = 0;
+out:
+    if (fd > 0) rorthox_close(fd);
+    if (span) free(span);
+    printf("fstest: mkdir %s\n", failed ? "FAIL" : "PASS");
+#undef EXPECT
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strncmp(argv[1], "open-long", 10) == 0) return open_long_test();
     if (argc == 2 && strncmp(argv[1], "unlink", 7) == 0) return unlink_test();
+    if (argc == 2 && strncmp(argv[1], "mkdir", 6) == 0) return mkdir_test();
     if (argc == 3 && strncmp(argv[1], "bad", 4) == 0)
     {
         return bad_mode(argv[2]);
     }
     if (argc != 4 || strncmp(argv[1], "list", 5) != 0)
     {
-        printf("fstest: use list path expected-count, bad path, open-long or unlink\n");
+        printf("fstest: use list path expected-count, bad path, open-long, unlink or mkdir\n");
         return 1;
     }
     int expected = 0;

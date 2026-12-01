@@ -25,6 +25,7 @@ global rorthox_get_ticks:function
 global rorthox_readdir:function
 global rorthox_open_long:function
 global rorthox_unlink:function
+global rorthox_mkdir:function
 
 ; void print(const char message);
 print:
@@ -272,6 +273,17 @@ rorthox_unlink:
     mov ebp, esp
     push dword[ebp+8]
     mov eax, SYSCALL_UNLINK
+    int SYSCALL_VECTOR
+    add esp, 4
+    pop ebp
+    ret
+
+; int rorthox_mkdir(const char *path);
+rorthox_mkdir:
+    push ebp
+    mov ebp, esp
+    push dword[ebp+8]
+    mov eax, SYSCALL_MKDIR
     int SYSCALL_VECTOR
     add esp, 4
     pop ebp

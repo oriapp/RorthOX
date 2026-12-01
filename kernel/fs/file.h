@@ -67,6 +67,7 @@ struct filesystem
     int (*seek_signed)(void *private, int offset, FILE_SEEK_MODE whence);
     int (*readdir)(struct disk *disk, struct path_part *path, uint32_t cursor, struct rorthox_dirent *out);
     int (*unlink)(struct disk *disk, struct path_part *path);
+    int (*mkdir)(struct disk *disk, struct path_part *path);
     char name[20];
 };
 
@@ -102,6 +103,8 @@ int file_validate_path(const char *filename);
 int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent *out);
 // Removes a file by its extended path (kernel address); syntax is checked before any lookup.
 int file_unlink(const char *filename);
+// Creates one directory by its extended path (kernel address); syntax is checked before any lookup.
+int file_mkdir(const char *filename);
 
 void fs_insert_filesystem(struct filesystem *filesystem);
 struct filesystem *fs_resolve(struct disk *disk);

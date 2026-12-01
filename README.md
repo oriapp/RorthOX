@@ -38,12 +38,12 @@ Everything in this list is checked by `make test` or was run in QEMU.
 - **Disk:** ATA PIO (LBA28) with polling and status checks: reads, writes (WRITE SECTORS), FLUSH CACHE, and IDENTIFY
   DEVICE to find out whether and how far the disk can be written.
 - **FAT16:** a path parser (`0:/dir/file`), a small VFS and a FAT16 driver with ASCII VFAT long names,
-  8.3 aliases, subdirectories and cluster chains. It can create files in existing directories, truncate them, overwrite them in place, append to them and remove them.
+  8.3 aliases, subdirectories and cluster chains. It can create files in existing directories, truncate them, overwrite them in place, append to them and remove them, and create directories.
   Every change goes to the disk in a fixed order with a flush after each step (see
   [Writing files](#writing-files)), and both FAT copies are kept the same.
 - **Files from programs:** syscalls 13-18 open, read, write, seek, stat and close files. Each process has its own
   16 handles, which are closed when it exits or faults. Syscall 24 lists directories; 25 opens ASCII long names
-  and can grow subdirectories when creating files; 20 removes a file. A file written this way stays on the disk image and can be
+  and can grow subdirectories when creating files; 20 removes a file and 22 creates a directory. A file written this way stays on the disk image and can be
   read back after a reboot, and a program copied this way can be run from the shell.
 - **Programs:** ELF32 executables up to 8 MiB per file by default (each load segment gets its own zeroed memory, mapped
   writable only when the segment is) and flat binaries up to 1 MiB, loaded at 0x400000 and run in ring 3 with their own
@@ -65,7 +65,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 23 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
+- **Syscalls:** 24 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
   from user memory goes through a checked copy: only memory the program owns and has mapped, so a bad pointer can't
   crash the kernel. The call fails instead and the program carries on. A file read or write checks the whole buffer
   before it touches the disk.
@@ -144,8 +144,8 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x112B63 | kernel image (`kernel.bin`, 76,644 bytes; the disk reserves 101,888) |
-| 0x113000-0x11566B | kernel `.bss` |
+| 0x100000-0x113B67 | kernel image (`kernel.bin`, 80,744 bytes; the disk reserves 101,888) |
+| 0x114000-0x11666B | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
@@ -236,6 +236,7 @@ numbers are in `config.mk`, the handlers in `kernel/isr80h/`, the wrappers in `p
 | 18 | `rorthox_close(fd)` | closes a handle |
 | 19 | `rorthox_get_ticks()` | returns delivered timer ticks since boot as a `uint32_t`, with no arguments |
 | 20 | `rorthox_unlink(path)` | removes a file by its short or ASCII long name and frees its clusters; returns 0 |
+| 22 | `rorthox_mkdir(path)` | creates one empty directory with a short or ASCII long name in an existing directory; returns 0 |
 | 24 | `rorthox_readdir(path, cursor, out)` | returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success |
 | 25 | `rorthox_open_long(path, mode)` | opens an ASCII long name, returning a normal handle (1-16); creation may grow a subdirectory |
 
@@ -279,6 +280,13 @@ in `include/rorthox/status.h`. Errors come back as negative numbers.
   process, by either name (`-EISTKN`); the volume label is not a file (`-ENOENT`). A file whose long-name records
   are damaged or not ASCII is `-EIO`. Error order: a bad pointer or an unterminated 260-byte path is `-EINVARG`, then
   the path syntax (`.` and `..` are never names), then the lookup and the checks above, then the disk.
+- **Mkdir (syscall 22)** takes the same paths as 25 and creates one directory (never missing parents), with a long
+  name and an 8.3 alias chosen like 25 does for files, attribute 0x10, size 0, and one zeroed cluster that holds
+  its `.` and `..` entries. Its parent can grow like with 25 (not the root). A name that exists as a file or a
+  directory, by its long name or its alias in any letter case, or whose alias is the volume label's, is `-EISTKN`;
+  a missing parent is `-ENOENT`, a file used as a parent `-EIO`, a read-only parent `-ERDONLY`, the root, `.`,
+  `..` and other bad paths `-EINVARG`, and no free cluster (or no room for the parent to grow) `-ENOSPC`. Error
+  order as for 20: pointer and copy, then path syntax, then the lookup and the checks above, then the disk.
 - **Reads and writes** move at most 4096 bytes per call and can return less than asked for, so programs loop.
   The whole buffer the program passes is checked first: if any part of it isn't the program's own memory (or, for a
   read, isn't writable), the call fails with nothing transferred and the position unchanged. A count of 0 does
@@ -293,14 +301,14 @@ in `include/rorthox/status.h`. Errors come back as negative numbers.
 
 | Error | Value | When |
 |---|---|---|
-| `EIO` | -1 | disk error, broken or inconsistent FAT data, a path that goes through a file (`0:/OLD.BIN/X`), unlink of a file with a damaged long name, or writing after an earlier write error |
+| `EIO` | -1 | disk error, broken or inconsistent FAT data, a path that goes through a file (`0:/OLD.BIN/X`, also as the parent of a new directory), unlink of a file with a damaged long name, or writing after an earlier write error |
 | `EINVARG` | -2 | bad path, mode, origin, pointer or count; a directory; a seek outside the file |
 | `ENOMEM` | -3 | the kernel heap is full |
-| `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25, unlink of a read-only file or in a read-only directory, or the disk can't be written |
-| `EISTKN` | -8 | the requested short alias is occupied by a volume label, or unlink of a file that is open |
+| `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25 or 22, unlink of a read-only file or in a read-only directory, or the disk can't be written |
+| `EISTKN` | -8 | the requested short alias is occupied by a volume label, unlink of a file that is open, or mkdir of a name that exists |
 | `ENOENT` | -10 | the file (for reading) or a parent directory doesn't exist |
 | `EBADF` | -11 | not an open handle of this process, or the wrong kind of handle |
-| `ENOSPC` | -12 | no free 2 KiB cluster left on the default image, a full directory through 13, a full fixed root, or directory growth past 2 MiB through 25 |
+| `ENOSPC` | -12 | no free 2 KiB cluster left on the default image, a full directory through 13, a full fixed root, or directory growth past 2 MiB through 25 or 22 |
 | `EMFILE` | -13 | the process already has 16 open files |
 | `EFBIG` | -14 | the file would pass 2 GiB - 1 |
 
@@ -373,6 +381,14 @@ after the short entry leaves orphan long-name records and lost clusters; a stop 
 clusters; a stop between the two FATs, FAT copies that differ. In no case is the name still live with its clusters
 freed.
 
+`rorthox_mkdir` checks the name, the parent and its attributes, chooses the alias, reserves the parent's slots (and
+the clusters it may grow by) and a free cluster for the new directory before it writes. Then it zero-fills that
+cluster with `.` (the new directory) and `..` (the parent's first cluster, 0 for the root) in its first two slots
+(flush), ends its chain in FAT 1 (flush) and FAT 2 (flush), grows the parent if it has to (as 25 does), and only
+then writes the long-name records (flush) and the short entry (flush) that make the directory live. A stop before
+the short entry leaves a lost cluster, maybe a grown parent and orphan long-name records; a stop between the two
+FATs, FAT copies that differ. In no case is a directory live whose cluster isn't zeroed or ended in both FATs.
+
 There's no rollback and no journal. If a disk write or flush fails, or a FAT read fails after the call has already
 written data (an overwrite that goes on into its next cluster looks that cluster up in the FAT) or while it checks
 the clusters of a directory extension, the call returns
@@ -421,7 +437,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (76,644 bytes right now) |
+| `bin/kernel.bin` | the kernel (80,744 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,195,776 bytes) |
 
@@ -637,7 +653,7 @@ while the debugger is attached, and no change to the build.
 | FAT sector cache | `fat-cache` | the real FAT16, VFS and streamer code on the host image disk, counting every sector read: 1024 lookups in one FAT sector read it once; a 520-cluster file read with one call reads each FAT sector at most once per run of its links and never the second FAT; a lookup in another sector reads that one, and a chain whose every link changes FAT sector reads back in its order; after a failed sector read, a write of the first FAT, a failed write or flush, or a write preparation, the next lookup reads its sector again and sees the disk's value; files rewritten after a warm read, and a file written with two calls on one handle, read back and leave both FATs equal; a warm cache never hides FATs that differ on the disk (`-EIO`, nothing written) |
 | Read cursors | `fat-cursor` | the real FAT16, VFS and streamer code on the host image disk, with a 16-cluster file whose links alternate between two FAT sectors, so that each link followed costs one FAT sector read: reading it whole with `file_read` or `fread`, 1 or 4096 bytes per call, follows at most 15 links (one per cluster boundary); reads that end exactly at a cluster boundary, start at one or cross one give the right bytes; forward seeks walk on from the last cluster read, backward seeks read the right bytes, and two open files keep their own place; a refused seek leaves the position and the place in the chain alone; when any one disk read of a read fails, `file_read` keeps its position and `fread` the items read before it, and the retry reads the right bytes; a reader whose file another handle truncates and writes again elsewhere sees end of file, then the new bytes, never the old clusters (filled with poison); a chain looped back to its start under a size past the longest chain the volume can have gives `-EIO` for a read past that chain, also with the cursor right before it; both images pass `fsck.fat -n` |
 | Write cursors | `fat-write-cursor` | the real FAT16, VFS and streamer code on the host image disk, with files whose every cluster is in another FAT sector, so that each link followed costs one FAT sector read: 64-byte writes over an 8-cluster file follow at most one link per cluster and take no heap memory; growing a file by 64-byte writes or appends follows no link and takes at most 16 bytes of heap per new cluster; a handle whose file another handle truncated and wrote again on other clusters, or grew, writes to the file's current clusters; two appenders taking turns each append at the current end; a peer's write that keeps the size doesn't make an appender walk the chain again; a write one cluster bigger than the free space gives `-ENOSPC` and changes no sector, no heap memory and no position; a FAT read that fails before any data is written leaves the position and the bytes as they were, one that fails in the middle of an overwrite gives `-EIO`, keeps the position, leaves the bytes already written and turns writes off; an append whose FAT or directory write fails leaves the position, the size and the bytes a reader sees as they were; the disk sees the data, the new clusters in FAT 1 and in FAT 2, the old last cluster's link in each, then the directory entry, each followed by a flush; every image passes `fsck.fat -n` |
-| Paths | `fs-path` | the old path rules stay as they were: what `file_validate_path`, the path parser, `fopen_status` and `file_open` give for 1113 paths (every byte at four places in a name, 8.3 lengths, 104-112 characters around the 108-byte limit, drives, separators, dots and spaces) equals the recorded matrix byte for byte; the second path parser (for longer names, used by syscalls 20, 24 and 25) takes paths of at most 259 bytes that start with `0:/`, 1-128 components of 1-255 printable ASCII characters without `"`, `*`, `:`, `<`, `>`, `?`, `\` or a vertical bar, and no empty, `.` or `..` component and none that starts or ends with a space or ends with a dot; it never reads past 260 bytes of its input, allocates once per path and nothing for a refused one, leaves nothing allocated when an allocation fails, and an open with it of a read-only program for writing or appending is `-ERDONLY` and writes nothing |
+| Paths | `fs-path` | the old path rules stay as they were: what `file_validate_path`, the path parser, `fopen_status` and `file_open` give for 1113 paths (every byte at four places in a name, 8.3 lengths, 104-112 characters around the 108-byte limit, drives, separators, dots and spaces) equals the recorded matrix byte for byte; the second path parser (for longer names, used by syscalls 20, 22, 24 and 25) takes paths of at most 259 bytes that start with `0:/`, 1-128 components of 1-255 printable ASCII characters without `"`, `*`, `:`, `<`, `>`, `?`, `\` or a vertical bar, and no empty, `.` or `..` component and none that starts or ends with a space or ends with a dot; it never reads past 260 bytes of its input, allocates once per path and nothing for a refused one, leaves nothing allocated when an allocation fails, and an open with it of a read-only program for writing or appending is `-ERDONLY` and writes nothing |
 | Long names, reading | `fat-vfat-read` | the real FAT16, VFS and streamer code on the host image disk, with long names written by mtools on the old layout and on a volume with 512-byte clusters: the extended open (syscall 25 calls it) finds a file by its long name in any letter case or by its short alias, also through long-named directories and when the name crosses a sector or a gap in its directory's cluster chain, and reads the bytes mtools wrote; a damaged long name (checksum, ordinals, the LAST flag, type byte, first-cluster word, padding, more than 255 characters, characters outside printable ASCII or not allowed in names, `.` and `..`) is unknown, and so is every shorter piece of it, while the short alias still opens the file; the volume label is never a file, a directory with a bad first cluster gives `-EIO`, and so does a name that two records answer to; every failed allocation or disk read gives an error and leaves nothing allocated; the old entry points give what they gave before; a short name's bytes outside printable ASCII show as `?` and match no path; checksums agree with mtools, and listing a directory allocates nothing; `fsck.fat -n` finds the valid images clean and gives each damaged one exactly its recorded findings |
 | Long names, writing | `fat-vfat-name` | the extended open writes long names (see the creating row); the pieces under it are checked on the host with the real `vfat.c` and `fat16.c` on the image disk, against names mtools stores and records packed by the fixture script: the short alias (uppercase 8.3 stays as it is, lower and mixed case get a long name and no tail, the last dot starts the extension, spaces and other dots drop out, `+ , ; = [ ]` become `_`, extensions are cut at three characters, `~1` otherwise), long-name entries of 13, 26 and 255 characters equal to the packed ones byte for byte (ordinals, last-piece flag, checksum, padding), an output that is too small refused and left alone, checksum known answers, tails `~1` to `~999999` and what is not a candidate; the choice of a free alias sees live aliases, long names (but not one in front of a deleted record) and a volume label (a name whose own alias is taken is `-EISTKN`), sets no bit outside its bitmap for a tail far above it (`L~999999.TXT`), allocates one bitmap of at most 16,385 bytes (checked with guard pages around it in a 65,536-slot directory) and none for an alias that needs no tail, answers `-EIO` before allocating for a directory that is already bigger, stops with `-EIO` when the chain loops after the directory was sized, and gives an error with nothing left allocated when any allocation or any disk read fails; `fsck.fat -n` finds the largest-directory image clean |
 | Directory growth | `fat-directory-grow` | the extended open grows subdirectories (see the creating row); the pieces under it are checked on the host with the real `fat16.c` on the image disk, with 512-byte, 2 KiB and 64 KiB clusters (the 64 KiB one runs every case but only some of the failure positions): room for 1 to 21 record slots is found in a full subdirectory by taking free clusters (in their order, never assuming they sit next to each other or the old tail; two clusters with 512-byte clusters), across the end of the old cluster, or in deleted slots across fragmented clusters; the root never grows (`-ENOSPC`, also one slot short); a long-name set left without its short entry at the end of a directory is not built around and neither is a live record behind an end mark (`-EIO`), while a deleted slot after the orphan set is used; the 65,536-slot limit (full `-ENOSPC`, one cluster short takes one more, a cluster over `-EIO`, a free last slot takes one record and not two) and the extended lookup reading a 65,536-slot directory whole and refusing one whose slot 65,537 is an end mark; room in the 0x00 end of a directory puts the new end mark in the slot after the run, in the next cluster of a fragmented chain when the run ends a cluster; a drive that ends inside the directory chain gives `-EIO`; reserving writes and allocates nothing and leaves its output alone on an error, with every disk read of it failing in turn; extending zeroes the new clusters, flushes, links them in both FAT copies and only then the old tail (five flushes), no crash cut or subset of pending writes exposes an uninitialized cluster, and a failing write, flush or read at every position leaves a readable chain and stops later changes; `fsck.fat -n` finds the grown directories clean, `mdir` lists no record that was not there, and the orphan images are the ones it reports as orphaned; opening files and loading programs the way syscalls 13, 6 and 7 do from a directory that mtools grew, from one of 2 MiB and from one over 2 MiB leaves nothing allocated, also with every allocation failing in turn |
@@ -830,8 +846,8 @@ isolate every resource or protect against every kernel bug.
   (syscall 11) and overwrite text that the kernel or another program printed.
 - **Program lookup.** The search list is fixed when the kernel is built. There's no current directory and no
   environment, so there's no `PATH` to change at run time.
-- **Filesystem.** Long names are ASCII only; there is no Unicode/OEM conversion. There is no mkdir, rmdir or
-  rename; syscall 20 removes files only. Syscall 25 can grow subdirectories, but the root (511 file entries) is fixed-size and syscall 13 never
+- **Filesystem.** Long names are ASCII only; there is no Unicode/OEM conversion. There is no rmdir or
+  rename; syscall 20 removes files only. Syscalls 25 and 22 can grow subdirectories, but the root (511 file entries) is fixed-size and syscall 13 never
   grows a directory: a full one gives `-ENOSPC` there.
   Only the clusters that fit inside the real disk can be written (see [Disk image](#disk-image)), and every file,
   even a 1-byte one, takes a whole 2 KiB cluster on the default image. There are no permissions: any program can write or remove any file that
@@ -871,7 +887,7 @@ isolate every resource or protect against every kernel bug.
 - **What changed for syscalls 13-18.** The calls themselves are as before, but the image and the new call shift
   some of their results: the root of the default image holds 511 files (it held 64), a file takes a 2 KiB cluster
   (it took 64 KiB), so `-ENOSPC` comes in 2 KiB steps; syscall 13 never grows a directory, so a subdirectory holds
-  62 short entries through 13 while 25 grows it; and 13 can open a file that 25 made through its 8.3 alias, but
+  62 short entries through 13 while 25 grows it (a directory made by 22 too); and 13 can open a file that 25 made through its 8.3 alias, but
   it can't see or create long names. A file open through 13 (or 25) can't be removed: unlink gives `-EISTKN`
   until the handle is closed. Images made with the earlier layout read as before.
 - **Crash safety.** Writes follow a fixed order (see [Writing files](#writing-files)), but there is no journal and
@@ -898,7 +914,9 @@ isolate every resource or protect against every kernel bug.
   entry, and growing a directory adds at most two zero-filled clusters, each with its FAT entries written to both
   copies and flushed: one call can delay timer ticks and keys for as long as dozens of synchronous disk writes.
   Truncating an existing file frees its old chain in the same call. Syscall 20 makes the same lookup, then writes
-  up to 21 directory slots and every FAT entry of the file's chain in both copies, with four flushes.
+  up to 21 directory slots and every FAT entry of the file's chain in both copies, with four flushes. Syscall 22
+  makes the same lookups and scans as a 25 creation, then zero-fills one cluster and writes its FAT entry in both
+  copies (three flushes) before the parent's growth and records.
 - **One bad directory record.** The long-name lookup fails closed: a subdirectory record whose first cluster is
   outside the data area (a label, `.` and `..` are skipped) makes every lookup in that directory, by long name or by
   short alias, fail with `-EIO` until the image is repaired, and a listing fails when it reaches that record.

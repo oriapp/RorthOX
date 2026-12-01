@@ -188,6 +188,7 @@ static int fat16_write_bytes(struct disk *disk, void *private, const void *in, u
 static int fat16_seek_signed(void *private, int offset, FILE_SEEK_MODE whence);
 static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t index, struct rorthox_dirent *out);
 static int fat16_unlink(struct disk *disk, struct path_part *path);
+static int fat16_mkdir(struct disk *disk, struct path_part *path);
 
 int fat16_resolve(struct disk *disk);
 void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode);
@@ -210,7 +211,8 @@ struct filesystem fat16_fs =
         .write_bytes = fat16_write_bytes,
         .seek_signed = fat16_seek_signed,
         .readdir = fat16_readdir,
-        .unlink = fat16_unlink
+        .unlink = fat16_unlink,
+        .mkdir = fat16_mkdir
     };
 
 struct filesystem *fat16_init()
@@ -2625,6 +2627,117 @@ out:
         private->mutation_disabled = 1;
     }
     kfree(chain);
+    return res;
+}
+
+// IF=0, kernel addresses only. Every check, the alias, the parent's slots (and growth clusters) and the
+// child cluster are settled before the first write. Then the child cluster is zeroed with its `.` and
+// `..` records and flushed, its end-of-chain entry goes to FAT1 and FAT2 (each flushed), the parent
+// grows if it has to, and only then is the parent record published (long-name records, short entry
+// last). An interruption can leave a lost cluster or orphan long-name records, never a published
+// directory without initialized storage. No rollback; a failed write disables mutation.
+static int fat16_mkdir(struct disk *disk, struct path_part *path)
+{
+    struct fat_record record;
+    int parent;
+    int res = fat16_lookup_extended(disk, path, &parent, &record);
+    if (res != -ENOENT)
+    {
+        return res < 0 ? res : -EISTKN;
+    }
+    res = fat16_lookup_extended_core(disk, path, &parent, &record, 0, 1);
+    if (res < 0)
+    {
+        return res;
+    }
+    if (parent && (record.entry.attribute & FAT_FILE_READ_ONLY))
+    {
+        return -ERDONLY;
+    }
+    while (path->next)
+    {
+        path = path->next;
+    }
+    struct fat_directory_item entry;
+    memset(&entry, 0, sizeof(entry));
+    int count = 0;
+    res = fat16_choose_alias(disk, parent, path->part, (uint8_t *)&entry, &count);
+    if (res < 0)
+    {
+        return res;
+    }
+    uint8_t records[20][32];
+    if (count)
+    {
+        res = vfat_lfn_encode(path->part, (uint8_t *)&entry, (uint8_t *)records, sizeof(records));
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    entry.attribute = FAT_FILE_SUBDIRECTORY;
+    entry.creation_date = 0x0021;
+    entry.last_mod_date = 0x0021;
+    entry.last_access = 0x0021;
+    struct fat_slot_reservation slots;
+    res = fat16_reserve_slots(disk, parent, count + 1, &slots);
+    if (res < 0)
+    {
+        return res;
+    }
+    // The growth clusters are still free in the FAT: take the first free cluster that isn't one of them.
+    uint16_t candidates[3];
+    res = fat16_allocate(disk, candidates, slots.extra + 1);
+    if (res < 0)
+    {
+        return res;
+    }
+    int child = 0;
+    for (int i = 0; !child && i <= slots.extra; i++)
+    {
+        if ((!slots.extra || candidates[i] != slots.chain[0]) && (slots.extra < 2 || candidates[i] != slots.chain[1]))
+        {
+            child = candidates[i];
+        }
+    }
+    struct fat_private *private = disk->fs_private;
+    struct fat_directory_item dots[2];
+    memcpy(dots, &entry, sizeof(entry));
+    memcpy(dots[0].filename, ".          ", 11);
+    dots[0].low_16_bits_first_cluster = child;
+    dots[1] = dots[0];
+    dots[1].filename[1] = '.';
+    dots[1].low_16_bits_first_cluster = parent;
+    entry.low_16_bits_first_cluster = child;
+    uint16_t chain = child;
+    int changed = 0;
+    res = fat16_zero_clusters(disk, &chain, 1, &changed);
+    if (res == 0)
+    {
+        res = fat16_write_at(disk, fat16_cluster_to_sector(private, child) * disk->sector_size, dots, sizeof(dots));
+    }
+    if (res == 0)
+    {
+        res = fat16_flush(disk);
+    }
+    if (res == 0)
+    {
+        res = fat16_link_extension(disk, &chain, 1, 0);
+    }
+    if (res == 0)
+    {
+        res = fat16_extend_directory(disk, &slots);
+    }
+    if (res == 0)
+    {
+        res = fat16_publish_record(disk, &slots, records, &entry);
+    }
+    if (res < 0 && changed)
+    {
+        private->fat_cache_valid = 0;
+        private->mutation_disabled = 1;
+        return -EIO;
+    }
     return res;
 }
 
