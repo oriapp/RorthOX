@@ -20,9 +20,9 @@
 #   ticks     SYSCALL_GET_TICKS (19): emitted to the C header and the NASM include, can be moved
 #             (0), refused as a duplicate (18, 0x12), zero-padded, too long to fit 32 bits, or on
 #             the make command line; 1024 stops at the kernel's command table range check.
-#   fs calls  SYSCALL_UNLINK (20), SYSCALL_READDIR (24), SYSCALL_OPEN_LONG (25): each one in the C
-#             header and the NASM include, in the duplicate check (set to another syscall's number),
-#             and refused on the make command line.
+#   fs calls  SYSCALL_UNLINK (20), SYSCALL_MKDIR (22), SYSCALL_READDIR (24), SYSCALL_OPEN_LONG (25):
+#             each one in the C header and the NASM include, in the duplicate check (set to another
+#             syscall's number), and refused on the make command line.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -118,7 +118,7 @@ REJECTED="key-zero key-0xff key-255 key-0x10000 key-65536 key-wrap-hex key-wrap-
 key-word key-zero-padded syscall-dup syscall-dup-spelling sleep-dup sleep-dup-spelling sleep-zero-padded sleep-word \
 sleep-wrap-hex sleep-wrap-dec file-open-dup file-read-dup file-write-dup file-seek-dup file-stat-dup file-close-dup \
 file-read-zero-padded ticks-dup ticks-dup-spelling ticks-zero-padded ticks-wrap-hex ticks-wrap-dec \
-unlink-dup readdir-dup open-long-dup \
+unlink-dup mkdir-dup readdir-dup open-long-dup \
 stack-over-boot stack-wrap stack-part-page elf-zero elf-part-page elf-wrap-hex elf-wrap-dec elf-zero-padded budget-zero budget-part-page budget-wrap-hex budget-wrap-dec budget-zero-padded"
 echo "config-values: rejected values"
 reject key-zero             "$KEY_ERROR"     KEY_UP=0
@@ -157,6 +157,7 @@ reject ticks-zero-padded    "$NUMERIC_ERROR" SYSCALL_GET_TICKS=019
 reject ticks-wrap-hex       "$SYSCALL_ERROR" SYSCALL_GET_TICKS=0x10000000000000030
 reject ticks-wrap-dec       "$SYSCALL_ERROR" SYSCALL_GET_TICKS=18446744073709551664
 reject unlink-dup           "$SYSCALL_ERROR" SYSCALL_UNLINK=19
+reject mkdir-dup            "$SYSCALL_ERROR" SYSCALL_MKDIR=20
 reject readdir-dup          "$SYSCALL_ERROR" SYSCALL_READDIR=20
 reject open-long-dup        "$SYSCALL_ERROR" SYSCALL_OPEN_LONG=24
 reject stack-over-boot      '*** user stack must not overlap the kernel boot stack' USER_STACK_SIZE=0x200000
@@ -258,10 +259,10 @@ range_case sleep-range-last 1023 ok
 range_case sleep-range-past 1024 error
 range_case ticks-range-past 1024 error SYSCALL_GET_TICKS
 
-echo "config-values: file syscalls 13-18, ticks (19), unlink (20), readdir (24) and open-long (25) in the C header and the NASM include, and on the command line"
+echo "config-values: file syscalls 13-18, ticks (19), unlink (20), mkdir (22), readdir (24) and open-long (25) in the C header and the NASM include, and on the command line"
 FILE_SYSCALLS="SYSCALL_FILE_OPEN=13 SYSCALL_FILE_READ=14 SYSCALL_FILE_WRITE=15 SYSCALL_FILE_SEEK=16 SYSCALL_FILE_STAT=17 SYSCALL_FILE_CLOSE=18"
 TICKS_SYSCALL="SYSCALL_GET_TICKS=19"
-FS_SYSCALLS="SYSCALL_UNLINK=20 SYSCALL_READDIR=24 SYSCALL_OPEN_LONG=25"
+FS_SYSCALLS="SYSCALL_UNLINK=20 SYSCALL_MKDIR=22 SYSCALL_READDIR=24 SYSCALL_OPEN_LONG=25"
 set_values
 make -s -C "$FIX" build/config/rorthox-config.h build/config/rorthox-config.inc > "$FIX/file-emit.log" 2>&1 || true
 for pair in $FILE_SYSCALLS $TICKS_SYSCALL $FS_SYSCALLS; do
