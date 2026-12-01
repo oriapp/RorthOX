@@ -3,6 +3,7 @@
  * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the stack operand and
  * the copy of the path (must be asked for exactly 260 bytes) are stand-ins.
  * argv[1] = before.img from mkdir-image.py make (free clusters filled with 0xA5); argv[2] = export.
+ * argv[3] = small.img (512-byte clusters), argv[4] = its export.
  * Records, clusters and dot entries are checked with raw reads of the image here, not the kernel.
  */
 #include "host.h"
@@ -183,23 +184,44 @@ static void mount(void)
     current.process = &process;
 }
 
-// Crash cuts of the ledger since the reset: every position, every subset of the pending writes.
+// Crash cuts of the ledger since the reset: every position, every subset of the pending writes
+// (up to 12 pending; more, like the 21 long-name records of a 512-byte-cluster directory, give none,
+// all, every prefix, every suffix, every single write kept and every single write lost: 2^21 media
+// are too many to rebuild).
 static void cuts(const struct expect *e, const char *what, int need_final)
 {
+    static long masks[4096];
     int states = 0, bad = 0, finals = 0, max = 0;
     for (int at = 0; at <= fimg_ledger_count(); at++)
     {
         int k = fimg_cut_pending(at);
         if (k > max) max = k;
-        if (k > 12)
+        if (k > 24)
         {
-            // Zeroing a 2 KiB cluster is 4 pending sectors at most; more is not expected here.
             printf("FAIL %s: %d pending at %d\n", what, k, at); failures++; return;
         }
-        unsigned char keep[12];
-        for (int mask = 0; mask < (1 << k); mask++)
+        unsigned char keep[24];
+        long all = (1L << k) - 1;
+        int n = 0;
+        if (k <= 12)
         {
-            for (int i = 0; i < k; i++) keep[i] = (mask >> i) & 1;
+            for (long m = 0; m <= all; m++) masks[n++] = m;
+        }
+        else
+        {
+            masks[n++] = 0;
+            masks[n++] = all;
+            for (int i = 0; i < k; i++)
+            {
+                masks[n++] = (1L << i) - 1;           // the first i writes
+                masks[n++] = all & ~((1L << i) - 1);  // all but the first i
+                masks[n++] = 1L << i;                 // only write i
+                masks[n++] = all & ~(1L << i);        // all but write i
+            }
+        }
+        for (int j = 0; j < n; j++)
+        {
+            for (int i = 0; i < k; i++) keep[i] = (masks[j] >> i) & 1;
             view = fimg_cut(at, keep);
             int final;
             states++;
@@ -221,7 +243,7 @@ static const char *LONG = "0:/A long directory name for mkdir";
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) { printf("usage: host-mkdir <before.img> <export>\n"); return 2; }
+    if (argc != 5) { printf("usage: host-mkdir <before.img> <export> <small.img> <small export>\n"); return 2; }
     fimg_open(argv[1]);
     geometry();
     mount();
@@ -417,6 +439,42 @@ int main(int argc, char **argv)
     view = fimg_view_live();
     CHECK(fimg_export(view, argv[2]) == 0);
     for (int c = 2; c < total_clusters + 2; c++) if (fat(0, c) != fat(1, c)) { CHECK(!"FAT copies differ"); break; }
+
+    // A 512-byte-cluster volume, a parent with 2 free slots: the longest name the path copy allows
+    // (254 characters, 20 long-name records + the short one = 21 slots) needs two growth clusters.
+    // The child directory takes the first free cluster that is neither of them.
+    fimg_open(argv[3]);
+    geometry();
+    mount();
+    live = kalloc_live();
+    view = fimg_view_durable();
+    int small = dir_cluster(0, "P          ");
+    int free3[3] = { 0, 0, 0 }, nfree = 0;
+    for (int c = 2; c < total_clusters + 2 && nfree < 3; c++) if (!fat(0, c) && !fat(1, c)) free3[nfree++] = c;
+    CHECK(spc == 1 && small > 0 && fat(0, small) >= 0xFFF8 && nfree == 3);
+    char name[300];
+    memcpy(name, "0:/P/", 5);
+    memset(name + 5, 'n', 254);
+    name[259] = 0;
+    struct expect wide = { small, "NNNNNN~1   ", 20 };
+    fimg_ledger_reset();
+    CHECK(call(name) == 0);
+    pattern(order, sizeof(order));
+    printf("two growth clusters (512-byte clusters): writes %s\n", order);
+    CHECK(strncmp(order, "D|1|2|D|1|2|1|2|D|D|", 64) == 0);
+    cuts(&wide, "two growth clusters", 1);
+    view = fimg_view_live();
+    struct target wt;
+    CHECK(invariant(&wide, &final) && final && find(small, wide.alias, &wt) && wt.lfns == 20);
+    // The parent is the old cluster and the two growth clusters, in the order of the free clusters;
+    // the child is the next free cluster, in no chain but its own.
+    CHECK(fat(0, small) == free3[0] && fat(0, free3[0]) == free3[1] && fat(0, free3[1]) >= 0xFFF8);
+    CHECK(fat(1, small) == free3[0] && fat(1, free3[0]) == free3[1] && fat(1, free3[1]) >= 0xFFF8);
+    CHECK(wt.first == free3[2] && fat(0, wt.first) >= 0xFFF8 && fat(1, wt.first) >= 0xFFF8);
+    CHECK(slot_of(small, 47) >= 0 && slot_of(small, 48) < 0);
+    CHECK(call(name) == -EISTKN && kalloc_live() == live && kalloc_bad_frees() == 0);
+    CHECK(fimg_export(view, argv[4]) == 0);
+    for (int c = 2; c < total_clusters + 2; c++) if (fat(0, c) != fat(1, c)) { CHECK(!"FAT copies differ (512)"); break; }
 
     printf("mkdir host check: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

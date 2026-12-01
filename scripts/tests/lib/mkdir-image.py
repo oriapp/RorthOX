@@ -5,7 +5,8 @@
   mkdir-image.py inspect <out dir>        (after the guest ran 'fstest.elf mkdir')
   mkdir-image.py export <image> <before>  (inspect the image the host check exported)
 
-make writes <out>/mkdir.img and before.img (same bytes) and counts.txt. Root: fstest.elf, KEEP.TXT,
+make writes <out>/mkdir.img and before.img (same bytes) and counts.txt (one line per image for fsck.fat:
+mkdir.img, small.img). small.img is a second 512-byte-cluster volume for the host check. Root: fstest.elf, KEEP.TXT,
 d/ (NESTED.TXT), rodir/ (read-only, IN.TXT), full/ (every slot of its one cluster used), the label
 RORTHOX, and empty fillers so that the first free root slot is 14 of a 16-slot sector (a 4-slot set
 made there crosses a root sector). Every free data cluster is filled with 0xA5 bytes, so a directory
@@ -192,9 +193,42 @@ def make(out, osbin, fstest):
                 poisoned += 1
     open(image, 'wb').write(b)
     shutil.copyfile(image, os.path.join(out, 'before.img'))
+    small = make_small(out)
     with open(os.path.join(out, 'counts.txt'), 'w') as f:
         f.write('mkdir.img %d\n' % g['clusters'])
+        f.write('small.img %d\n' % small)
     print('fixture: %d root fillers, full/ cluster %d, %d free clusters filled with 0xA5' % (n, fc, poisoned))
+
+
+def make_small(out):
+    """small.img: 4 MiB, 512-byte clusters (mkfs.fat). P/ is one cluster of 16 slots with 14 in use ('.', '..' and
+    12 empty files), so a 21-slot name needs two growth clusters. Free clusters are filled with 0xA5. Returns the
+    cluster count."""
+    image = os.path.join(out, 'small.img')
+    tmp = os.path.join(out, 'payload.tmp')
+    with open(image, 'wb') as f:
+        f.truncate(4 << 20)
+    run('mkfs.fat', '-a', '-F', '16', '-s', '1', '-r', '512', '-n', 'RORTHOX', image)
+    run('mmd', '-i', image, '::P')
+    for i in range(12):
+        mcopy_bytes(image, b'', 'P/F%02d.TXT' % i, tmp)
+    os.remove(tmp)
+    b = bytearray(open(image, 'rb').read())
+    g = geometry(b)
+    p, _ = lookup(b, g, 'P')
+    pc = struct.unpack_from('<H', p['raw'], 26)[0]
+    if g['cluster'] != 512 or chain(b, g, pc) != [pc] or len(directory_slots(b, g, pc)) != 16 or \
+            first_free(b, g, pc) != 14:
+        fail('small.img: P/ is not one cluster with 2 free slots')
+    free = [c for c in range(2, g['clusters'] + 2) if entry(b, g, c) == 0 and entry(b, g, c, 1) == 0]
+    if free[:3] != [pc + 1, pc + 2, pc + 3]:
+        fail('small.img: the first free clusters are %s' % free[:3])
+    for c in free:
+        o = cluster_offset(g, c)
+        if o + g['cluster'] <= len(b):
+            b[o:o + g['cluster']] = b'\xA5' * g['cluster']
+    open(image, 'wb').write(b)
+    return g['clusters']
 
 
 results = []

@@ -24,7 +24,9 @@
 # and flush failing in turn; the order of the writes (child cluster, its FAT entry in both FATs, the
 # parent's growth, long-name records, the short record last, each flushed) with every crash state of
 # every cut checked against "a published name is a directory with a zeroed cluster ended in both
-# FATs"; the exported image checked with mkdir-image.py and fsck.fat.
+# FATs"; the exported image checked with mkdir-image.py and fsck.fat. A last case on a 512-byte-cluster
+# volume (small.img): a 254-character name (21 slots) in a parent with 2 free slots needs two growth
+# clusters, and the child directory must be the next free cluster after them, not the second one.
 #
 # QEMU: the shell runs fstest.elf mkdir, which makes the same calls through the real ABI and the
 # real checked copies (fstest.elf is the same program for every kernel: on a kernel without
@@ -62,7 +64,10 @@ else
 fi
 check "fixtures built by mtools" "$OUT/fixtures.txt" "built" line
 read -r image clusters < "$FIX/counts.txt" 2> /dev/null || { image=mkdir.img; clusters=0; }
+read -r small_image small_clusters < <(sed -n 2p "$FIX/counts.txt" 2> /dev/null) || true
+[ -n "${small_image:-}" ] || { small_image=small.img; small_clusters=0; }
 fsck_clean "fsck.fat: the fixture image is clean" "$FIX/$image" "$clusters" "$OUT/fsck-fixture.log"
+fsck_clean "fsck.fat: the 512-byte-cluster fixture image is clean" "$FIX/$small_image" "$small_clusters" "$OUT/fsck-small.log"
 
 echo "file-mkdir: host check"
 host_status="not built"
@@ -74,7 +79,7 @@ if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -ffunct
         kernel/fs/fat/vfat.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c \
         -Wl,--gc-sections -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
-            "$OUT/host-check" "$FIX/before.img" "$OUT/host-export.img" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
+            "$OUT/host-check" "$FIX/before.img" "$OUT/host-export.img" "$FIX/$small_image" "$OUT/host-export-small.img" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
     sed -n '1,40s/^/  /p' "$OUT/host-check.log"
     [ "$(wc -l < "$OUT/host-check.log")" -le 40 ] || tail -n 1 "$OUT/host-check.log" | sed 's/^/  .../'
 else
@@ -86,6 +91,7 @@ check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0
 grep -E "^mkdir host check: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > "$OUT/host-summary.txt" 2> /dev/null || true
 check "host check: every check passed" "$OUT/host-summary.txt" "checks, 0 failed"
 fsck_clean "fsck.fat: the image the host check exported is clean" "$OUT/host-export.img" "$clusters" "$OUT/fsck-host.log"
+fsck_clean "fsck.fat: the 512-byte-cluster image the host check exported is clean" "$OUT/host-export-small.img" "$small_clusters" "$OUT/fsck-host-small.log"
 if python3 -B scripts/tests/lib/mkdir-image.py export "$OUT/host-export.img" "$FIX/before.img" > "$OUT/host-inspect.log" 2>&1; then
     echo done > "$OUT/host-inspect.txt"
 else
