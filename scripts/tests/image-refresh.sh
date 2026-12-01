@@ -39,13 +39,15 @@ ATTEMPT=${IMAGE_REFRESH_ATTEMPT:-1}
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# clock_watch <file>: runs in the background and keeps the largest difference, in milliseconds,
-# that it has seen between the wall clock and the uptime counter in <file>. Every sample reads the
-# uptime before and after the wall clock and is dropped when the two reads are more than 20 ms apart
-# (the watcher was descheduled in between), so a busy host doesn't look like a clock step.
+# clock_watch <file> <stop file>: runs in the background and keeps the largest difference, in
+# milliseconds, that it has seen between the wall clock and the uptime counter in <file>, until
+# <stop file> exists. Every sample reads the uptime before and after the wall clock and is dropped
+# when the two reads are more than 20 ms apart (the watcher was descheduled in between), so a busy
+# host doesn't look like a clock step. It ends by itself, not by a signal: a watcher killed during
+# its sleep would leave that sleep running after the test, and the runner fails a test for that.
 clock_watch() {
     local lo='' hi='' wall up up2 off max=0
-    while :; do
+    while [ ! -e "$2" ]; do
         read -r up _ < /proc/uptime || return 0
         wall=${EPOCHREALTIME/[.,]/}
         read -r up2 _ < /proc/uptime || return 0
@@ -61,12 +63,20 @@ clock_watch() {
         sleep 0.02
     done
 }
+# stop_watch: tell the watcher to stop and wait until it has (a kill only if the stop file can't
+# be written).
+stop_watch() {
+    [ -n "$watcher" ] || return 0
+    { : > "$OUT/clock-stop"; } 2> /dev/null || kill "$watcher" 2> /dev/null || true
+    wait "$watcher" 2> /dev/null || true
+    watcher=''
+}
 echo 0 > "$OUT/clock-moved-ms"
 watcher=''
 if [ -n "${EPOCHREALTIME:-}" ] && [ -r /proc/uptime ]; then
-    clock_watch "$OUT/clock-moved-ms" &
+    clock_watch "$OUT/clock-moved-ms" "$OUT/clock-stop" &
     watcher=$!
-    trap 'kill "$watcher" 2> /dev/null || true' EXIT
+    trap stop_watch EXIT
 fi
 TREE="$OUT/tree"
 RESULTS="$OUT/results.txt"
@@ -180,7 +190,7 @@ check "touched shell.c: shell.elf is relinked with the same bytes" "$RESULTS" "s
 check "touched shell.c: os.bin keeps its bytes, inode and time" "$RESULTS" "same-bytes image unchanged" line
 check "touched shell.c: the file written into os.bin survives" "$RESULTS" "same-bytes note kept" line
 
-[ -z "$watcher" ] || kill "$watcher" 2> /dev/null || true
+stop_watch
 if [ "$failures" -ne 0 ]; then
     moved=$(cat "$OUT/clock-moved-ms")
     if [ "$moved" -gt 100 ] && [ "$ATTEMPT" -lt "$TRIES" ]; then

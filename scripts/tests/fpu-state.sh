@@ -265,7 +265,8 @@ driver() {
 
 x87_error() {
     type_line "fputest.elf mf"
-    look "$RUN_TIMEOUT" 0 "mf=fputest mf: .*"
+    # Only a whole row: a screen taken while the kernel writes the row holds just its start.
+    look "$RUN_TIMEOUT" 0 "mf=fputest mf: (error pending|FAIL no pending error)"
 }
 
 host_case() {
