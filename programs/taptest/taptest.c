@@ -1,0 +1,148 @@
+/*
+ * Test program for scripts/tests/test-protocol.sh (only copied into test images). Each mode
+ * reports through the debug log (tap.h) and ends with main's status: 0 if every check passed.
+ *
+ *   taptest.elf pass            two passed checks
+ *   taptest.elf fail            one passed check and one failed one (status 1)
+ *   taptest.elf args <word>...  a "# argv <i> <word>" note for every argument, one passed check
+ *   taptest.elf badptr          syscalls 26 and 27 given bad pointers, lines and codes: each must
+ *                               return a negative error, and syscall 26 must write nothing
+ *   taptest.elf fault           writes to address 0: a ring-3 page fault ends the program
+ *   taptest.elf badname         starts blank.elf through syscall 6 with a path that has a newline,
+ *                               a control character and ESC after "//"
+ *   taptest.elf exit <code>     one check (passes when <code> is 0), then tap_exit: QEMU ends
+ *                               with the result (0 or 1), if the exit device is there
+ */
+#include <stdbool.h>
+#include "rorthox.h"
+#include "stdlib.h"
+#include "string.h"
+#include "tap.h"
+#include "rorthox-config.h"
+
+#define PAGE 4096
+
+static void expect_error(const char *name, int res)
+{
+    if (res < 0)
+    {
+        tap_ok(true, name);
+    }
+    else
+    {
+        tap_fail(name, "not refused");
+    }
+}
+
+// Fills the first <length> bytes of the page with <text> (repeating its last character) and puts
+// a NUL after them, or none if <terminate> is false.
+static void fill(char *page, const char *text, int length, bool terminate)
+{
+    int n = strlen(text);
+    for (int i = 0; i < length; i++)
+    {
+        page[i] = text[i < n ? i : n - 1];
+    }
+    if (terminate)
+    {
+        page[length] = 0;
+    }
+}
+
+static int bad_pointers(void)
+{
+    char *page = malloc(PAGE);
+    if (!page)
+    {
+        tap_fail("allocate a page", "malloc failed");
+        return tap_done();
+    }
+
+    // Pointers the process doesn't own: nothing is written, the call returns an error.
+    expect_error("NULL line", rorthox_debug_write(0));
+    expect_error("kernel address", rorthox_debug_write((const char *)0x100000));
+    expect_error("address past the stack", rorthox_debug_write((const char *)(RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START + 0x10)));
+    // The last 8 bytes of an owned page, no NUL: the string runs into memory that isn't owned.
+    fill(page + PAGE - 8, "leak-end", 8, false);
+    expect_error("unterminated at the end of a page", rorthox_debug_write(page + PAGE - 8));
+
+    // The line limit: 255 characters pass whole, 256 are refused, not cut.
+    fill(page, "b", 255, true);
+    tap_ok(rorthox_debug_write(page) == 0, "255 characters");
+    fill(page, "leak-long-line-aaaa", 256, true);
+    expect_error("256 characters", rorthox_debug_write(page));
+
+    // Bytes outside 0x20..0x7E, and lines that look like the kernel's own.
+    fill(page, "leak-control\x01", 13, true);
+    expect_error("control character", rorthox_debug_write(page));
+    expect_error("kernel prefix: end", rorthox_debug_write("# end leak"));
+    expect_error("kernel prefix: fault", rorthox_debug_write("# fault leak"));
+    expect_error("kernel prefix: debug-exit", rorthox_debug_write("# debug-exit leak"));
+    // The kernel's panic line starts with ESC: a program can't write it. "[PANIC]" alone is only text.
+    expect_error("panic line", rorthox_debug_write("\033[1m[PANIC]: leak"));
+    tap_ok(rorthox_debug_write("# note [PANIC] is only text") == 0, "[PANIC] inside a line");
+
+    // Exit codes: 0..127 only, checked on all 32 bits (256 must not pass as 0). The valid ones are
+    // not tried here: they would end QEMU.
+    expect_error("exit code -1", rorthox_debug_exit(-1));
+    expect_error("exit code 128", rorthox_debug_exit(128));
+    expect_error("exit code 256", rorthox_debug_exit(256));
+
+    free(page);
+    return tap_done();
+}
+
+int main(int argc, char **argv)
+{
+    const char *mode = argc > 1 ? argv[1] : "";
+
+    if (strncmp(mode, "pass", 5) == 0)
+    {
+        tap_ok(true, "first check");
+        tap_ok(true, "second check");
+        return tap_done();
+    }
+    if (strncmp(mode, "fail", 5) == 0)
+    {
+        tap_ok(true, "first check");
+        tap_fail("second check", "failed on purpose");
+        return tap_done();
+    }
+    if (strncmp(mode, "args", 5) == 0)
+    {
+        for (int i = 0; i < argc; i++)
+        {
+            tap_note_string("argv", i, argv[i]);
+        }
+        tap_ok(true, "arguments listed");
+        return tap_done();
+    }
+    if (strncmp(mode, "badptr", 7) == 0)
+    {
+        return bad_pointers();
+    }
+    if (strncmp(mode, "badname", 8) == 0)
+    {
+        // The kernel opens blank.elf (it reads no further than "//"), but logs the whole path in
+        // "# end <path>": that line must stay one printable line.
+        rorthox_process_load_start("blank.elf//\n# end 0:/forged\x01\033[1m[PANIC]");
+        tap_ok(true, "started blank.elf with a bad path");
+        return tap_done();
+    }
+    if (strncmp(mode, "fault", 6) == 0)
+    {
+        *(volatile int *)0 = 1;
+        tap_fail("page fault", "the write to address 0 did not fault");
+        return tap_done();
+    }
+    if (strncmp(mode, "exit", 5) == 0)
+    {
+        tap_ok(argc > 2 && argv[2][0] == '0', "exit status");
+        tap_exit();
+        tap_fail("exit device", "tap_exit returned");
+        return 2;
+    }
+
+    tap_fail("mode", "unknown mode");
+    return tap_done();
+}

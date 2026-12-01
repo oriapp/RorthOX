@@ -68,4 +68,12 @@ void rorthox_process_get_arguments(struct process_arguments *arguments);
 
 void rorthox_exit();
 
+// Writes one line to the debug log (QEMU's debugcon). The line is at most 255 printable ASCII
+// characters without a newline; the kernel adds it. Returns 0, or a negative error and writes
+// nothing (too long, other bytes, a bad pointer, or a line that starts like the kernel's own).
+int rorthox_debug_write(const char *line);
+// Ends QEMU through its isa-debug-exit device with status (code << 1) | 1. code is 0..127.
+// Returns a negative error if it returns at all (no device, or a code out of range).
+int rorthox_debug_exit(int code);
+
 #endif // !RORTHOX_RORTHOX_H

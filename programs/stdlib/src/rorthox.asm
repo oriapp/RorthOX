@@ -28,6 +28,8 @@ global rorthox_unlink:function
 global rorthox_mkdir:function
 global rorthox_rmdir:function
 global rorthox_rename:function
+global rorthox_debug_write:function
+global rorthox_debug_exit:function
 
 ; void print(const char message);
 print:
@@ -311,5 +313,27 @@ rorthox_rename:
     mov eax, SYSCALL_RENAME
     int SYSCALL_VECTOR
     add esp, 8
+    pop ebp
+    ret
+
+; int rorthox_debug_write(const char *line);
+rorthox_debug_write:
+    push ebp
+    mov ebp, esp
+    push dword[ebp+8]
+    mov eax, SYSCALL_DEBUG_WRITE
+    int SYSCALL_VECTOR
+    add esp, 4
+    pop ebp
+    ret
+
+; int rorthox_debug_exit(int code);
+rorthox_debug_exit:
+    push ebp
+    mov ebp, esp
+    push dword[ebp+8]
+    mov eax, SYSCALL_DEBUG_EXIT
+    int SYSCALL_VECTOR
+    add esp, 4
     pop ebp
     ret

@@ -141,12 +141,16 @@ state() {
     shift
     guest_state "$SOCK" "$Q/state-$tag.txt" "$tag" timeout="$STATE_TIMEOUT" owner=first "$@"
 }
-# The entry lines fstest printed for the last command on a saved screen.
+# The entry lines fstest printed for the last command, from a screen without prompts (see below).
 entries() {
-    awk '/fstest\.elf (list|bad) / { n = 0 } /^(> )?entry / { sub(/^> /, ""); line[n++] = $0 }
+    awk '/fstest\.elf (list|bad) / { n = 0 } /^entry / { line[n++] = $0 }
          END { for (i = 0; i < n; i++) print line[i] }' "$1" > "$2" 2> /dev/null || true
 }
 
+# fstest_ended <n>: wait until fstest has ended n times (the kernel's "# end" line in the debug log).
+fstest_ended() {
+    wait_log '^# end ([^ ]*/)?fstest[.]elf$' "$RUN_TIMEOUT" "$1"
+}
 # The two counts differ, so each command's last line is fresh on the screen.
 root_count=$(grep -c . "$FIX/root.txt" 2> /dev/null || echo 0)
 ldir_count=$(grep -c . "$FIX/ldir.txt" 2> /dev/null || echo 0)
@@ -156,11 +160,11 @@ QEMU_FLAGS="${QEMU_FLAGS:-} -gdb unix:$SOCK,server=on,wait=off" qemu_start "$Q/r
 if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
         state boot save="$Q/shell.txt" screen="$Q/screen-boot.txt"; then
     type_text "fstest.elf list 0:/ $root_count"
-    if wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?fstest: list ($root_count PASS|FAIL count [0-9]+ expected $root_count)" && state root shell="$Q/shell.txt" screen="$Q/screen-root.txt"; then
+    if fstest_ended 1 && state root shell="$Q/shell.txt" screen="$Q/screen-root.txt"; then
         type_text "fstest.elf list 0:/ldir $ldir_count"
-        if wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?fstest: list ($ldir_count PASS|FAIL count [0-9]+ expected $ldir_count)" && state ldir shell="$Q/shell.txt" screen="$Q/screen-ldir.txt"; then
+        if fstest_ended 2 && state ldir shell="$Q/shell.txt" screen="$Q/screen-ldir.txt"; then
             type_text "fstest.elf bad 0:/ldir"
-            wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?fstest: bad .*" && state bad shell="$Q/shell.txt" screen="$Q/screen-bad.txt" || true
+            fstest_ended 3 && state bad shell="$Q/shell.txt" screen="$Q/screen-bad.txt" || true
         fi
     fi
 fi
@@ -175,9 +179,11 @@ for tag in boot root ldir bad; do
     check "$tag: the shell owns the keyboard"     "$Q/state-$tag.txt" "PASS ${tag}_keyboard_owner" line
     [ "$tag" = boot ] || check "$tag: the same shell task" "$Q/state-$tag.txt" "PASS ${tag}_same_shell" line
 done
-entries "$Q/screen-root.txt" "$Q/root.txt"
-entries "$Q/screen-ldir.txt" "$Q/ldir.txt"
-for s in root ldir bad; do sed 's/^> //' "$Q/screen-$s.txt" > "$Q/lines-$s.txt" 2> /dev/null || true; done
+# The shell prints its "> " when it next runs, which can be in the middle of an fstest line. '>' is in no
+# FAT name and in nothing fstest prints, so drop every prompt (a trailing one lost its space on the screen).
+for s in root ldir bad; do sed 's/> \{0,1\}//g' "$Q/screen-$s.txt" > "$Q/lines-$s.txt" 2> /dev/null || true; done
+entries "$Q/lines-root.txt" "$Q/root.txt"
+entries "$Q/lines-ldir.txt" "$Q/ldir.txt"
 check "QEMU: fstest listed $root_count root entries"   "$Q/lines-root.txt" "fstest: list $root_count PASS" line
 check "QEMU: fstest listed $ldir_count ldir entries"   "$Q/lines-ldir.txt" "fstest: list $ldir_count PASS" line
 same "QEMU: root listing equals mdir's" "$FIX/root.txt" "$Q/root.txt"

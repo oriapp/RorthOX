@@ -1,7 +1,7 @@
 include config.mk
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS SYSCALL_SUM SYSCALL_PRINT SYSCALL_GETKEY SYSCALL_PUTCHAR SYSCALL_MALLOC SYSCALL_FREE SYSCALL_PROCESS_LOAD_START SYSCALL_INVOKE_SYSTEM_COMMAND SYSCALL_GET_PROGRAM_ARGUMENTS SYSCALL_EXIT SYSCALL_PRINTC SYSCALL_TERMINAL_MOVE_CURSOR SYSCALL_SLEEP SYSCALL_FILE_OPEN SYSCALL_FILE_READ SYSCALL_FILE_WRITE SYSCALL_FILE_SEEK SYSCALL_FILE_STAT SYSCALL_FILE_CLOSE SYSCALL_GET_TICKS SYSCALL_UNLINK SYSCALL_RENAME SYSCALL_MKDIR SYSCALL_RMDIR SYSCALL_READDIR SYSCALL_OPEN_LONG KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB
+CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS SYSCALL_SUM SYSCALL_PRINT SYSCALL_GETKEY SYSCALL_PUTCHAR SYSCALL_MALLOC SYSCALL_FREE SYSCALL_PROCESS_LOAD_START SYSCALL_INVOKE_SYSTEM_COMMAND SYSCALL_GET_PROGRAM_ARGUMENTS SYSCALL_EXIT SYSCALL_PRINTC SYSCALL_TERMINAL_MOVE_CURSOR SYSCALL_SLEEP SYSCALL_FILE_OPEN SYSCALL_FILE_READ SYSCALL_FILE_WRITE SYSCALL_FILE_SEEK SYSCALL_FILE_STAT SYSCALL_FILE_CLOSE SYSCALL_GET_TICKS SYSCALL_UNLINK SYSCALL_RENAME SYSCALL_MKDIR SYSCALL_RMDIR SYSCALL_READDIR SYSCALL_OPEN_LONG SYSCALL_DEBUG_WRITE SYSCALL_DEBUG_EXIT KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
 FILES = ./build/kernel.asm.o ./build/arch/sys.o ./build/arch/pit.o ./build/arch/sys.asm.o ./build/arch/fpu.o ./build/arch/fpu.asm.o ./build/kernel.o ./build/arch/tty.o ./build/idt/idt.asm.o ./build/idt/idt.o ./build/memory/memory.o ./build/io/io.asm.o ./build/loader/formats/elfloader.o ./build/loader/formats/elf.o ./build/gdt/gdt.o ./build/gdt/gdt.asm.o ./build/memory/heap/heap.o ./build/memory/heap/kheap.o ./build/memory/paging/paging.o ./build/memory/paging/paging.asm.o ./build/isr80h/isr80h.o ./build/isr80h/heap.o ./build/keyboard/keyboard.o ./build/keyboard/classic.o ./build/isr80h/io.o ./build/isr80h/process.o ./build/isr80h/file.o ./build/isr80h/fs.o ./build/isr80h/misc.o ./build/disk/disk.o ./build/disk/streamer.o ./build/task/process.o ./build/task/task.o ./build/task/task.asm.o ./build/task/tss.asm.o ./build/fs/pparser.o ./build/fs/file.o ./build/fs/fat/fat16.o ./build/fs/fat/vfat.o ./build/string/string.o
@@ -73,6 +73,9 @@ $(CONFIG_H): config.mk Makefile
 		'#define SYSCALL_RMDIR $(SYSCALL_RMDIR)' \
 		'#define SYSCALL_READDIR $(SYSCALL_READDIR)' \
 		'#define SYSCALL_OPEN_LONG $(SYSCALL_OPEN_LONG)' \
+		'#define SYSCALL_DEBUG_WRITE $(SYSCALL_DEBUG_WRITE)' \
+		'#define SYSCALL_DEBUG_EXIT $(SYSCALL_DEBUG_EXIT)' \
+		'#define RORTHOX_DEBUG_EXIT_PORT $(DEBUG_EXIT_PORT)' \
 		$(foreach key,$(KEY_CONFIG_KEYS),'#define RORTHOX_$(key) $(strip $($(key)))') \
 		'#define RORTHOX_COMMAND_ARGUMENT_SIZE $(COMMAND_ARGUMENT_SIZE)' \
 		'#define RORTHOX_MAX_COMMAND_ARGUMENTS $(strip $(MAX_COMMAND_ARGUMENTS))' \
@@ -128,7 +131,9 @@ $(CONFIG_INC): config.mk Makefile
 		'%define SYSCALL_MKDIR $(SYSCALL_MKDIR)' \
 		'%define SYSCALL_RMDIR $(SYSCALL_RMDIR)' \
 		'%define SYSCALL_READDIR $(SYSCALL_READDIR)' \
-		'%define SYSCALL_OPEN_LONG $(SYSCALL_OPEN_LONG)' > $@.tmp
+		'%define SYSCALL_OPEN_LONG $(SYSCALL_OPEN_LONG)' \
+		'%define SYSCALL_DEBUG_WRITE $(SYSCALL_DEBUG_WRITE)' \
+		'%define SYSCALL_DEBUG_EXIT $(SYSCALL_DEBUG_EXIT)' > $@.tmp
 	@mv $@.tmp $@
 
 $(CONFIG_LD): config.mk Makefile
@@ -144,6 +149,7 @@ $(CONFIG_ENV): config.mk Makefile
 		'RORTHOX_NAME="$(RORTHOX_NAME)"' \
 		'RORTHOX_VERSION="$(RORTHOX_VERSION)"' \
 		'QEMU_RAM_MIB=$(QEMU_RAM_MIB)' \
+		'DEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT)' \
 		'PROCESS_HEAP_LIMIT_BYTES=$(strip $(PROCESS_HEAP_LIMIT_BYTES))' \
 		'ELF_FILE_LIMIT_BYTES=$(strip $(ELF_FILE_LIMIT_BYTES))' \
 		'PIC_MASTER_VECTOR_BASE=$(PIC_MASTER_VECTOR_BASE)' \
@@ -210,12 +216,25 @@ ifneq ($(shell n='$(strip $(ELF_FILE_LIMIT_BYTES))'; [ $${#n} -le 10 ] && \
 $(error ELF_FILE_LIMIT_BYTES must be a positive page multiple within 32-bit size range)
 endif
 
-SYSCALL_CONFIG_KEYS := SYSCALL_SUM SYSCALL_PRINT SYSCALL_GETKEY SYSCALL_PUTCHAR SYSCALL_MALLOC SYSCALL_FREE SYSCALL_PROCESS_LOAD_START SYSCALL_INVOKE_SYSTEM_COMMAND SYSCALL_GET_PROGRAM_ARGUMENTS SYSCALL_EXIT SYSCALL_PRINTC SYSCALL_TERMINAL_MOVE_CURSOR SYSCALL_SLEEP SYSCALL_FILE_OPEN SYSCALL_FILE_READ SYSCALL_FILE_WRITE SYSCALL_FILE_SEEK SYSCALL_FILE_STAT SYSCALL_FILE_CLOSE SYSCALL_GET_TICKS SYSCALL_UNLINK SYSCALL_RENAME SYSCALL_MKDIR SYSCALL_RMDIR SYSCALL_READDIR SYSCALL_OPEN_LONG
+SYSCALL_CONFIG_KEYS := SYSCALL_SUM SYSCALL_PRINT SYSCALL_GETKEY SYSCALL_PUTCHAR SYSCALL_MALLOC SYSCALL_FREE SYSCALL_PROCESS_LOAD_START SYSCALL_INVOKE_SYSTEM_COMMAND SYSCALL_GET_PROGRAM_ARGUMENTS SYSCALL_EXIT SYSCALL_PRINTC SYSCALL_TERMINAL_MOVE_CURSOR SYSCALL_SLEEP SYSCALL_FILE_OPEN SYSCALL_FILE_READ SYSCALL_FILE_WRITE SYSCALL_FILE_SEEK SYSCALL_FILE_STAT SYSCALL_FILE_CLOSE SYSCALL_GET_TICKS SYSCALL_UNLINK SYSCALL_RENAME SYSCALL_MKDIR SYSCALL_RMDIR SYSCALL_READDIR SYSCALL_OPEN_LONG SYSCALL_DEBUG_WRITE SYSCALL_DEBUG_EXIT
 # Check the spelling length before shell arithmetic, then compare numeric values.
 SYSCALL_NUMBERS := $(shell for n in $(foreach key,$(SYSCALL_CONFIG_KEYS),'$(strip $($(key)))'); do \
 	[ $${#n} -le 10 ] || exit 1; echo $$((n)); done)
-ifneq ($(words $(sort $(SYSCALL_NUMBERS))),26)
+ifneq ($(words $(sort $(SYSCALL_NUMBERS))),28)
 $(error syscall numbers must be distinct and at most 10 digits long)
+endif
+
+# The exit device takes 4 ports. They must stay clear of the ports the kernel and QEMU's pc
+# machine use (PICs, PIT, keyboard, I/O delay, A20, CMOS, debugcon, FPU, ATA, VGA): there a
+# kernel port write would end QEMU, or the other device would hide the exit device.
+ifneq ($(shell n='$(strip $(DEBUG_EXIT_PORT))'; [ $${#n} -le 10 ] || exit 1; port=$$((n)); \
+	if [ $$port -eq 0 ]; then echo valid; exit 0; fi; \
+	[ $$port -gt 0 ] && [ $$port -le 65532 ] || exit 1; \
+	for used in 0x20 0x21 0x40 0x41 0x42 0x43 0x60 0x64 0x70 0x71 0x80 0x92 0xa0 0xa1 0xe9 0xf0 \
+		0x1f0 0x1f1 0x1f2 0x1f3 0x1f4 0x1f5 0x1f6 0x1f7 0x3f6 0x3d4 0x3d5; do \
+		[ $$((used)) -lt $$port ] || [ $$((used)) -gt $$((port + 3)) ] || exit 1; \
+	done; echo valid),valid)
+$(error DEBUG_EXIT_PORT must be 0 (no device) or the first of 4 free I/O ports)
 endif
 
 # Special keys must not overlap byte-valued input or each other.
@@ -461,7 +480,7 @@ build/config/image-files.sha256: image_files_check
 ./build/string/string.o: ./kernel/string/string.c
 	i686-elf-gcc $(INCLUDES) -I ./kernel/string $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/string/string.c -o ./build/string/string.o
 
-# Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
+# Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
 user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
 	cd ./programs/stdlib && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/blank && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
@@ -486,6 +505,7 @@ user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
 	cd ./programs/pagetest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/budget && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/fputest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
+	cd ./programs/taptest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 
 user_programs_clean:
 	cd ./programs/stdlib && $(MAKE) clean
@@ -511,6 +531,7 @@ user_programs_clean:
 	cd ./programs/pagetest && $(MAKE) clean
 	cd ./programs/budget && $(MAKE) clean
 	cd ./programs/fputest && $(MAKE) clean
+	cd ./programs/taptest && $(MAKE) clean
 
 # Boot the image headless in QEMU, type a command into the shell and check the output.
 smoke: all

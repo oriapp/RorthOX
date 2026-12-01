@@ -294,3 +294,8 @@ void kfree(void *ptr)
     a->live = 0;
     memset(a->ptr, KALLOC_POISON, a->size);
 }
+
+// Every host check that links kernel/task/process.c links this file too. process_terminate logs
+// "# end <path>" to the debug port; the host checks don't need the line.
+void dbg_puts(const char *str) {}
+void dbg_puts_printable(const char *str) {}

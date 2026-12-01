@@ -10,6 +10,7 @@
 #include "kernel.h"
 #include "loader/formats/elfloader.h" // abstract it like the vfs
 #include "include/kernel/sys.h"
+#include "include/kernel/tty.h"
 
 // The current process that is running
 struct process *current_process = 0;
@@ -438,6 +439,10 @@ int process_terminate(struct process *process)
 
     // Unlink the process from the processes array
     process_unlink(process);
+    // The process is gone: tell the debug log (exit and fault alike)
+    dbg_puts("# end ");
+    dbg_puts_printable(process->filename);
+    dbg_puts("\n");
     kfree(process);
 
     print("Process was terminated\n"); // Replace with something. do something cool

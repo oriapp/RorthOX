@@ -1,4 +1,4 @@
-FILES=./build/start.asm.o ./build/rorthox.asm.o ./build/rorthox.o ./build/stdlib.o ./build/stdio.o ./build/string.o ./build/memory.o ./build/start.o
+FILES=./build/start.asm.o ./build/rorthox.asm.o ./build/rorthox.o ./build/stdlib.o ./build/stdio.o ./build/string.o ./build/memory.o ./build/start.o ./build/tap.o
 CONFIG_DIR ?= $(abspath ../../build/config)
 INCLUDES= -I ./src -I$(CONFIG_DIR)
 FLAGS= -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
@@ -30,6 +30,9 @@ all: ./stdlib.elf
 
 ./build/start.o: ./src/start.c
 	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/start.c -o ./build/start.o
+
+./build/tap.o: ./src/tap.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/tap.c -o ./build/tap.o
 
 .PHONY: all clean
 

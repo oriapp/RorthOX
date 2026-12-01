@@ -35,4 +35,6 @@ void isr80h_register_commands()
     isr80h_register_command(SYSTEM_COMMAND23_RMDIR, isr80h_command_rmdir);
     isr80h_register_command(SYSTEM_COMMAND24_READDIR, isr80h_command_readdir);
     isr80h_register_command(SYSTEM_COMMAND25_OPEN_LONG, isr80h_command_open_long);
+    isr80h_register_command(SYSTEM_COMMAND26_DEBUG_WRITE, isr80h_command_debug_write);
+    isr80h_register_command(SYSTEM_COMMAND27_DEBUG_EXIT, isr80h_command_debug_exit);
 }

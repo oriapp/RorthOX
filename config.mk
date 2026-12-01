@@ -65,6 +65,8 @@ SYSCALL_MKDIR = 22
 SYSCALL_RMDIR = 23
 SYSCALL_READDIR = 24
 SYSCALL_OPEN_LONG = 25
+SYSCALL_DEBUG_WRITE = 26
+SYSCALL_DEBUG_EXIT = 27
 
 # Dedicated navigation and editing keys (outside the byte-valued key range).
 KEY_UP = 0x100
@@ -94,3 +96,7 @@ PROGRAM_SEARCH_PATHS = 0:/ 0:/bin/
 RORTHOX_NAME = RorthOX
 RORTHOX_VERSION = 1.0.0
 QEMU_RAM_MIB = 128
+
+# First of the 4 I/O ports of QEMU's isa-debug-exit device (syscall 27 and the test harness).
+# 0 means no device: syscall 27 then never writes a port.
+DEBUG_EXIT_PORT = 0xf4

@@ -8,6 +8,7 @@
 #include "task/process.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
+#include "string/string.h"
 
 struct idt_desc idt_descriptors[RORTHOX_TOTAL_INTERRUPTS];
 struct idtr_desc idtr_descriptor;
@@ -116,6 +117,11 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
 
     // Leave the task's page directory before process_terminate frees it
     kernel_page();
+    dbg_puts("# fault ");
+    dbg_puts(itoa(interrupt));
+    dbg_puts(" ");
+    dbg_puts_printable(task->process->filename);
+    dbg_puts("\n");
     if (process_terminate(task->process) < 0)
     {
         exception_fatal_stop(interrupt, frame, cr2, "Failed to terminate faulting process");

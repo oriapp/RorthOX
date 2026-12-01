@@ -144,7 +144,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x113B6F | kernel image (`kernel.bin`, 80,752 bytes; the disk reserves 101,888) |
+| 0x100000-0x113B8F | kernel image (`kernel.bin`, 80,784 bytes; the disk reserves 101,888) |
 | 0x114000-0x11666B | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
@@ -241,6 +241,8 @@ numbers are in `config.mk`, the handlers in `kernel/isr80h/`, the wrappers in `p
 | 23 | `rorthox_rmdir(path)` | removes an empty directory by its short or ASCII long name and frees its clusters; returns 0 |
 | 24 | `rorthox_readdir(path, cursor, out)` | returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success |
 | 25 | `rorthox_open_long(path, mode)` | opens an ASCII long name, returning a normal handle (1-16); creation may grow a subdirectory |
+| 26 | `rorthox_debug_write(line)` | writes one line of at most 255 printable ASCII characters to the debug log (port 0xE9), the kernel adds the newline; returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line that starts like the kernel's own `# end `, `# fault ` or `# debug-exit `). The kernel's panic line starts with ESC, so no program can write one |
+| 27 | `rorthox_debug_exit(code)` | logs `# debug-exit <code> <path>`, then ends QEMU through its `isa-debug-exit` device with status `(code << 1) \| 1`; `code` is 0-127, else `-EINVARG`. Returns `-EIO` when there is no such device: `qemu.sh` doesn't add it, the tests do |
 
 `sleep` takes milliseconds, not seconds like POSIX `sleep`. The kernel turns them into timer ticks:
 `ceil(ms / 10) + 2` at 100 Hz. The two extra ticks cover a tick that may already be pending when the sleep starts
@@ -488,7 +490,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (80,752 bytes right now) |
+| `bin/kernel.bin` | the kernel (80,784 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,195,776 bytes) |
 
@@ -528,7 +530,7 @@ Clone into the Linux home directory (`~`). QEMU's window needs WSLg (Windows 11)
 ```
 
 This builds what changed and boots `bin/os.bin` in QEMU with 128 MiB of RAM. Kernel debug output (port 0xE9)
-appears in the terminal. At the `>` prompt, type a program name with arguments:
+appears in the terminal, with the lines the tests read (see [Testing](#testing)). At the `>` prompt, type a program name with arguments:
 
 ```
 > blank.elf hello world
@@ -574,9 +576,9 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 113 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 114 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`113 passed, 0 failed, 0 skipped`) and where the output went. `make test TEST_JOBS=1`
+failure and prints a summary (`114 passed, 0 failed, 0 skipped`) and where the output went. `make test TEST_JOBS=1`
 runs them one after the other (about 14 minutes; as at any `-j`, a test's output shows when it ends);
 `TEST_JOBS=4` runs four at once. `make smoke` runs
 only the smoke test, and `./scripts/run-tests.sh scripts/tests/panic.sh` runs single tests (a test named twice runs
@@ -584,6 +586,15 @@ twice). `./scripts/run-tests.sh -j 4` runs four at a time, `--list` prints the t
 stops a test that takes longer than 300 seconds and counts it as failed (default 900, or `RORTHOX_TEST_TIMEOUT`;
 QEMU_TIMEOUT still limits each boot inside a test). Exit status 0 means every test passed or was skipped, 1 that a
 test failed, crashed, timed out or the run was interrupted, 2 a bad command line.
+
+Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
+`# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt, also while a program it
+started still runs), `ok <n> <name>` or `not ok <n> <name> # <reason>` for a check, `1..<n>` as its last line, and
+`# <text> <value>` for notes. The user library adds `# exit <status> <program>` when `main` returns, and the kernel
+`# end <path>` when a process is gone (after `# fault <vector> <path>` if a CPU exception ended it; bytes of the path outside printable ASCII show as `?`). Syscall 27 ends
+QEMU through the `isa-debug-exit` device that the test harness adds, and QEMU's status is `(code << 1) | 1`.
+`scripts/qemu-lib.sh` reads all of it (`wait_shell`, `run_program`, `tap_check`, `qemu_wait_exit`), and
+`programs/taptest` shows every line.
 
 `./scripts/run-tests.sh --shard 2/4` runs the second of four shards: the selected tests are split into four parts
 of about the same run time, by the seconds per test in `scripts/test-timings.json` (from a serial run). The
@@ -693,7 +704,8 @@ while the debugger is attached, and no change to the build.
 
 | Area | Tests | What they prove |
 |---|---|---|
-| Boot and CPU setup | `smoke`, `boot-segments`, `kernel-bss`, `descriptor-tables`, `idt-load`, `interrupt-count`, `pic`, `pit`, `kernel-headers` | the shell boots and runs a program with arguments; the boot sector reads the kernel with flat data segments in DS, ES, FS, GS and SS, a 32-bit stack, DF clear and A20 on, also when the BIOS leaves DF set, A20 off and garbage in ESP (TCG only: TCG doesn't check segment limits); `.bss` is zero before C; GDT/TSS layout and limits; 256 IDT vectors; PIC remap and masks; the PIT divisor (11932), the milliseconds-to-ticks conversion, and what a tick does from ring 3 (acknowledge, count, wake, switch) and from the idle loop (count, wake, return) |
+| Boot and CPU setup | `smoke`, `boot-segments`, `kernel-bss`, `descriptor-tables`, `idt-load`, `interrupt-count`, `pic`, `pit`, `kernel-headers` | the shell announces it is ready, runs `blank.elf` with arguments and it exits with status 0, and then a second program (status 0 again); the boot sector reads the kernel with flat data segments in DS, ES, FS, GS and SS, a 32-bit stack, DF clear and A20 on, also when the BIOS leaves DF set, A20 off and garbage in ESP (TCG only: TCG doesn't check segment limits); `.bss` is zero before C; GDT/TSS layout and limits; 256 IDT vectors; PIC remap and masks; the PIT divisor (11932), the milliseconds-to-ticks conversion, and what a tick does from ring 3 (acknowledge, count, wake, switch) and from the idle loop (count, wake, return) |
+| Test protocol | `test-protocol` | `taptest.elf` run through the shell: two passed checks end with a plan that matches them and status 0; a failed check shows as one `not ok` with its reason, status 1, and the harness reports it; arguments arrive in order; every bad pointer, over-long (256 characters), non-printable or kernel-looking line given to syscall 26 and every exit code outside 0-127 given to 27 (-1, 128, 256) is refused and nothing of it reaches the log, while a 255-character line arrives whole; a ring-3 page fault gives one `# fault 14` and one `# end` and no exit status, and the shell still starts a program afterwards; a program started through syscall 6 as `blank.elf//` with a newline, 0x01 and ESC after it ends with one printable `# end` line (the kernel logs paths with `?` for such bytes) and no line of its own; two more boots end QEMU through the exit device and QEMU's status is the guest's (0 and 1) |
 | GRUB boot | `multiboot-header`, `grub-boot` | the Multiboot header fields and their bounds in `kernel.bin` (no QEMU needed); the ISO boots through the GRUB menu and runs `blank.elf`, and a second boot from a disk whose boot sector only loops checks through QEMU's gdbstub that the Multiboot entry, not the boot sector, sets up the GDT, segments and stack |
 | Kernel size | `fat-size` | `build/fs/fat/fat16.o` has the loadable sections (bytes and relocations) of its own compile command with `-Os` added, and they are smaller than with `-O0`; every `.rodata.*` input section (the merged strings `-Os` makes) lies inside the kernel's `.rodata`; the kernel objects linked in a copy of the Makefile with a padding object give a `kernel.bin` of exactly the 101,888 bytes the boot sector loads, which is accepted, and one byte more is refused with no `kernel.bin` left; a changed `fat16.o` recipe makes one `make` compile it again; and the host checks of the FAT code (`fat-write`, `fat-cache`, `fat-cursor`, `fat-write-cursor`, `fs-path`, `fat-chain`, `fat-entry`, `fat-lookup`, `fat-directory`, `file-read`) pass again built with `-Os` (`HOST_OPT=-Os`, host parts only) |
 | Disk image build | `image-refresh`, `image-layout`, `old-image-read` | in a copy of the tree: one `make` after a change to `shell.c` or the user library puts the new `shell.elf` and `blank.elf` into `bin/os.bin` (the bytes `mcopy` reads back are the built files); a `make` with nothing to do, a rebuilt test program or a relinked shell with the same bytes leaves `os.bin` as it was, so a file written into the image stays (no QEMU needed); `bin/os.bin` has every BPB field of the layout above, is exactly as long as its volume (16,879,616 bytes), has the kernel padded to sector 200, two equal FATs that start `F8 FF FF FF`, the root label entry and 8,168 clusters (FAT16), the boot code around the BPB is the pinned one, `mkfs.fat` with the same values gives the same geometry, a one-byte file takes one 2 KiB cluster, 511 files fit in the root next to the label and the 512th is refused (by mtools and by the kernel), and `fsck.fat -n` finds nothing on any of these; the kernel boots from an image with the old layout (64 KiB clusters, 64 root entries) and reads its files, one split around another file's cluster, byte for byte through syscalls 13, 14, 16, 17 and 18 without changing the image |

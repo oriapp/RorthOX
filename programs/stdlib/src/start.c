@@ -1,5 +1,5 @@
 #include "rorthox.h"
-#define UNUSED(x) (void)(x)
+#include "tap.h"
 
 extern int main(int argc, char **argv);
 
@@ -9,7 +9,7 @@ void c_start()
     rorthox_process_get_arguments(&arguments);
     
 
-    // Res could be used for exit command or sld
+    // Syscall 9 takes no status, so the status goes to the debug log: "# exit <status> <argv0>".
     int res = main(arguments.argc, arguments.argv);
-    UNUSED(res);
+    tap_note_string("exit", res, arguments.argc > 0 ? arguments.argv[0] : "?");
 }

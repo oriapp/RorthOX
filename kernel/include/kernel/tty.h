@@ -27,6 +27,8 @@ void printc(const char* str, unsigned int color);
 */
 void dbg_putc(char c);
 void dbg_puts(const char *str);
+void dbg_puts_printable(const char *str);
+void dbg_exit(uint8_t code);
 
 #ifdef __cplusplus
 }

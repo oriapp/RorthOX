@@ -1,7 +1,8 @@
 # Helpers for tests that boot RorthOX in a headless QEMU and drive it through the QEMU monitor.
 # Source this file from a bash test script, then:
 #
-#   qemu_start <image> <outdir>   boot <image>; the kernel's debugcon output goes to <outdir>/debugcon.log
+#   qemu_start <image> <outdir>   boot <image>; the debug log (debugcon, port 0xE9) goes to $Q_LOG = <outdir>/debugcon.log,
+#                                 and the exit device (isa-debug-exit) is there, so a program can end QEMU
 #   wait_screen <text> <seconds>  poll the VGA text screen until <text> shows up (returns 1 on timeout)
 #   wait_screen_lines <seconds> <condition>...
 #                                 poll until one screen snapshot meets every condition (returns 1 on timeout):
@@ -17,6 +18,28 @@
 #                                 one check, printed as ok/FAIL; failures are counted in $failures
 #   finish <name>                 print the screen and the result; exits 1 if a check failed
 #   qemu_require_tcg              skip the test (exit 77) under KVM, for checks that only hold under TCG
+#
+# Test protocol (README "Testing"): programs and the kernel write whole lines to the debug log, and these
+# helpers read them. The log is append-only, so counting lines is sound (a screen row count is not).
+#   log_count <ere>               how many log lines match <ere>
+#   wait_log <ere> <seconds> [n]  until the log has at least n (default 1) lines matching <ere>; returns 1 at
+#                                 once on a kernel panic ($Q_PANIC in the log) or when QEMU is gone
+#   wait_shell [seconds]          until the shell prints "# ready shell" after the last run_program (or at all,
+#                                 the first time). The shell also says so while a program it started still runs:
+#                                 that is not "the program ended", "# end" is (run_program waits for it)
+#   run_program <command> [secs]  type <command> at the shell and wait for the program's "# end <path>" line. Sets
+#                                 Q_STATUS (its "# exit" status; empty if it wrote none, e.g. after a fault, or if it
+#                                 never ended) and
+#                                 Q_RUN_LOG (the log lines written during the run). Call wait_shell first.
+#   program_status <name> [file]  the last "# exit <status> <name>" in <file> (default the log): the only reader
+#                                 of that line
+#   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
+#                                 "not ok", and every run of results ends in a matching plan "1..n" (n >= 1)
+#   check_that <description> <command...>   one check that passes when the command succeeds
+#   qemu_wait_exit <seconds>      wait for QEMU to end by itself (a program wrote the exit device); sets
+#                                 Q_GUEST_STATUS from QEMU's exit status, trusted only when the log's last
+#                                 "# debug-exit <code>" line says the same and no "# end" or "# exit" line
+#                                 came after it (a QEMU start-up error also exits 1)
 #
 # qemu_start sets an EXIT trap that stops QEMU. A test that owns more (a debugger, a socket directory)
 # sets Q_CLEANUP to the name of a function; the trap calls it after QEMU is stopped.
@@ -42,6 +65,9 @@ QEMU="${QEMU:-qemu-system-i386}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 Q_POLL="${Q_POLL:-0.5}"
 failures=0
+# The start of the kernel's panic line in the debug log (PANIC in kernel/arch/i686/sys.c). It starts with ESC,
+# and no program can write that byte to the log (syscall 26 refuses it, the kernel prints paths with '?').
+Q_PANIC=$'\033[1m[PANIC]'
 
 # VGA text memory is (character, attribute) pairs, 80 columns x 25 rows. Keep the characters,
 # show anything that isn't printable ASCII as a space, and strip trailing spaces.
@@ -90,7 +116,14 @@ qemu_start() {
     qemu_accel
     if [ "$RORTHOX_ACCEL" = kvm ]; then Q_ACCEL="$ACCEL_KVM_OPTS"; else Q_ACCEL=tcg; fi
     mkdir -p "$Q_OUT"
-    rm -f "$Q_OUT/debugcon.log" "$Q_OUT/screen.txt" "$Q_OUT/screen.ppm" "$Q_OUT/vga.bin" "$Q_OUT/monitor.log"
+    Q_LOG="$Q_OUT/debugcon.log"
+    Q_SHELLS=0 Q_STATUS= Q_RUN_LOG= Q_GUEST_STATUS=
+    # The exit device, unless DEBUG_EXIT_PORT is 0 (config.mk: no device).
+    Q_EXIT_DEVICE=()
+    if [ "$((${DEBUG_EXIT_PORT:-0}))" -ne 0 ]; then
+        Q_EXIT_DEVICE=(-device "isa-debug-exit,iobase=$DEBUG_EXIT_PORT,iosize=0x04")
+    fi
+    rm -f "$Q_LOG" "$Q_OUT/screen.txt" "$Q_OUT/screen.ppm" "$Q_OUT/vga.bin" "$Q_OUT/monitor.log"
     # QEMU reads monitor commands from a named pipe, so this script can send them one at a time.
     Q_TMP="$(mktemp -d)"
     mkfifo "$Q_TMP/monitor"
@@ -101,7 +134,8 @@ qemu_start() {
     timeout "$QEMU_TIMEOUT" "$QEMU" -m "$QEMU_RAM_MIB" -display none -no-reboot \
         -accel "$Q_ACCEL" -cpu "${QEMU_CPU:-qemu32}" \
         -drive "file=$Q_IMAGE,format=raw,index=0,media=disk" \
-        -debugcon "file:$Q_OUT/debugcon.log" -serial none -monitor stdio \
+        -debugcon "file:$Q_LOG" -serial none -monitor stdio \
+        ${Q_EXIT_DEVICE[@]+"${Q_EXIT_DEVICE[@]}"} \
         ${QEMU_FLAGS:-} < "$Q_TMP/monitor" > "$Q_OUT/monitor.log" 2>&1 3<&- &
     Q_PID=$!
     trap 'qemu_exit' EXIT
@@ -170,6 +204,124 @@ wait_screen() {
     done
     echo "  gave up waiting for \"$text\" after $2 s"
     return 1
+}
+
+# log_count <ere>: the number of lines in the debug log that match <ere>.
+log_count() {
+    local n
+    n=$(grep -acE -- "$1" "$Q_LOG" 2> /dev/null) || :
+    echo "${n:-0}"
+}
+
+# wait_log <ere> <seconds> [count]: wait until the debug log has at least <count> (default 1) lines matching <ere>.
+# A match wins over everything; then a kernel panic or a QEMU that is gone ends the wait with 1.
+wait_log() {
+    local ere="$1" deadline=$((SECONDS + $2)) count="${3:-1}"
+    while :; do
+        [ "$(log_count "$ere")" -ge "$count" ] && return 0
+        if grep -aqF "$Q_PANIC" "$Q_LOG" 2> /dev/null; then
+            echo "  kernel panic while waiting for /$ere/"
+            return 1
+        fi
+        if ! qemu_running; then
+            echo "  QEMU is not running, stopped waiting for /$ere/"
+            return 1
+        fi
+        if ((SECONDS >= deadline)); then
+            echo "  gave up after $2 s waiting for /$ere/"
+            return 1
+        fi
+        sleep "${Q_LOG_POLL:-0.2}"
+    done
+}
+
+# wait_shell [seconds]: a "# ready shell" newer than the last command run_program typed.
+wait_shell() {
+    wait_log '^# ready shell$' "${1:-60}" $((Q_SHELLS + 1))
+}
+
+# program_status <name> [file]: the status of the last "# exit <status> <argv0>" in <file> (default the log) whose
+# argv0 ends in <name>.
+# Returns 1 if there is none.
+program_status() {
+    awk -v name="$1" '$1 == "#" && $2 == "exit" && $3 ~ /^-?[0-9]+$/ {
+            a = $4; sub(/^.*\//, "", a)
+            if (a == name) { status = $3; found = 1 }
+        }
+        END { if (!found) exit 1; print status }' "${2:-$Q_LOG}" 2> /dev/null
+}
+
+# run_program <command line> [seconds]: type the command at the shell and wait for the "# end" of its program
+# (the first word, matched on the last component of the path in the line). Q_STATUS gets its exit status and
+# Q_RUN_LOG the log lines from the command on. The caller waited for wait_shell before.
+run_program() {
+    local cmd="$1" base ere ends start rc=0
+    base="${cmd%% *}"
+    base="${base##*/}"
+    ere="^# end ([^ ]*/)?${base//./[.]}\$"
+    ends=$(log_count "$ere")
+    Q_SHELLS=$(log_count '^# ready shell$')
+    start=$(wc -l < "$Q_LOG")
+    type_line "$cmd"
+    wait_log "$ere" "${2:-60}" $((ends + 1)) || rc=1
+    Q_RUN_LOG="$Q_OUT/run.log"
+    tail -n +$((start + 1)) "$Q_LOG" > "$Q_RUN_LOG"
+    Q_STATUS=
+    if [ $rc -eq 0 ]; then Q_STATUS=$(program_status "$base" "$Q_RUN_LOG") || Q_STATUS=; fi
+    return $rc
+}
+
+# tap_verdict <file>: prints what is wrong with the TAP lines in <file> and returns 1, or returns 0. Results
+# are numbered 1.. in each program run, and a run ends with its plan "1..n", n the number of results and not
+# 0 (a program that checked nothing proves nothing). A "not ok" is always a problem.
+tap_verdict() {
+    local out
+    [ -f "$1" ] || { echo "    no log $1"; return 1; }
+    out=$(awk '
+        function bad(msg) { print "    " msg; n_bad++ }
+        /^(not )?ok [0-9]+( |$)/ {
+            n++; num = ($1 == "not") ? $3 : $2
+            if (num != n) bad("result " n " is numbered " num ": " $0)
+            if ($1 == "not") bad($0)
+            next
+        }
+        /^1\.\.[0-9]+$/ {
+            plans++; m = substr($0, 4) + 0
+            if (m != n) bad("plan " $0 " after " n " results")
+            else if (n == 0) bad("plan 1..0: no checks ran")
+            n = 0
+            next
+        }
+        END {
+            if (n) bad(n " results without a plan (the program ended early?)")
+            if (!plans) bad("no plan")
+            exit n_bad ? 1 : 0
+        }' "$1" 2> /dev/null) && return 0
+    [ -n "$out" ] && echo "$out"
+    return 1
+}
+
+tap_check() {
+    local out
+    if out=$(tap_verdict "${2:-${Q_RUN_LOG:-$Q_LOG}}"); then
+        echo "  ok   $1"
+    else
+        echo "  FAIL $1"
+        echo "$out"
+        failures=$((failures + 1))
+    fi
+}
+
+# check_that <description> <command>...: ok if the command succeeds.
+check_that() {
+    local what="$1"
+    shift
+    if "$@"; then
+        echo "  ok   $what"
+    else
+        echo "  FAIL $what"
+        failures=$((failures + 1))
+    fi
 }
 
 # screen_lines_match <file> <condition>...: 0 if <file> meets every condition (see wait_screen_lines),
@@ -254,12 +406,47 @@ qemu_stop() {
         return 1
     fi
     [ -f "$Q_OUT/screen.txt" ] || { echo "  no screen dump, see $Q_OUT/monitor.log"; failures=$((failures + 1)); return 1; }
+    qemu_kvm_ok
+}
+
+# Under KVM, fail a QEMU that didn't say it runs with KVM.
+qemu_kvm_ok() {
     if [ "${RORTHOX_ACCEL:-}" = kvm ] && ! grep -aq 'kvm support: enabled' "$Q_OUT/monitor.log"; then
         echo "  FAIL QEMU did not run with KVM (no \"kvm support: enabled\" in $Q_OUT/monitor.log)"
         failures=$((failures + 1))
         return 1
     fi
     return 0
+}
+
+# qemu_wait_exit <seconds>: wait for QEMU to end on its own. A guest that writes the exit device ends QEMU with
+# status (code << 1) | 1, and the kernel logs "# debug-exit <code> <path>" first. QEMU's own errors (a bad
+# option, a timeout, a signal) end it with other statuses, but guest status 0 gives 1, the status of a start-up
+# error too, so the status counts only next to a matching log line.
+qemu_wait_exit() {
+    local deadline=$((SECONDS + $1)) rc=0 code
+    Q_GUEST_STATUS=
+    while qemu_running && ((SECONDS < deadline)); do sleep 0.2; done
+    if qemu_running; then
+        echo "  QEMU did not end after $1 s"
+        failures=$((failures + 1))
+        return 1
+    fi
+    wait "$Q_PID" || rc=$?
+    Q_PID=
+    exec 3>&-
+    rm -rf "$Q_TMP"
+    # The last "# debug-exit" line counts only if the guest didn't carry on after it: a later "# end" or "# exit"
+    # line means that write did not end QEMU. Other lines after it (the shell, say) are allowed.
+    code=$(awk '/^# debug-exit [0-9]+ / { code = $3; next } /^# (end|exit) / { code = "" }
+        END { print code }' "$Q_LOG" 2> /dev/null)
+    if [ $((rc % 2)) -ne 1 ] || [ -z "$code" ] || [ $(((rc - 1) / 2)) -ne "$code" ]; then
+        echo "  QEMU ended with status $rc, but not through the exit device (last \"# debug-exit\": ${code:-none})"
+        failures=$((failures + 1))
+        return 1
+    fi
+    Q_GUEST_STATUS=$code
+    qemu_kvm_ok
 }
 
 check() {

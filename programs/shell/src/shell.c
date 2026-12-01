@@ -3,6 +3,7 @@
 #include "stdio.h"
 #include "stdlib.h"
 #include "rorthox.h"
+#include "tap.h"
 
 int main(int argc, char const *argv[])
 {
@@ -10,6 +11,7 @@ int main(int argc, char const *argv[])
     print(RORTHOX_NAME " v" RORTHOX_VERSION "\n");
     while (1) {
         print("> ");
+        tap_ready("shell");
         char buf[1024];
         rorthox_terminal_readline(buf, sizeof(buf), true);
 
