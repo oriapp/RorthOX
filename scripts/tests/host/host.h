@@ -15,6 +15,7 @@ void exit(int status) __attribute__((noreturn));
 void _exit(int status) __attribute__((noreturn));
 pid_t fork(void);
 pid_t waitpid(pid_t pid, int *status, int options);
+unsigned alarm(unsigned seconds);
 int open(const char *path, int flags, ...);
 long read(int fd, void *buf, unsigned long count);
 long pread(int fd, void *buf, unsigned long count, long offset);
