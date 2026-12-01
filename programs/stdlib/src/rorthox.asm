@@ -27,6 +27,7 @@ global rorthox_open_long:function
 global rorthox_unlink:function
 global rorthox_mkdir:function
 global rorthox_rmdir:function
+global rorthox_rename:function
 
 ; void print(const char message);
 print:
@@ -298,5 +299,17 @@ rorthox_rmdir:
     mov eax, SYSCALL_RMDIR
     int SYSCALL_VECTOR
     add esp, 4
+    pop ebp
+    ret
+
+; int rorthox_rename(const char *oldpath, const char *newpath);
+rorthox_rename:
+    push ebp
+    mov ebp, esp
+    push dword[ebp+12]
+    push dword[ebp+8]
+    mov eax, SYSCALL_RENAME
+    int SYSCALL_VECTOR
+    add esp, 8
     pop ebp
     ret

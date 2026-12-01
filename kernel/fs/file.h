@@ -110,7 +110,7 @@ int file_mkdir(const char *filename);
 // Removes an empty directory by its extended path (kernel address); syntax is checked before any lookup.
 int file_rmdir(const char *filename);
 // Renames or moves a file or directory to the complete new name (both extended paths, kernel
-// addresses, one volume); both are checked before any lookup. Not reachable from user space yet.
+// addresses, one volume); both are checked before any lookup.
 int file_rename(const char *oldpath, const char *newpath);
 
 void fs_insert_filesystem(struct filesystem *filesystem);

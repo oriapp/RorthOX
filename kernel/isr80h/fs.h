@@ -12,4 +12,6 @@ void *isr80h_command_mkdir(struct interrupt_frame *frame);
 
 void *isr80h_command_rmdir(struct interrupt_frame *frame);
 
+void *isr80h_command_rename(struct interrupt_frame *frame);
+
 #endif

@@ -54,6 +54,9 @@ int rorthox_unlink(const char *path);
 int rorthox_mkdir(const char *path);
 // Removes an empty directory (only `.` and `..` left) by its short or ASCII long name; never the root.
 int rorthox_rmdir(const char *path);
+// Renames or moves a file or directory to the complete new name; never replaces an existing name.
+// Not atomic: an interruption can lose the name (see the README).
+int rorthox_rename(const char *oldpath, const char *newpath);
 // Byte counts, at most 4096 per call. Larger requests may return short counts; loop to finish.
 int rorthox_read(int fd, void *buffer, unsigned int count);
 int rorthox_write(int fd, const void *buffer, unsigned int count);

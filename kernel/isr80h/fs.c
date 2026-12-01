@@ -113,3 +113,26 @@ void *isr80h_command_rmdir(struct interrupt_frame *frame)
     }
     return ERROR(file_rmdir(path));
 }
+
+void *isr80h_command_rename(struct interrupt_frame *frame)
+{
+    struct task *task = task_current();
+    uint32_t old_address = 0, new_address = 0;
+    if (task_get_stack_item(task, 0, &old_address) < 0 || task_get_stack_item(task, 1, &new_address) < 0)
+    {
+        return ERROR(-EINVARG);
+    }
+    // Both paths are copied before any lookup, so a bad second path changes nothing.
+    char oldpath[RORTHOX_FS_PATH_MAX];
+    char newpath[RORTHOX_FS_PATH_MAX];
+    int res = task_copy_path_from_user(task, old_address, oldpath, sizeof(oldpath));
+    if (res == 0)
+    {
+        res = task_copy_path_from_user(task, new_address, newpath, sizeof(newpath));
+    }
+    if (res < 0)
+    {
+        return ERROR(res);
+    }
+    return ERROR(file_rename(oldpath, newpath));
+}

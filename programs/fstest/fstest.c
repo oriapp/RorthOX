@@ -394,19 +394,140 @@ out:
     return failed;
 }
 
+// The file at path holds exactly the n bytes want (read through 25, any name).
+static int holds(const char *path, const char *want, int n)
+{
+    char text[32];
+    int fd = rorthox_open_long(path, RORTHOX_FILE_READ);
+    if (fd < 1) return 0;
+    int got = rorthox_read(fd, text, sizeof(text));
+    rorthox_close(fd);
+    return got == n && strncmp(text, want, n) == 0;
+}
+
+// The listing of dir has an entry spelled exactly name.
+static int listed_as(const char *dir, const char *name)
+{
+    struct rorthox_dirent out;
+    uint32_t cursor = 0;
+    int next;
+    while ((next = rorthox_readdir(dir, cursor, &out)) > 0)
+    {
+        if (strncmp(out.name, name, sizeof(out.name)) == 0) return 1;
+        cursor = next;
+    }
+    return 0;
+}
+
+static int rename_test(void)
+{
+    int fd = 0, failed = 1;
+    char unterminated[260];
+    char *span = 0;
+    unsigned int *operands = 0;
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: rename FAIL %s\n", label); goto out; } } while (0)
+    // The root has two free slots: a name of four slots doesn't fit, one of one slot does.
+    EXPECT(rorthox_rename("0:/SHORT.TXT", "0:/A short file with a long name.txt") == -ENOSPC &&
+        holds("0:/SHORT.TXT", "short\n", 6) && absent("0:/A short file with a long name.txt"), "full root");
+    EXPECT(rorthox_rename("0:/SHORT.TXT", "0:/SHORT2.TXT") == 0 && absent("0:/SHORT.TXT") &&
+        holds("0:/SHORT2.TXT", "short\n", 6), "short to short in the root");
+    EXPECT(rorthox_rename("0:/A file with a long name.txt", "0:/d/inner/SHORTER.TXT") == 0, "file to nested");
+    EXPECT(absent("0:/A file with a long name.txt") && absent("0:/AFILEW~1.TXT") &&
+        holds("0:/d/inner/SHORTER.TXT", "long file\n", 10) && listed_as("0:/d/inner", "SHORTER.TXT"), "file moved");
+    EXPECT(rorthox_rename("0:/d/NESTED.TXT", "0:/d/A nested file with a long name.txt") == 0 &&
+        absent("0:/d/NESTED.TXT") && holds("0:/d/A nested file with a long name.txt", "nested\n", 7) &&
+        holds("0:/d/ANESTE~1.TXT", "nested\n", 7), "short to long");
+    EXPECT(rorthox_rename("0:/A directory with a long name", "0:/d/Moved dir") == 0 &&
+        absent("0:/A directory with a long name") && holds("0:/d/Moved dir/IN.TXT", "in\n", 3) &&
+        listed_dir("0:/d", "Moved dir"), "directory to nested");
+    EXPECT(rorthox_rename("0:/SHORT2.TXT", "0:/d/Moved dir/Short file, long name now.txt") == 0 &&
+        holds("0:/D/MOVED DIR/short file, long name now.TXT", "short\n", 6), "into the moved directory");
+    EXPECT(rorthox_rename("0:/d/inner/deep", "0:/deep") == 0 && absent("0:/d/inner/deep") &&
+        holds("0:/deep/F.TXT", "deep\n", 5), "directory to the root");
+    // Both names on one record: 0, nothing changes, not even the spelling.
+    EXPECT(rorthox_rename("0:/KEEP.TXT", "0:/keep.txt") == 0 && rorthox_rename("0:/KEEP.TXT", "0:/KEEP.TXT") == 0 &&
+        listed_as("0:/", "KEEP.TXT") && !listed_as("0:/", "keep.txt"), "same record");
+    EXPECT(rorthox_rename("0:/d/Moved dir", "0:/D/moved DIR") == 0 && listed_as("0:/d", "Moved dir"), "same record, other case");
+    // A file inside a moved directory stays open and writable.
+    fd = rorthox_open_long("0:/open/OPEN.TXT", RORTHOX_FILE_APPEND);
+    EXPECT(fd == 1 && rorthox_rename("0:/open", "0:/d/moved") == 0 && absent("0:/open"), "directory with an open file");
+    EXPECT(rorthox_write(fd, "+more", 5) == 5 && rorthox_close(fd) == 0, "write after the move");
+    fd = 0;
+    EXPECT(holds("0:/d/moved/OPEN.TXT", "open+more", 9), "written after the move");
+    // An open object can't be renamed.
+    fd = rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_READ);
+    EXPECT(fd == 1 && rorthox_rename("0:/KEEP.TXT", "0:/K2.TXT") == -EISTKN &&
+        rorthox_rename("0:/keep.txt", "0:/K2.TXT") == -EISTKN && rorthox_close(fd) == 0, "open file");
+    fd = 0;
+    // Refusals; KEEP.TXT must stay where it is after every one of them.
+    EXPECT(rorthox_rename("0:/KEEP.TXT", "0:/RO.TXT") == -EISTKN && rorthox_rename("0:/KEEP.TXT", "0:/deep") == -EISTKN &&
+        rorthox_rename("0:/d", "0:/DEEP") == -EISTKN && rorthox_rename("0:/KEEP.TXT", "0:/d/ANESTE~1.TXT") == -EISTKN,
+        "existing target");
+    EXPECT(rorthox_rename("0:/missing.txt", "0:/x.txt") == -ENOENT && rorthox_rename("0:/nodir/x", "0:/x.txt") == -ENOENT &&
+        rorthox_rename("0:/KEEP.TXT", "0:/nodir/x.txt") == -ENOENT && absent("0:/x.txt"), "missing source or parent");
+    EXPECT(rorthox_rename("0:/KEEP.TXT", "0:/RO.TXT/x") == -EIO, "file as parent");
+    EXPECT(rorthox_rename("0:/d", "0:/d/x") == -EINVARG && rorthox_rename("0:/d", "0:/D/INNER/x") == -EINVARG &&
+        rorthox_rename("0:/d/moved", "0:/D/MOVED/y") == -EINVARG && rorthox_rename("0:/d", "0:/d") == 0,
+        "own subtree");
+    EXPECT(rorthox_rename("0:/", "0:/x") == -EINVARG && rorthox_rename("0:/KEEP.TXT", "0:/") == -EINVARG &&
+        rorthox_rename("0:/d/.", "0:/x") == -EINVARG && rorthox_rename("0:/KEEP.TXT", "0:/d/..") == -EINVARG &&
+        rorthox_rename("0:/KEEP.TXT", "0://x") == -EINVARG && rorthox_rename("0:/KEEP.TXT", "0:/x/") == -EINVARG &&
+        rorthox_rename("0:/KEEP.TXT", "1:/x") == -EINVARG, "root, dot and bad paths");
+    EXPECT(rorthox_rename("0:/RORTHOX", "0:/x") == -ENOENT && rorthox_rename("0:/KEEP.TXT", "0:/RORTHOX") == -EISTKN &&
+        rorthox_rename("0:/KEEP.TXT", "0:/rorthox") == -EISTKN, "volume label");
+    EXPECT(rorthox_rename("0:/RO.TXT", "0:/RO2.TXT") == -ERDONLY && rorthox_rename("0:/rodir/R.TXT", "0:/R.TXT") == -ERDONLY &&
+        rorthox_rename("0:/KEEP.TXT", "0:/rodir/K.TXT") == -ERDONLY && rorthox_rename("0:/rodir", "0:/d/rodir") == -ERDONLY,
+        "read-only");
+    EXPECT(rorthox_rename(0, "0:/x.txt") == -EINVARG && rorthox_rename((char *)0x100000, "0:/x.txt") == -EINVARG,
+        "bad first pointer");
+    // A refused source leaves a valid new name in the kernel's copy: the second path must still be checked.
+    EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT, "stale second copy");
+    EXPECT(rorthox_rename("0:/KEEP.TXT", 0) == -EINVARG && rorthox_rename("0:/KEEP.TXT", (char *)0x100000) == -EINVARG,
+        "bad second pointer");
+    for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
+    memcpy(unterminated, "0:/", 3);
+    EXPECT(rorthox_rename(unterminated, "0:/x.txt") == -EINVARG, "unterminated first path");
+    EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
+        rorthox_rename("0:/KEEP.TXT", unterminated) == -EINVARG, "unterminated second path");
+    span = malloc(4097);
+    operands = malloc(sizeof(*operands));
+    EXPECT(span && operands, "allocations");
+    // Mapped padding is writable, but not owned for syscall copying.
+    for (int i = 0; i < 10; i++) span[4096 + i] = "0:/K3.TXT"[i];
+    EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
+        rorthox_rename("0:/KEEP.TXT", span + 4096) == -EINVARG && rorthox_rename(span + 4096, "0:/K4.TXT") == -EINVARG,
+        "partial path ownership");
+    *operands = (unsigned int)"0:/KEEP.TXT";
+    EXPECT(bad_stack(SYSCALL_RENAME, 0x100000) == -EINVARG, "bad first operand");
+    EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
+        bad_stack(SYSCALL_RENAME, (unsigned int)operands) == -EINVARG, "unowned second operand");
+    EXPECT(holds("0:/KEEP.TXT", "keep", 4) && listed_as("0:/", "KEEP.TXT") && absent("0:/Fresh name.txt") &&
+        absent("0:/K2.TXT") && absent("0:/K3.TXT") && absent("0:/K4.TXT") && absent("0:/rodir/K.TXT") &&
+        holds("0:/RO.TXT", "ro", 2) && holds("0:/rodir/R.TXT", "r", 1), "refused calls changed nothing");
+    failed = 0;
+out:
+    if (fd > 0) rorthox_close(fd);
+    if (span) free(span);
+    if (operands) free(operands);
+    printf("fstest: rename %s\n", failed ? "FAIL" : "PASS");
+#undef EXPECT
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strncmp(argv[1], "open-long", 10) == 0) return open_long_test();
     if (argc == 2 && strncmp(argv[1], "unlink", 7) == 0) return unlink_test();
     if (argc == 2 && strncmp(argv[1], "mkdir", 6) == 0) return mkdir_test();
     if (argc == 2 && strncmp(argv[1], "rmdir", 6) == 0) return rmdir_test();
+    if (argc == 2 && strncmp(argv[1], "rename", 7) == 0) return rename_test();
     if (argc == 3 && strncmp(argv[1], "bad", 4) == 0)
     {
         return bad_mode(argv[2]);
     }
     if (argc != 4 || strncmp(argv[1], "list", 5) != 0)
     {
-        printf("fstest: use list path expected-count, bad path, open-long, unlink, mkdir or rmdir\n");
+        printf("fstest: use list path expected-count, bad path, open-long, unlink, mkdir, rmdir or rename\n");
         return 1;
     }
     int expected = 0;
