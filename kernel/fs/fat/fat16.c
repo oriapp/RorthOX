@@ -190,6 +190,7 @@ static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t ind
 static int fat16_unlink(struct disk *disk, struct path_part *path);
 static int fat16_mkdir(struct disk *disk, struct path_part *path);
 static int fat16_rmdir(struct disk *disk, struct path_part *path);
+static int fat16_rename(struct disk *disk, struct path_part *source, struct path_part *destination);
 
 int fat16_resolve(struct disk *disk);
 void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode);
@@ -214,7 +215,8 @@ struct filesystem fat16_fs =
         .readdir = fat16_readdir,
         .unlink = fat16_unlink,
         .mkdir = fat16_mkdir,
-        .rmdir = fat16_rmdir
+        .rmdir = fat16_rmdir,
+        .rename = fat16_rename
     };
 
 struct filesystem *fat16_init()
@@ -1052,8 +1054,10 @@ static int fat16_scan_record(struct fat_directory_cursor *cursor, struct fat_rec
     }
 }
 
+// <avoid> (nonzero): a directory cluster that must not be passed through or be the parent: -EINVARG.
 static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path, int *parent,
-                                      struct fat_record *target, struct fat_record *directory, int parent_only)
+                                      struct fat_record *target, struct fat_record *directory, int parent_only,
+                                      int avoid)
 {
     int cluster = 0;
     int depth = 0;
@@ -1106,6 +1110,10 @@ static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path,
                 return -EIO;
             }
             cluster = fat16_get_first_cluster(&target->entry);
+            if (avoid && cluster == avoid)
+            {
+                return -EINVARG;
+            }
             if (directory)
             {
                 *directory = *target;
@@ -1118,7 +1126,7 @@ static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path,
 static int fat16_lookup_extended(struct disk *disk, struct path_part *path, int *parent,
                                  struct fat_record *target)
 {
-    return fat16_lookup_extended_core(disk, path, parent, target, 0, 0);
+    return fat16_lookup_extended_core(disk, path, parent, target, 0, 0, 0);
 }
 
 // Count/validate the chain without reading directory data; remember the cursor's cluster.
@@ -2397,9 +2405,8 @@ static int fat16_extend_directory(struct disk *disk, struct fat_slot_reservation
     return res;
 }
 
-// All storage and descriptors are reserved before this point. Publish the short entry last.
-static int fat16_publish_record(struct disk *disk, struct fat_slot_reservation *slots,
-                                uint8_t records[20][32], struct fat_directory_item *entry)
+// Writes the long-name records and a moved end mark (flushed); the short slot stays free.
+static int fat16_stage_record(struct disk *disk, struct fat_slot_reservation *slots, uint8_t records[20][32])
 {
     int count = slots->count - 1;
     struct fat_directory_item end;
@@ -2438,14 +2445,26 @@ static int fat16_publish_record(struct disk *disk, struct fat_slot_reservation *
             fat16_publish(disk, slots->pos[i], (struct fat_directory_item *)records[i]);
         }
     }
-    return fat16_commit_item(disk, slots->pos[count], entry);
+    return 0;
+}
+
+// All storage and descriptors are reserved before this point. Publish the short entry last.
+static int fat16_publish_record(struct disk *disk, struct fat_slot_reservation *slots,
+                                uint8_t records[20][32], struct fat_directory_item *entry)
+{
+    int res = fat16_stage_record(disk, slots, records);
+    if (res < 0)
+    {
+        return res;
+    }
+    return fat16_commit_item(disk, slots->pos[slots->count - 1], entry);
 }
 
 static struct fat_item *fat16_create_extended(struct disk *disk, struct path_part *path)
 {
     struct fat_record parent_entry;
     int parent;
-    int res = fat16_lookup_extended_core(disk, path, &parent, &parent_entry, 0, 1);
+    int res = fat16_lookup_extended_core(disk, path, &parent, &parent_entry, 0, 1, 0);
     if (res < 0)
     {
         return ERROR(res);
@@ -2527,27 +2546,16 @@ static void fat16_publish_deleted(struct disk *disk, int pos)
     }
 }
 
-// IF=0, kernel addresses only; nothing is written. Finds the file (or, for rmdir, the directory) to
-// remove and refuses the wrong type, a damaged long-name set, a read-only target or parent and a busy target.
-static int fat16_removal_target(struct disk *disk, struct path_part *path, int directory,
-                                struct fat_record *record, int *parent)
+// Nothing is written. Refuses a damaged long-name set, a read-only record or parent and a busy record.
+static int fat16_record_removable(struct disk *disk, struct fat_record *record, int parent,
+                                  struct fat_record *parent_record)
 {
     struct fat_private *private = disk->fs_private;
-    struct fat_record parent_record;
-    int res = fat16_lookup_extended_core(disk, path, parent, record, &parent_record, 0);
-    if (res < 0)
-    {
-        return res;
-    }
-    if (!(record->entry.attribute & FAT_FILE_SUBDIRECTORY) != !directory)
-    {
-        return -EINVARG;
-    }
     if (record->lfn_present && (!record->lfn_valid || record->lfn_count < 1 || record->lfn_count > 20))
     {
         return -EIO;
     }
-    if ((*parent && (parent_record.entry.attribute & FAT_FILE_READ_ONLY)) ||
+    if ((parent && (parent_record->entry.attribute & FAT_FILE_READ_ONLY)) ||
         (record->entry.attribute & FAT_FILE_READ_ONLY))
     {
         return -ERDONLY;
@@ -2561,6 +2569,32 @@ static int fat16_removal_target(struct disk *disk, struct path_part *path, int d
         }
     }
     return 0;
+}
+
+// IF=0, kernel addresses only; nothing is written. Finds the file (or, for rmdir, the directory) to
+// remove and refuses the wrong type, a damaged long-name set, a read-only target or parent and a busy target.
+static int fat16_removal_target(struct disk *disk, struct path_part *path, int directory,
+                                struct fat_record *record, int *parent)
+{
+    struct fat_record parent_record;
+    int res = fat16_lookup_extended_core(disk, path, parent, record, &parent_record, 0, 0);
+    if (res < 0)
+    {
+        return res;
+    }
+    if (!(record->entry.attribute & FAT_FILE_SUBDIRECTORY) != !directory)
+    {
+        return -EINVARG;
+    }
+    return fat16_record_removable(disk, record, *parent, &parent_record);
+}
+
+// `.` (dotdot 0) or `..` (dotdot 1) of a directory, pointing at <cluster> (0 = the root).
+static int fat16_dot_record(struct fat_directory_item *item, int dotdot, int cluster)
+{
+    return memcmp(item->filename, dotdot ? "..         " : ".          ", 11) == 0 &&
+           (item->attribute & (FAT_FILE_SUBDIRECTORY | FAT_FILE_VOLUME_LABEL)) == FAT_FILE_SUBDIRECTORY &&
+           !item->high_16_bits_first_cluster && item->low_16_bits_first_cluster == cluster;
 }
 
 // IF=0, kernel addresses only. Every slot of the directory's whole chain is read, also past a 0x00 end
@@ -2595,9 +2629,7 @@ static int fat16_directory_empty(struct disk *disk, int cluster, int parent)
         uint8_t *raw = (uint8_t *)&item;
         if (i < 2)
         {
-            if (memcmp(raw, i ? "..         " : ".          ", 11) != 0 ||
-                (item.attribute & (FAT_FILE_SUBDIRECTORY | FAT_FILE_VOLUME_LABEL)) != FAT_FILE_SUBDIRECTORY ||
-                item.high_16_bits_first_cluster || item.low_16_bits_first_cluster != (i ? parent : cluster))
+            if (!fat16_dot_record(&item, i, i ? parent : cluster))
             {
                 return -EIO;
             }
@@ -2627,6 +2659,43 @@ static int fat16_directory_empty(struct disk *disk, int cluster, int parent)
     return lfn ? -EIO : 0;
 }
 
+// The short record is marked deleted and flushed, then its long-name records (flushed).
+static int fat16_unpublish_record(struct disk *disk, struct fat_record *record)
+{
+    int lfn_count = record->lfn_present ? record->lfn_count : 0;
+    int res = fat16_delete_slot(disk, record->pos);
+    if (res == 0)
+    {
+        res = fat16_flush(disk);
+    }
+    if (res < 0)
+    {
+        return res;
+    }
+    fat16_publish_deleted(disk, record->pos);
+    for (int i = 0; i < lfn_count; i++)
+    {
+        res = fat16_delete_slot(disk, record->lfn_pos[i]);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    if (lfn_count)
+    {
+        res = fat16_flush(disk);
+        if (res < 0)
+        {
+            return res;
+        }
+        for (int i = 0; i < lfn_count; i++)
+        {
+            fat16_publish_deleted(disk, record->lfn_pos[i]);
+        }
+    }
+    return 0;
+}
+
 // IF=0, kernel addresses only. The chain is collected before the first write. Then the short record
 // and its long-name records are unpublished (each step flushed) before the chain is freed in FAT1 and
 // FAT2: an interruption can leave orphan long-name records or lost clusters, never a live name
@@ -2646,36 +2715,10 @@ static int fat16_remove_record(struct disk *disk, struct fat_record *record)
     {
         return res;
     }
-    int lfn_count = record->lfn_present ? record->lfn_count : 0;
-    res = fat16_delete_slot(disk, record->pos);
-    if (res == 0)
-    {
-        res = fat16_flush(disk);
-    }
+    res = fat16_unpublish_record(disk, record);
     if (res < 0)
     {
         goto out;
-    }
-    fat16_publish_deleted(disk, record->pos);
-    for (int i = 0; i < lfn_count; i++)
-    {
-        res = fat16_delete_slot(disk, record->lfn_pos[i]);
-        if (res < 0)
-        {
-            goto out;
-        }
-    }
-    if (lfn_count)
-    {
-        res = fat16_flush(disk);
-        if (res < 0)
-        {
-            goto out;
-        }
-        for (int i = 0; i < lfn_count; i++)
-        {
-            fat16_publish_deleted(disk, record->lfn_pos[i]);
-        }
     }
     for (int copy = 0; count && copy < 2; copy++)
     {
@@ -2735,6 +2778,133 @@ static int fat16_rmdir(struct disk *disk, struct path_part *path)
     return fat16_remove_record(disk, &record);
 }
 
+// IF=0, kernel addresses only. Renames or moves a file or a directory inside the volume; its chain never
+// moves and no data is freed. Every check, the destination alias and its slots (and growth clusters) are
+// settled before the first write; a directory may not move into its own subtree, judged by the clusters
+// the destination path resolves to (never by walking `..`). Then the destination directory grows if it
+// has to, the destination long-name records are written (flushed) with its short slot still free, the
+// source short record and its long-name records are marked deleted (each step flushed), a directory
+// moved to another parent gets its new `..` (flushed), and only then is the destination short record
+// published. An interruption can leave orphan long-name records or a lost name with its chain, never
+// two live names for one chain. No rollback; a failed write disables mutation.
+static int fat16_rename(struct disk *disk, struct path_part *source, struct path_part *destination)
+{
+    struct fat_record record, parent_record, target_record, found;
+    int parent, target, other;
+    int res = fat16_lookup_extended_core(disk, source, &parent, &record, &parent_record, 0, 0);
+    if (res < 0)
+    {
+        return res;
+    }
+    int directory = record.entry.attribute & FAT_FILE_SUBDIRECTORY;
+    int cluster = directory ? fat16_get_first_cluster(&record.entry) : 0;
+    res = fat16_lookup_extended_core(disk, destination, &target, &target_record, 0, 1, cluster);
+    if (res < 0)
+    {
+        return res;
+    }
+    // Both names on one record: nothing changes, not even the spelling.
+    res = fat16_lookup_extended(disk, destination, &other, &found);
+    if (res != -ENOENT)
+    {
+        return res < 0 ? res : (found.pos == record.pos ? 0 : -EISTKN);
+    }
+    res = fat16_record_removable(disk, &record, parent, &parent_record);
+    if (res == 0 && target && (target_record.entry.attribute & FAT_FILE_READ_ONLY))
+    {
+        res = -ERDONLY;
+    }
+    if (res == 0)
+    {
+        res = fat16_prepare_write(disk);
+    }
+    if (res < 0)
+    {
+        return res;
+    }
+    int dotdot = 0;
+    if (directory)
+    {
+        // `.` and `..` must name the directory and its known parent before `..` is changed.
+        struct fat_directory_cursor cursor;
+        struct fat_directory_item dot;
+        res = fat16_directory_start(disk, cluster, &cursor);
+        for (int i = 0; res >= 0 && i < 2; i++)
+        {
+            res = fat16_directory_next(&cursor, &dot, &dotdot);
+            if (res == 0 || (res > 0 && !fat16_dot_record(&dot, i, i ? parent : cluster)))
+            {
+                res = -EIO;
+            }
+        }
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    while (destination->next)
+    {
+        destination = destination->next;
+    }
+    struct fat_directory_item entry = record.entry;
+    int count = 0;
+    res = fat16_choose_alias(disk, target, destination->part, (uint8_t *)&entry, &count);
+    if (res < 0)
+    {
+        return res;
+    }
+    entry.reserved = 0;
+    if (!directory)
+    {
+        fat16_modified(&entry);
+    }
+    uint8_t records[20][32];
+    if (count)
+    {
+        res = vfat_lfn_encode(destination->part, (uint8_t *)&entry, (uint8_t *)records, sizeof(records));
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    struct fat_slot_reservation slots;
+    res = fat16_reserve_slots(disk, target, count + 1, &slots);
+    if (res < 0)
+    {
+        return res;
+    }
+    res = fat16_extend_directory(disk, &slots);
+    if (res == 0)
+    {
+        res = fat16_stage_record(disk, &slots, records);
+    }
+    if (res == 0)
+    {
+        res = fat16_unpublish_record(disk, &record);
+    }
+    if (res == 0 && directory && target != parent)
+    {
+        uint16_t link = target;
+        res = fat16_write_at(disk, dotdot + offsetof(struct fat_directory_item, low_16_bits_first_cluster),
+                             &link, sizeof(link));
+        if (res == 0)
+        {
+            res = fat16_flush(disk);
+        }
+    }
+    if (res == 0)
+    {
+        res = fat16_commit_item(disk, slots.pos[count], &entry);
+    }
+    if (res < 0)
+    {
+        struct fat_private *private = disk->fs_private;
+        private->fat_cache_valid = 0;
+        private->mutation_disabled = 1;
+    }
+    return res;
+}
+
 // IF=0, kernel addresses only. Every check, the alias, the parent's slots (and growth clusters) and the
 // child cluster are settled before the first write. Then the child cluster is zeroed with its `.` and
 // `..` records and flushed, its end-of-chain entry goes to FAT1 and FAT2 (each flushed), the parent
@@ -2750,7 +2920,7 @@ static int fat16_mkdir(struct disk *disk, struct path_part *path)
     {
         return res < 0 ? res : -EISTKN;
     }
-    res = fat16_lookup_extended_core(disk, path, &parent, &record, 0, 1);
+    res = fat16_lookup_extended_core(disk, path, &parent, &record, 0, 1, 0);
     if (res < 0)
     {
         return res;

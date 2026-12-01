@@ -144,7 +144,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x113B6B | kernel image (`kernel.bin`, 80,748 bytes; the disk reserves 101,888) |
+| 0x100000-0x113B6F | kernel image (`kernel.bin`, 80,752 bytes; the disk reserves 101,888) |
 | 0x114000-0x11666B | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
@@ -405,6 +405,17 @@ then writes the long-name records (flush) and the short entry (flush) that make 
 the short entry leaves a lost cluster, maybe a grown parent and orphan long-name records; a stop between the two
 FATs, FAT copies that differ. In no case is a directory live whose cluster isn't zeroed or ended in both FATs.
 
+The file system code also has rename and move, which no syscall reaches yet. It settles everything before it writes:
+both names, the new parent's attributes, the open handles, a moved directory's `.` and `..`, the new alias and the
+new parent's slots (and the clusters it may grow by). A directory can't move into itself or below itself; that is
+judged by the directory clusters the new path leads through, so an alias or another letter case of a name in it
+changes nothing. Then it grows the new parent if it has to, writes the new long-name records (flush), marks the old
+short entry deleted (flush) and then its long-name records (flush), points a directory that changes parent at its
+new parent in `..` (flush), and only then writes the new short entry (flush). The file's or directory's clusters
+are never written or freed. A stop leaves orphan long-name records, or, between the old entry going and the new one
+coming, no name at all for the file or directory (its clusters are then lost, and `fsck.fat` reports them); never two
+names for one chain.
+
 There's no rollback and no journal. If a disk write or flush fails, or a FAT read fails after the call has already
 written data (an overwrite that goes on into its next cluster looks that cluster up in the FAT) or while it checks
 the clusters of a directory extension, the call returns
@@ -453,7 +464,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (80,748 bytes right now) |
+| `bin/kernel.bin` | the kernel (80,752 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,195,776 bytes) |
 
@@ -864,7 +875,7 @@ isolate every resource or protect against every kernel bug.
   (syscall 11) and overwrite text that the kernel or another program printed.
 - **Program lookup.** The search list is fixed when the kernel is built. There's no current directory and no
   environment, so there's no `PATH` to change at run time.
-- **Filesystem.** Long names are ASCII only; there is no Unicode/OEM conversion. There is no rename, and syscall 23
+- **Filesystem.** Long names are ASCII only; there is no Unicode/OEM conversion. There is no rename call yet, and syscall 23
   removes only empty directories (a tree is emptied from the bottom up). Syscalls 25 and 22 can grow subdirectories, but the root (511 file entries) is fixed-size and syscall 13 never
   grows a directory: a full one gives `-ENOSPC` there. A directory never shrinks: removing entries leaves deleted
   slots, and its clusters come back only when it is removed.

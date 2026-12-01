@@ -69,6 +69,7 @@ struct filesystem
     int (*unlink)(struct disk *disk, struct path_part *path);
     int (*mkdir)(struct disk *disk, struct path_part *path);
     int (*rmdir)(struct disk *disk, struct path_part *path);
+    int (*rename)(struct disk *disk, struct path_part *source, struct path_part *destination);
     char name[20];
 };
 
@@ -108,6 +109,9 @@ int file_unlink(const char *filename);
 int file_mkdir(const char *filename);
 // Removes an empty directory by its extended path (kernel address); syntax is checked before any lookup.
 int file_rmdir(const char *filename);
+// Renames or moves a file or directory to the complete new name (both extended paths, kernel
+// addresses, one volume); both are checked before any lookup. Not reachable from user space yet.
+int file_rename(const char *oldpath, const char *newpath);
 
 void fs_insert_filesystem(struct filesystem *filesystem);
 struct filesystem *fs_resolve(struct disk *disk);

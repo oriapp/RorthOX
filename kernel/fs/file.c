@@ -391,6 +391,35 @@ int file_rmdir(const char *filename)
     return res;
 }
 
+int file_rename(const char *oldpath, const char *newpath)
+{
+    struct path_root *source = pathparser_parse_extended(oldpath, 0);
+    if (ISERR(source))
+    {
+        return ERROR_I(source);
+    }
+    struct path_root *destination = pathparser_parse_extended(newpath, 0);
+    if (ISERR(destination))
+    {
+        pathparser_free_extended(source);
+        return ERROR_I(destination);
+    }
+    // No move between volumes.
+    int res = -EINVARG;
+    struct disk *disk = disk_get(source->drive_no);
+    if (source->drive_no == destination->drive_no)
+    {
+        res = -EIO;
+        if (disk && disk->filesystem)
+        {
+            res = disk->filesystem->rename ? disk->filesystem->rename(disk, source->first, destination->first) : -EUNIMP;
+        }
+    }
+    pathparser_free_extended(destination);
+    pathparser_free_extended(source);
+    return res;
+}
+
 int file_read(int fd, void *buffer, uint32_t count)
 {
     struct file_descriptor *desc = file_get_descriptor(fd);
