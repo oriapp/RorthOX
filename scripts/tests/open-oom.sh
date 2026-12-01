@@ -17,7 +17,7 @@
 # bin/os.bin itself must not change.
 #
 # Env: HOST_CC=cc   OPEN_OOM_CASES="openroot ..." (run only these QEMU cases)
-#      and the heap-oom.sh variables (BOOT_TIMEOUT, RUN_TIMEOUT, EXIT_TIMEOUT)
+#      and the heap-oom.sh variables (BOOT_TIMEOUT, RUN_TIMEOUT)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."

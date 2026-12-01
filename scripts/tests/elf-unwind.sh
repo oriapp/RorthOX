@@ -14,7 +14,7 @@
 #    expected count). blank.elf must start from the shell afterwards.
 # bin/os.bin itself must not change.
 #
-# Env: HOST_CC=cc   and the heap-oom.sh variables (BOOT_TIMEOUT, RUN_TIMEOUT, EXIT_TIMEOUT)
+# Env: HOST_CC=cc   and the heap-oom.sh variables (BOOT_TIMEOUT, RUN_TIMEOUT)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."

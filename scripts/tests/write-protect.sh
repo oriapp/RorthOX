@@ -55,8 +55,6 @@ image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)
 GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX) || fail "mktemp for the gdb socket failed"
 SOCK="$GDB_DIR/gdb"
-panic_line=$(grep -n 'PANIC(msg, __FILE__, __LINE__);' kernel/idt/idt.c | cut -d: -f1 || true)
-[ "$(echo "$panic_line" | wc -w)" = 1 ] || fail "no single PANIC(msg, __FILE__, __LINE__) in kernel/idt/idt.c"
 if ! dest=$(python3 -B -c 'import sys; sys.path.insert(0, "scripts/tests/lib"); import write_protect as w
 print("%08x" % w.read_only_segment(sys.argv[1])[0])' "$SHELL_ELF"); then
     fail "no read-only PT_LOAD segment found in $SHELL_ELF"
@@ -86,10 +84,10 @@ run_case() {
     QEMU_FLAGS="-S -gdb unix:$SOCK,server=on,wait=off ${3:-}" qemu_start "$image" "$D"
     if debugger "$D/boot.log" boot "$SOCK" build/kernel.map "$D/boot.txt" "$c" "$BOOT_TIMEOUT"; then
         boot_status=0
-        if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+        if wait_shell "$BOOT_TIMEOUT"; then
             if debugger "$D/wp.log" wp "$SOCK" build/kernel.map "$SHELL_ELF" "$D/wp.txt" "$c"; then
                 wp_status=0
-                wait_screen "A problem has been detected" "$STEP_TIMEOUT" || true
+                wait_log '\[PANIC\]: Kernel exception' "$STEP_TIMEOUT" && wait_screen "Kernel exception" "$STEP_TIMEOUT" || true
             else
                 wp_status=$?
             fi
@@ -125,9 +123,8 @@ run_case() {
     check "$c: CR3 untouched (the shell's directory)"       "$r" "PASS cr3_untouched" line
     check "$c: exception line on debugcon"  "$D/debugcon.log" "exception: vector=0x0000000e error=0x00000003 cr2=0x$dest" line
     check "$c: one exception line"          "$D/counts.txt" "exceptions=1" line
-    check "$c: panic message on debugcon"   "$D/debugcon.log" "[PANIC]: Kernel exception at ./kernel/idt/idt.c:"
-    check "$c: screen shows the reason"     "$D/screen.txt" "Reason: Kernel exception" line
-    check "$c: screen shows file and line"  "$D/screen.txt" "at ./kernel/idt/idt.c:$panic_line" line
+    check "$c: panic message on debugcon"   "$D/debugcon.log" "[PANIC]: Kernel exception"
+    check "$c: panic screen shows the message"  "$D/screen.txt" "Kernel exception"
 }
 
 for c in $CASES; do

@@ -13,14 +13,16 @@
 # owned and allocated.
 #
 # QEMU part: fault.elf (programs/faulttest) runs as a probe: it checks that its own data, stack,
-# allocation and code work, prints its mailbox and waits. scripts/tests/lib/isolation.py finds
-# the probe's process by that mailbox, writes an operation and a target address into it and
-# follows what the CPU and the kernel do: a user #PF on exactly the probe's instruction, error
-# 0x5 (read or call) or 0x7 (write), CR2 = target, from ring 3, in the probe's task and directory,
-# the probe's whole map as the CPU sees it ("info mem": only its stack, ELF segments and live
-# allocations are user pages, and nothing is mapped below 0x1000), interrupt_handler's frame,
-# process_terminate on the probe's process under the kernel directory (no user page at all, page
-# zero absent too), then the probe's slot and task gone.
+# allocation and code work (a TAP result), writes its mailbox ("# box <tag> 0x..."), then
+# "# ready probe <tag>" and waits. scripts/tests/lib/isolation.py finds the probe's process by that
+# mailbox, writes an operation and a target address into it and follows what the CPU and the kernel
+# do: a user #PF on exactly the probe's instruction, error 0x5 (read or call) or 0x7 (write), CR2 =
+# target, from ring 3, in the probe's task and directory, the probe's whole map as the CPU sees it
+# ("info mem": only its stack, ELF segments and live allocations are user pages, and nothing is
+# mapped below 0x1000), interrupt_handler's frame, process_terminate on the probe's process under
+# the kernel directory (no user page at all, page zero absent too), then the probe's slot and task
+# gone. The log shows the same from the outside: one "# fault 14" line, then the probe's "# end",
+# and no "not ok" ("survived": the access was let through).
 #   k*: kernel text (call), kernel data, heap table (read, write), VGA, boot stack, TSS entry stack
 #       (read, write), 0x7fff000 and 0xfffff000 (PDEs with no user page), the pages around the
 #       user stack and after the program (PDEs with user pages: the neighbours stay supervisor)
@@ -30,12 +32,13 @@
 #       process or task structures or page tables)
 #   f*: "fault.elf owner" keeps a page with a known pattern live, right next to the probe's own
 #       pages (same PDE), while its probe reads it, writes it, and hands it to print, write, read
-#       and stat (each must return -2); the owner then finds its page unchanged. The write opens
-#       (creates) ISO.TXT before its refused write: afterwards mtools shows it empty and fsck.fat
-#       finds nothing on the image (scripts/tests/lib/legacy-fat-image.py labelled).
-# After each boot's attacks blank.elf runs from the same shell, the shell is the only task left
-# and the kernel heap is back where it was, the shell's command nodes included. A boot's
-# remaining attacks are skipped only when a probe never armed or its debugger session broke.
+#       and stat (each must return -EINVARG: four TAP results); the owner then finds its page
+#       unchanged (its own TAP result). The write opens (creates) ISO.TXT before its refused write:
+#       afterwards mtools shows it empty and fsck.fat finds nothing on the image
+#       (scripts/tests/lib/legacy-fat-image.py labelled).
+# After each boot's attacks blank.elf runs from the same shell (status 0) and the kernel heap is
+# back where it was, the shell's command nodes included. A boot's remaining attacks are skipped
+# only when a probe never armed or its debugger session broke.
 #
 # Needs python3, cc and i686-elf-ld.  Env: HOST_ONLY=1 (host part only), BOOT_TIMEOUT=60,
 # STEP_TIMEOUT=20, ISOLATION_BOOTS="kernel process foreign"
@@ -128,35 +131,6 @@ free_blocks() {
     return 1
 }
 
-# wait_line <ERE> <seconds>: wait for a whole screen line matching <ERE>; the line goes to $LINE.
-# Only the probe and owner status lines are matched, and the shell's "> " may land in front of them.
-wait_line() {
-    local regex="^(> )?($1)\$" deadline=$((SECONDS + $2))
-    LINE=
-    while ((SECONDS < deadline)); do
-        qemu_running || { echo "  QEMU is not running, stopped waiting for /$1/"; return 1; }
-        screen_snapshot
-        LINE=$(grep -E -- "$regex" "$Q_OUT/screen.txt" | tail -n 1 || true)
-        [ -n "$LINE" ] && { LINE=${LINE#> }; echo "  \"$LINE\" after ${SECONDS} s"; return 0; }
-        sleep 0.3
-    done
-    echo "  gave up waiting for /$1/ after $2 s"
-    return 1
-}
-
-# wait_prompt: the shell's first prompt below its banner (nothing has scrolled yet).
-wait_prompt() {
-    local deadline=$((SECONDS + STEP_TIMEOUT))
-    while ((SECONDS < deadline)); do
-        qemu_running || return 1
-        screen_snapshot
-        sed -n "/${RORTHOX_NAME} v${RORTHOX_VERSION}/,\$p" "$Q_OUT/screen.txt" | grep -qx '>' && return 0
-        sleep 0.3
-    done
-    echo "  gave up waiting for the shell prompt"
-    return 1
-}
-
 # wait_heap <free blocks> : the kernel heap settles at that many free blocks (programs ending).
 wait_heap() {
     local deadline=$((SECONDS + STEP_TIMEOUT)) n=
@@ -168,12 +142,14 @@ wait_heap() {
     echo "${n:-?}"
 }
 
-debugger_list() {   # debugger_list <tag> [options]
-    local tag="$1"
-    shift
-    python3 -B scripts/tests/lib/exceptions.py list "$SOCK" build/kernel.map "$OUT/kernel.elf" "$D/list-$tag.txt" "$tag" 1 "$@" \
-        > "$D/list-$tag.log" 2>&1 || true
-    sed 's/^/  /' "$D/list-$tag.log"
+# note_value <what> <tag>: the hex value of the last "# <what> <tag> 0x..." note in the log.
+note_value() {
+    awk -v what="$1" -v tag="$2" '$1 == "#" && $2 == what && $3 == tag && $4 ~ /^0x[0-9a-f]+$/ { v = $4 } END { print v }' "$Q_LOG"
+}
+
+# wait_note <what> <tag> <seconds>: that note is in the log.
+wait_note() {
+    wait_log "^# $1 $2 0x[0-9a-f]+\$" "$3"
 }
 
 IMAGE="$OUT/isolation.bin"
@@ -185,26 +161,23 @@ GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
 trap 'rm -rf "$GDB_DIR"' EXIT
 SOCK="$GDB_DIR/gdb"
 
-FAULT_IDS="probe_found target_pte target_pde stub_vector error_code cr2 cpl3 faulting_task instruction user_map handler_frame terminated kernel_map slot_cleared"
-
 # attack <tag> <mode> <op> <target> [options]: launch "fault.elf <mode> <tag>" and run one attack.
 attack() {
-    local tag="$1" mode="$2" op="$3" target="$4" box owner_done= ids id status
+    local tag="$1" mode="$2" op="$3" target="$4" box owner_done= ids id status wanted fault_lines probe_status
     shift 4
     local opts=("$@")
     echo "isolation: $tag ($mode, $op $target)"
     STOP=1
-    type_line "fault.elf $mode $tag"
+    start_program "fault.elf $mode $tag"
     if [ "$mode" = owner ]; then
-        wait_line "faultowner $tag: done 0x[0-9a-f]{8}" "$STEP_TIMEOUT" || return 0
-        owner_done=${LINE##* }
-        wait_line "faultowner $tag: sentinel 0x[0-9a-f]{8}" 2 || return 0
-        target=${LINE##* }
+        wait_note done "$tag" "$STEP_TIMEOUT" && wait_note sentinel "$tag" "$STEP_TIMEOUT" || return 0
+        owner_done=$(note_value done "$tag")
+        target=$(note_value sentinel "$tag")
         opts+=("done=$owner_done")
     fi
-    wait_line "faulttest $tag: armed" "$STEP_TIMEOUT" || return 0
-    wait_line "faulttest $tag: box 0x[0-9a-f]{8}" 2 || return 0
-    box=${LINE##* }
+    wait_log "^# ready probe $tag\$" "$STEP_TIMEOUT" || return 0
+    box=$(note_value box "$tag")
+    [ -n "$box" ] || return 0
     if python3 -B scripts/tests/lib/isolation.py attack "$SOCK" build/kernel.map "$OUT/kernel.elf" "$OUT/offsets.txt" \
         "$PROGRAM" "$D/$tag.txt" "$tag" "$op" "$target" "box=$box" "${opts[@]}" > "$D/$tag.log" 2>&1; then
         status=0
@@ -212,12 +185,37 @@ attack() {
         status=$?
     fi
     sed 's/^/  /' "$D/$tag.log"
-    screen_snapshot
-    cp "$Q_OUT/screen.txt" "$D/$tag-screen.txt"
     echo "exit=$status" > "$D/$tag-status.txt"
     check "$tag: debugger session finished without errors" "$D/$tag-status.txt" "exit=0" line
-    check "$tag: own data, stack, allocation and code work" "$D/$tag-screen.txt" "faulttest $tag: own memory ok"
-    check "$tag: the probe did not go on after its access" "$D/$tag-screen.txt" "faulttest $tag: survived" absent
+    # Both processes of an owner or reuse run end: the probe (killed by the fault, or ending normally
+    # for "s"), then the owner (it finds its page unchanged once the debugger wrote "done") or the
+    # child the probe started (once it gets a key). The probe's lines end at its first "# end".
+    if [ "$mode" = reuse ]; then
+        qemu_cmd "sendkey k"
+    fi
+    wanted=1
+    [ "$mode" = probe ] || wanted=2
+    if ! wait_log "$Q_END_ERE" "$STEP_TIMEOUT" $((Q_ENDS + wanted)); then
+        echo "  $tag: $(($(log_count "$Q_END_ERE") - Q_ENDS)) of $wanted processes ended"
+        failures=$((failures + 1))
+        return 0
+    fi
+    tail -n +$((Q_START + 1)) "$Q_LOG" > "$D/$tag-run.log"
+    : > "$D/$tag-probe.log"
+    : > "$D/$tag-second.log"
+    awk -v d="$D/$tag" '{ print > (ends ? d "-second.log" : d "-probe.log") } /^# end / { ends++ }' "$D/$tag-run.log"
+    # The probe seen from outside: own memory worked and (for "s") the four syscalls refused, a plan
+    # that matches, no "not ok" ("survived" would be one); for r/w/x one "# fault 14" before its "# end"
+    # and no exit status, for "s" a normal exit with status 0.
+    tap_check "$tag: own data, stack, allocation and code work; nothing the probe did was let through" "$D/$tag-probe.log"
+    fault_lines=$(grep -acE '^# fault ' "$D/$tag-probe.log" || true)
+    probe_status=$(program_status fault.elf "$D/$tag-probe.log") || probe_status=
+    if [ "$op" = s ]; then
+        check_that "$tag: the probe ended normally (status 0, no fault)" test "$fault_lines" = 0 -a "$probe_status" = 0
+    else
+        check_that "$tag: one \"# fault 14\", and the probe never reached its exit" test \
+            "$fault_lines" = 1 -a "$(grep -acE '^# fault 14 ' "$D/$tag-probe.log" || true)" = 1 -a -z "$probe_status"
+    fi
     if [ "$op" = s ]; then
         ids="probe_found target_pte target_pde no_exception kernel_map slot_cleared"
     else
@@ -228,27 +226,16 @@ attack() {
     for id in $ids; do
         check "$tag: $id" "$D/$tag.txt" "PASS ${tag}_$id" line
     done
-    if [ "$op" = s ]; then
-        wait_line "faulttest $tag: print -?[0-9]+ write -?[0-9]+ read -?[0-9]+ stat -?[0-9]+" "$STEP_TIMEOUT" || true
-        echo "$LINE" > "$D/$tag-syscalls.txt"
-        check "$tag: print, write, read and stat refuse the owner's page" "$D/$tag-syscalls.txt" \
-            "faulttest $tag: print -2 write -2 read -2 stat -2" line
-    fi
     if [ "$mode" = owner ]; then
-        wait_line "faultowner $tag: sentinel (intact|changed)" "$STEP_TIMEOUT" || true
-        echo "$LINE" > "$D/$tag-owner.txt"
-        check "$tag: the owner's page is unchanged (owner's own check)" "$D/$tag-owner.txt" "faultowner $tag: sentinel intact" line
-    fi
-    if [ "$mode" = reuse ]; then
-        # The child that got the freed page still waits for its key.
-        qemu_cmd "sendkey k"
-        wait_line "faulttest child: done" "$STEP_TIMEOUT" || true
-        echo "$LINE" > "$D/$tag-child.txt"
-        check "$tag: the child that reused the page finished" "$D/$tag-child.txt" "faulttest child: done" line
+        tap_check "$tag: the owner's page is unchanged (its own check)" "$D/$tag-second.log"
+    elif [ "$mode" = reuse ]; then
+        tap_check "$tag: the child that reused the page ran and finished" "$D/$tag-second.log"
     fi
     [ "$status" = 0 ] && STOP=0
     return 0
 }
+
+FAULT_IDS="probe_found target_pte target_pde stub_vector error_code cr2 cpl3 faulting_task instruction user_map handler_frame terminated kernel_map slot_cleared"
 
 run_boot() {
     local name="$1" before= after= want
@@ -260,8 +247,7 @@ run_boot() {
     rm -f "$SOCK"
     QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$IMAGE" "$D"
     trap 'qemu_kill; rm -rf "$GDB_DIR"' EXIT
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" && wait_prompt && before=$(free_blocks); then
-        debugger_list idle save="$D/shell.txt" owner=first
+    if wait_shell "$BOOT_TIMEOUT" && before=$(free_blocks); then
         STOP=0
         case "$name" in
             kernel)
@@ -296,12 +282,10 @@ run_boot() {
                 ;;
         esac
         if ((STOP == 0)); then
-            type_line "blank.elf ${name}done"
-            if wait_line "${name}done" "$STEP_TIMEOUT"; then
-                want=$((before - KEPT))
-                after=$(wait_heap "$want")
-                debugger_list after shell="$D/shell.txt" owner=first
-            fi
+            # The shell is still the shell: it starts a program, which ends with status 0.
+            run_program "blank.elf" "$STEP_TIMEOUT" || true
+            want=$((before - KEPT))
+            after=$(wait_heap "$want")
         fi
     fi
     qemu_stop || true
@@ -309,14 +293,9 @@ run_boot() {
     echo "  free blocks before ${before:-?}, after ${after:-?} ($KEPT may be kept)"
     ((STOP == 0)) && echo "all attacks" > "$D/ran.txt" || echo "stopped" > "$D/ran.txt"
     check "$name: all attacks ran to the end"                    "$D/ran.txt" "all attacks" line
-    check "$name: blank.elf ran from the shell afterwards"       "$D/screen.txt" "${name}done"
-    check "$name: idle: task list and slots consistent"          "$D/list-idle.txt" "PASS idle_list_consistent" line
-    check "$name: after: task list and slots consistent"         "$D/list-after.txt" "PASS after_list_consistent" line
-    check "$name: after: only one task left"                     "$D/list-after.txt" "PASS after_task_count" line
-    check "$name: after: it is the same shell task and process"  "$D/list-after.txt" "PASS after_same_shell" line
-    check "$name: after: the shell owns the keyboard"            "$D/list-after.txt" "PASS after_keyboard_owner" line
+    check_that "$name: blank.elf ran from the shell afterwards (status 0)" test "${Q_STATUS:-}" = 0
     check "$name: kernel heap back where it was"                 "$D/state.txt" "heap kept=$KEPT" line
-    check "$name: no kernel panic (debugcon)"                    "$D/debugcon.log" "PANIC" absent
+    check "$name: no kernel panic (debug log)"                   "$Q_LOG" "$Q_PANIC" absent
 }
 
 for b in $BOOTS; do

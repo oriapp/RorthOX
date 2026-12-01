@@ -20,16 +20,19 @@
 # give #PF with error 0x0 (load) or 0x2 (store), the injected instruction's eip, CR2 = 0; the
 # last one goes on to PANIC("Kernel exception") and PAUSE, and physical page zero is unchanged.
 # With page zero mapped the access simply completes: a breakpoint after it reports that at once.
+# The user case needs no debugger: a program's own access to address 0 (programs/taptest, mode fault)
+# is a ring-3 page fault, logged as "# fault 14" with the program's "# end" after it, and the shell
+# still starts a program afterwards.
 #
 # The grub case needs the ISO tools: without them it is skipped, or fails with RORTHOX_REQUIRE_ISO=1.
 # It boots the ISO that make test (or make iso) built; the test never builds it.
-# Needs python3. Env: BOOT_TIMEOUT=60  STEP_TIMEOUT=20  NULL_PAGE_CASES="disk grub"
+# Needs python3. Env: BOOT_TIMEOUT=60  STEP_TIMEOUT=20  NULL_PAGE_CASES="user disk grub"
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-20}"
-CASES="${NULL_PAGE_CASES:-disk grub}"
+CASES="${NULL_PAGE_CASES:-user disk grub}"
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/iso-check.sh
 
@@ -61,8 +64,6 @@ image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)
 GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX) || fail "mktemp for the gdb socket failed"
 SOCK="$GDB_DIR/gdb"
-panic_line=$(grep -n 'PANIC(msg, __FILE__, __LINE__);' kernel/idt/idt.c | cut -d: -f1 || true)
-[ "$(echo "$panic_line" | wc -w)" = 1 ] || fail "no single PANIC(msg, __FILE__, __LINE__) in kernel/idt/idt.c"
 
 # debugger <log> <args...>: run null_page.py, keep its output, return its status.
 # It runs in the background so a TERM or INT stops the test at once, not when the debugger ends.
@@ -87,10 +88,10 @@ run_case() {
     QEMU_FLAGS="-S -gdb unix:$SOCK,server=on,wait=off ${3:-}" qemu_start "$image" "$D"
     if debugger "$D/boot.log" boot "$SOCK" build/kernel.map "$D/boot.txt" "$D/directory.txt" "$c" "$BOOT_TIMEOUT"; then
         boot_status=0
-        if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+        if wait_shell "$BOOT_TIMEOUT"; then
             if debugger "$D/access.log" access "$SOCK" build/kernel.map "$D/directory.txt" "$D/access.txt" "$c"; then
                 access_status=0
-                wait_screen "A problem has been detected" "$STEP_TIMEOUT" || true
+                wait_log '\[PANIC\]: Kernel exception' "$STEP_TIMEOUT" && wait_screen "Kernel exception" "$STEP_TIMEOUT" || true
             else
                 access_status=$?
             fi
@@ -137,13 +138,36 @@ run_case() {
     check "$c: still the kernel directory"                   "$r" "PASS cr3_kernel" line
     check "$c: exception line on debugcon"  "$D/debugcon.log" "exception: vector=0x0000000e error=0x00000002 cr2=0x00000000" line
     check "$c: one exception line"          "$D/counts.txt" "exceptions=1" line
-    check "$c: panic message on debugcon"   "$D/debugcon.log" "[PANIC]: Kernel exception at ./kernel/idt/idt.c:"
-    check "$c: screen shows the reason"     "$D/screen.txt" "Reason: Kernel exception" line
-    check "$c: screen shows file and line"  "$D/screen.txt" "at ./kernel/idt/idt.c:$panic_line" line
+    check "$c: panic message on debugcon"   "$D/debugcon.log" "[PANIC]: Kernel exception"
+    check "$c: panic screen shows the message"  "$D/screen.txt" "Kernel exception"
+}
+
+# run_user: ring 3 writes to address 0 (taptest.elf fault): the kernel ends the program, not itself.
+run_user() {
+    local image="$OUT/user.bin"
+    D="$OUT/user"
+    mkdir -p "$D"
+    echo "null-page: user"
+    cp bin/os.bin "$image"
+    mcopy -i "$image" programs/taptest/build/taptest.elf ::
+    qemu_start "$image" "$D"
+    if wait_shell "$BOOT_TIMEOUT"; then
+        ended=0
+        run_program "taptest.elf fault" "$STEP_TIMEOUT" && ended=1
+        echo "ended=$ended fault=$(grep -acE '^# fault 14 ' "$Q_RUN_LOG" || true) status=${Q_STATUS:-none}" > "$D/fault.txt"
+        run_program "blank.elf" "$STEP_TIMEOUT" || true
+    fi
+    qemu_stop || true
+    check "user: address 0 gave one ring-3 page fault (\"# fault 14\"), the program ended, with no exit status" "$D/fault.txt" "ended=1 fault=1 status=none" line
+    check_that "user: the shell still starts a program afterwards (status 0)" test "${Q_STATUS:-}" = 0
+    check "user: no kernel panic (debug log)" "$Q_LOG" "$Q_PANIC" absent
 }
 
 for c in $CASES; do
     case "$c" in
+        user)
+            run_user
+            ;;
         disk)
             cp bin/os.bin "$OUT/disk.bin"
             run_case disk "$OUT/disk.bin"

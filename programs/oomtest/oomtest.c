@@ -55,6 +55,11 @@
  * only line printed then is "armed" (print copies its text on the kernel stack). After "armed" it
  * waits for a second key before the syscall. Every run ends with "oomtest <case>: done"; the
  * result is "oomtest <case>: PASS" or "oomtest <case>: FAIL ..." lines.
+ *
+ * The results are also on the debug log (tap.h), which the script reads: "# ready oomtest" before
+ * each wait for a key (the script counts them: ready, armed, and for the "arg..." cases the
+ * press), notes with the free blocks, and TAP results for the syscall's result and the blocks kept.
+ * None of those take kernel heap, so they are safe while the heap is nearly full.
  */
 #include "rorthox.h"
 #include "stdlib.h"
@@ -62,6 +67,7 @@
 #include "memory.h"
 #include "config.h"
 #include "status.h"
+#include "tap.h"
 #include "../heapsnapshot/heap_snapshot.h"
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
@@ -184,6 +190,8 @@ int main(int argc, char **argv)
     if (argc != 4)
     {
         print("oomtest: FAIL usage: oomtest.elf <case> <blank.elf size> <segment blocks>\n");
+        tap_fail("arguments", "usage");
+        tap_done();
         return 1;
     }
     for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++)
@@ -199,6 +207,8 @@ int main(int argc, char **argv)
     if (!c || size <= 0 || d <= 0)
     {
         print("oomtest: FAIL unknown case, bad size or bad segment blocks\n");
+        tap_fail("arguments", "unknown case, bad size or bad segment blocks");
+        tap_done();
         return 1;
     }
     // The block counts above need the ELF file to be bigger than the 3-block hole the parsed path
@@ -207,6 +217,8 @@ int main(int argc, char **argv)
     {
         say(c->name, "FAIL blank.elf blocks out of range: ", e, NONE);
         say(c->name, "done", NONE, NONE);
+        tap_fail("blank.elf size", "blocks out of range");
+        tap_done();
         return 1;
     }
     // Leave the "table" case (100 free blocks) room to fail in the page tables.
@@ -214,6 +226,8 @@ int main(int argc, char **argv)
     {
         say(c->name, "FAIL segment blocks out of range: ", d, NONE);
         say(c->name, "done", NONE, NONE);
+        tap_fail("segment blocks", "out of range");
+        tap_done();
         return 1;
     }
     int want_free = c->free_base + c->free_per_e * e + c->free_per_d * d + SNAPSHOT_BLOCKS;
@@ -227,11 +241,14 @@ int main(int argc, char **argv)
         {
             say(c->name, "FAIL setup: no memory for the command list", NONE, NONE);
             say(c->name, "done", NONE, NONE);
+            tap_fail("setup", "no memory for the command list");
+            tap_done();
             return 1;
         }
     }
 
     say(c->name, "ready", NONE, NONE);
+    tap_ready("oomtest");
     rorthox_getkeyblock();
 
     // Fill every free run but the last one exactly (first fit takes the lowest run that is big
@@ -334,6 +351,7 @@ int main(int argc, char **argv)
     if (!setup)
     {
         say(c->name, "armed with free blocks ", free_before, NONE);
+        tap_ready("oomtest");
         rorthox_getkeyblock();
     }
 
@@ -366,9 +384,20 @@ int main(int argc, char **argv)
         say(c->name, "FAIL setup step ", setup, NONE);
         say(c->name, "FAIL setup free blocks ", free_before, want_free);
         say(c->name, "done", NONE, NONE);
+        tap_note("setup step", setup);
+        tap_note("free blocks", free_before);
+        tap_note("free blocks wanted", want_free);
+        tap_fail("setup", "the free blocks could not be set up");
+        tap_done();
         return 1;
     }
     say(c->name, "free blocks after the syscall ", free_after, NONE);
+    tap_note("free blocks before", free_before);
+    tap_note("free blocks after", free_after);
+    tap_note("syscall result", result);
+    tap_ok(after_copy >= 0, "heap copy after the syscall");
+    tap_ok(result == c->result, "the syscall returned the expected error");
+    tap_ok(free_before - free_after == want_kept, "the failed step gave its blocks back");
     if (after_copy < 0)
     {
         say(c->name, "FAIL no heap copy after the syscall", NONE, NONE);
@@ -392,9 +421,11 @@ int main(int argc, char **argv)
     {
         // A failed launch must leave the keyboard with this program.
         say(c->name, "press a key", NONE, NONE);
+        tap_ready("oomtest");
         rorthox_getkeyblock();
         say(c->name, "got the key", NONE, NONE);
+        tap_ok(true, "the next key reached oomtest after the failed launch");
     }
     say(c->name, "done", NONE, NONE);
-    return failed;
+    return tap_done() | failed;
 }

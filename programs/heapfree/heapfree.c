@@ -14,12 +14,14 @@
  * All state is in one malloc()ed struct: the loader doesn't map .bss, so no globals.
  *
  * Usage: heapfree.elf <name>. Every run ends with "heapfree <name>: done"; the result is
- * "heapfree <name>: PASS" or one "heapfree: FAIL ..." line per failing case.
+ * "heapfree <name>: PASS" or one "heapfree: FAIL ..." line per failing case. Each case is also a
+ * TAP result on the debug log (tap.h), which is what the script reads.
  */
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
 #include "memory.h"
+#include "tap.h"
 #include "config.h"
 #include "memory/heap/heap.h"
 
@@ -273,6 +275,21 @@ static void case_sizes(struct test *t)
     }
 }
 
+// Runs one case and reports it: a case that printed a FAIL line is a "not ok".
+static void run_case(struct test *t, void (*run)(struct test *), const char *name)
+{
+    int before = t->failed;
+    run(t);
+    if (t->failed != before)
+    {
+        tap_fail(name, "see the FAIL line on the screen");
+    }
+    else
+    {
+        tap_ok(true, name);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *name = argc > 1 ? argv[1] : "?";
@@ -280,24 +297,27 @@ int main(int argc, char **argv)
     // The real syscall: the kernel must ignore it and keep this process running.
     free(NULL);
     say(name, "free(NULL) returned");
+    tap_ok(true, "free(NULL) syscall ignored, the process runs on");
 
     struct test *t = malloc(sizeof(struct test));
     if (!t)
     {
         print("heapfree: FAIL setup allocation\n");
         say(name, "done");
+        tap_fail("setup allocation", "malloc failed");
+        tap_done();
         return 1;
     }
     t->failed = 0;
 
-    case_null(t);
-    case_below(t);
-    case_end(t);
-    case_unaligned(t);
-    case_middle(t);
-    case_valid_and_double(t);
-    case_last_block_and_exact_fit(t);
-    case_sizes(t);
+    run_case(t, case_null, "NULL free ignored");
+    run_case(t, case_below, "free below the heap ignored");
+    run_case(t, case_end, "free past the heap end ignored");
+    run_case(t, case_unaligned, "unaligned free ignored");
+    run_case(t, case_middle, "free of a middle block ignored");
+    run_case(t, case_valid_and_double, "valid free releases only its run, double free ignored");
+    run_case(t, case_last_block_and_exact_fit, "last block and exact fit");
+    run_case(t, case_sizes, "zero and huge sizes refused");
 
     int failed = t->failed;
     free(t);
@@ -306,5 +326,5 @@ int main(int argc, char **argv)
         say(name, "PASS");
     }
     say(name, "done");
-    return failed;
+    return tap_done() | failed;
 }

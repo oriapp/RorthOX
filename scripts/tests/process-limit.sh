@@ -20,10 +20,12 @@
 #    its budget to the byte, is refused one byte more, frees and allocates again, checks that 1
 #    byte costs a page and that bad frees give nothing back. Then, holding its whole budget, it
 #    starts "budget.elf child", which must still get its own whole budget (the heap had room
-#    when the parent was refused) and be refused one byte more. bin/os.bin itself must not change.
+#    when the parent was refused) and be refused one byte more. Every check is a TAP result (the
+#    parent's plan is written before it starts the child), and the child must end with status 0.
+#    bin/os.bin itself must not change.
 #
 # Env: HOST_CC=cc   HOST_ONLY=1 (host checks only)
-#      BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for each program)
+#      BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for the program)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -92,33 +94,25 @@ mcopy -i "$OUT/process-limit.bin" "$PROGRAM" ::
 
 echo "process-limit: boot a copy of bin/os.bin with budget.elf and run it"
 qemu_start "$OUT/process-limit.bin" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "budget.elf"
-    if ! wait_screen "budget child: done" "$RUN_TIMEOUT"; then
-        echo "  budget child did not finish"
-        failures=$((failures + 1))
-    elif ! wait_screen "Process was terminated" "$RUN_TIMEOUT"; then
-        # The parent never ends, so this is the child.
+if wait_shell "$BOOT_TIMEOUT"; then
+    # The parent never ends, so the first "# end budget.elf" is the child's. The parent writes its
+    # results and plan before it starts the child, so the two programs' lines never mix.
+    if run_program "budget.elf" "$RUN_TIMEOUT"; then
+        child_status="$Q_STATUS"
+        tap_check "budget: the parent's and the child's checks (budget, refusals, charges, frees)"
+        # The parent runs on after it started the child: its note.
+        wait_log '^# parent ran on after starting the child 1$' "$RUN_TIMEOUT" || true
+    else
         echo "  budget child did not end"
-        failures=$((failures + 1))
-    elif ! wait_screen "budget parent: child started" "$RUN_TIMEOUT"; then
-        echo "  budget parent did not run on after starting the child"
         failures=$((failures + 1))
     fi
 fi
 qemu_stop || true
 [ "$hash_before" = "$(image_hash)" ] && echo "unchanged" > "$OUT/image.txt" || echo "changed" > "$OUT/image.txt"
 
-argv_used=$((4096 + 4096 + 2 * 4096))
-check "no kernel panic (debugcon)"                "$OUT/debugcon.log" "PANIC" absent
-check "typed command echoed by the shell"         "$OUT/screen.txt"   "> budget.elf"
-check "parent knows the budget and its arguments" "$OUT/screen.txt"   "budget parent: budget $PROCESS_HEAP_LIMIT_BYTES, in use $argv_used"
-check "parent: no check failed"                   "$OUT/screen.txt"   "budget parent: FAIL" absent
-check "parent: all 11 checks passed"              "$OUT/screen.txt"   "budget parent: 0 of 11 checks failed"
-check "parent started the child with its budget held" "$OUT/screen.txt" "budget parent: holds its whole budget, starting the child"
-check "child: no check failed"                    "$OUT/screen.txt"   "budget child: FAIL" absent
-check "child: both checks passed"                 "$OUT/screen.txt"   "budget child: 0 of 2 checks failed"
-check "child ended"                               "$OUT/screen.txt"   "Process was terminated"
-check "parent runs on after starting the child"   "$OUT/screen.txt"   "budget parent: child started"
-check "bin/os.bin not changed by the test"        "$OUT/image.txt"    "unchanged" line
+check "no kernel panic (debug log)"                    "$Q_LOG"            "$Q_PANIC" absent
+check_that "the child ended with status 0"             test "${child_status:-}" = 0
+# The parent holds its whole budget when it starts the child, which must still get a budget of its own.
+check "the parent ran on after starting the child" "$Q_LOG" "# parent ran on after starting the child 1" line
+check "bin/os.bin not changed by the test"             "$OUT/image.txt"    "unchanged" line
 finish process-limit

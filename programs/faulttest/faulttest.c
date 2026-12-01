@@ -37,6 +37,12 @@
  *                                     prints "faultowner <tag>: sentinel intact" (or "changed").
  * An access the kernel lets through prints "faulttest <tag>: survived".
  *
+ * The same facts are on the debug log for the script (tap.h): "ok" for the own-memory check, "# box <tag>
+ * 0x..." and "# ready probe <tag>" when the mailbox is armed, the plan before the access (the kernel
+ * ends the program there), "not ok" for an access let through, four results for the syscalls of
+ * op 's'; "# sentinel <tag>" and "# done <tag>" from the owner, and a result for its page; the child
+ * a "# ready child" and a result for its key.
+ *
  * One line per print call: the shell runs alongside and may print between two calls.
  */
 #include <stdint.h>
@@ -44,6 +50,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "tap.h"
+#include "../../include/rorthox/status.h"
 
 void fault_ud2(void);
 void fault_int3(void);
@@ -138,7 +145,18 @@ static int own_memory_ok(volatile uint32_t *box)
     return own_data == 0x5a17e002 && stack_word == 0x51ac0002 && box[3] == 0xa110c001 && code[0] == 0x0f && code[1] == 0x0b;
 }
 
-// Hands the target to syscalls as a buffer; each must refuse it (-2) without touching it.
+// "<what> <tag>" in one buffer, for the notes and the ready marker the isolation script reads.
+// put() stops at 120 bytes, plus the space and the terminator: TAGGED_SIZE holds any input.
+#define TAGGED_SIZE 128
+static void tagged(char *out, const char *what, const char *tag)
+{
+    int n = put(out, 0, what);
+    n = put(out, n, " ");
+    n = put(out, n, tag);
+    out[n] = 0;
+}
+
+// Hands the target to syscalls as a buffer; each must refuse it (-EINVARG) without touching it.
 static void probe_syscalls(const char *tag, void *target)
 {
     int printed = print_result((const char *)target);
@@ -170,6 +188,10 @@ static void probe_syscalls(const char *tag, void *target)
     out[n++] = '\n';
     out[n] = 0;
     print(out);
+    tap_ok(printed == -EINVARG, "print refuses the page");
+    tap_ok(written == -EINVARG, "write refuses the page");
+    tap_ok(read == -EINVARG, "read refuses the page");
+    tap_ok(stat == -EINVARG, "stat refuses the page");
 }
 
 static int probe(const char *tag, volatile uint32_t *box, uint32_t freed)
@@ -182,9 +204,16 @@ static int probe(const char *tag, volatile uint32_t *box, uint32_t freed)
     box[0] = 0;
     box[1] = 0;
     box[2] = freed;
-    say("faulttest", tag, own_memory_ok(box) ? "own memory ok" : "own memory broken", 0, 0);
+    int own_ok = own_memory_ok(box);
+    say("faulttest", tag, own_ok ? "own memory ok" : "own memory broken", 0, 0);
+    tap_ok(own_ok, "own data, stack, allocation and code work");
     say("faulttest", tag, "box", 1, (uint32_t)box);
+    char text[TAGGED_SIZE];
+    tagged(text, "box", tag);
+    tap_note_hex(text, (uint32_t)box);
     say("faulttest", tag, "armed", 0, 0);
+    tagged(text, "probe", tag);
+    tap_ready(text);
     uint32_t op;
     while (!(op = box[0]))
     {
@@ -194,8 +223,10 @@ static int probe(const char *tag, volatile uint32_t *box, uint32_t freed)
     if (op == 's')
     {
         probe_syscalls(tag, target);
-        return 0;
+        return tap_done();
     }
+    // The results are complete before the access: the kernel ends the program there.
+    tap_done();
     if (op == 'r')
     {
         fault_read(target);
@@ -209,6 +240,7 @@ static int probe(const char *tag, volatile uint32_t *box, uint32_t freed)
         fault_exec(target);
     }
     say("faulttest", tag, "survived", 0, 0);
+    tap_fail("survived", "the access was not refused");
     return 0;
 }
 
@@ -249,6 +281,11 @@ static int owner(const char *tag)
     done[0] = 0;
     say("faultowner", tag, "sentinel", 1, (uint32_t)sentinel);
     say("faultowner", tag, "done", 1, (uint32_t)done);
+    char text[TAGGED_SIZE];
+    tagged(text, "sentinel", tag);
+    tap_note_hex(text, (uint32_t)sentinel);
+    tagged(text, "done", tag);
+    tap_note_hex(text, (uint32_t)done);
     while (!done[0])
     {
         sleep(20);
@@ -259,7 +296,8 @@ static int owner(const char *tag)
         intact &= sentinel[i] == sentinel_byte(i);
     }
     say("faultowner", tag, intact ? "sentinel intact" : "sentinel changed", 0, 0);
-    return 0;
+    tap_ok(intact, "the owner's page is unchanged");
+    return tap_done();
 }
 
 static int reuse(const char *tag)
@@ -321,9 +359,11 @@ int main(int argc, char **argv)
     if (is(mode, "child"))
     {
         print("faulttest child: ready\n");
+        tap_ready("child");
         rorthox_getkeyblock();
         print("faulttest child: done\n");
-        return 0;
+        tap_ok(true, "the child got its key");
+        return tap_done();
     }
 
     if (is(mode, "parent"))

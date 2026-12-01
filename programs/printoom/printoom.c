@@ -16,15 +16,18 @@
  * before print and printc are checked by the debugger when the wrapper is called: the heap table
  * must still be that copy, with no block free.
  *
- * It prints "printoom: ready" and waits for a key, so the test script can make sure the shell is
- * idle and the debugger runs first. Ends with "printoom: PASS" or "printoom: FAIL ..." lines,
- * then "printoom: done".
+ * It prints "printoom: ready" (and "# ready printoom" on the debug log) and waits for a key, so the
+ * test script can make sure the shell is idle and the debugger runs first. Ends with "printoom:
+ * PASS" or "printoom: FAIL ..." lines and the same results as TAP lines, then waits for a second key
+ * (again after "# ready printoom"): the screen holds everything the syscalls printed and nothing
+ * else moves it, so the script reads it there. Then "printoom: done".
  */
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
 #include "config.h"
 #include "status.h"
+#include "tap.h"
 #include "../heapsnapshot/heap_snapshot.h"
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
@@ -61,6 +64,7 @@ int main(int argc, char **argv)
     int setup = 0;
 
     print("printoom: ready\n");
+    tap_ready("printoom");
     rorthox_getkeyblock();
 
     // Fill every free run but the last one exactly (first fit takes the lowest run that is big
@@ -164,7 +168,12 @@ int main(int argc, char **argv)
     {
         say("FAIL setup step ", setup, 0);
         say("FAIL free blocks ", free_blocks, 0);
+        tap_note("setup step", setup);
+        tap_fail("setup", "the heap could not be filled");
+        tap_ready("printoom");
+        rorthox_getkeyblock();
         print("printoom: done\n");
+        tap_done();
         return 1;
     }
     int failed = 0;
@@ -184,10 +193,16 @@ int main(int argc, char **argv)
         say("FAIL free blocks after printc ", after_printc, 0);
         failed = 1;
     }
+    tap_ok(print_res == 0, "print returned 0 with the heap full");
+    tap_ok(printc_res == 0, "printc returned 0 with the heap full");
+    tap_ok(after_print == 0 && after_printc == 0, "no block was free while print and printc ran");
     if (!failed)
     {
         print("printoom: PASS\n");
     }
+    // The screen is still from here on: the script reads what the syscalls printed.
+    tap_ready("printoom");
+    rorthox_getkeyblock();
     print("printoom: done\n");
-    return failed;
+    return tap_done() | failed;
 }

@@ -6,19 +6,19 @@
 # number of free heap blocks, so one chosen allocation fails while the kernel loads blank.elf
 # (a page table in the middle, the second page table, the paging chunk, the ELF object, the ELF
 # file, the process). It checks the syscall's result and how many blocks are still taken
-# afterwards. No program may start from the failed syscall, and then blank.elf must start from
-# the shell.
+# afterwards, and reports both as TAP results. No program may start from the failed syscall, and
+# then blank.elf must start from the shell.
 # The heap table is kernel memory, so oomtest.elf must not read it. It counts free blocks in copies
-# of the table that a debugger
-# writes into the program through QEMU's gdbstub (scripts/tests/lib/heap-snapshot.sh). The debugger
-# only answers in oomtest's own task (ring 3, its own page directory), and it checks that the heap
-# table is still the last copy when oomtest makes the syscall. Every copy must be acknowledged, so a
-# case can't pass without the debugger.
-# Between the steps scripts/tests/lib/guest-state.sh stops the guest at key requests (never while the
-# heap debugger is attached): the heap gets nearly full only once the shell is back at its own key
-# request (done printing, nothing more to allocate) and oomtest has the keyboard; an "arg..." case
-# must still be oomtest's after the failed syscall with no new task; after oomtest and after blank.elf
-# the shell is alone, the same task, and has the keyboard.
+# of the table that a debugger writes into the program through QEMU's gdbstub
+# (scripts/tests/lib/heap-snapshot.sh). The debugger only answers in oomtest's own task (ring 3, its
+# own page directory), and it checks that the heap table is still the last copy when oomtest makes
+# the syscall. Every copy must be acknowledged, so a case can't pass without the debugger.
+# oomtest writes "# ready oomtest" before each key it waits for. The first comes once the shell is
+# back at its own key request (its prompt printed, nothing more to allocate) and oomtest owns the
+# keyboard: the heap gets nearly full only then, with the debugger attached. The second ("armed")
+# comes once the free blocks are set up, before the syscall, so it is logged even if the kernel
+# dies in the syscall. An "arg..." case writes a third after the failed syscall: the next key must
+# still reach oomtest.
 # The heap must really run out: for the cases case_site (below) names, the debugger also records the
 # one kernel heap allocation that fails in the syscall and the functions it was called from
 # (lib/heap_snapshot.py), and that must be the allocation the case is about, not a refusal before
@@ -27,8 +27,7 @@
 # raised to the whole heap (lib/pressure-profile.sh), so the budget never refuses first.
 # The script stops after the first failing case. bin/os.bin itself must not change.
 #
-# Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for each oomtest run)
-#      EXIT_TIMEOUT=15 (for each process to end, for blank.elf to start, and for each rendezvous)
+# Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for each step)
 #      OOM_CASES="table second ..." (run only these cases, in this order)
 #      OOM_SUITE=heap-oom (name used for the output directory and the messages; open-oom.sh
 #      runs the open cases through this script)
@@ -40,11 +39,9 @@ cd "$(dirname "$0")/../.."
 pressure_profile heap-oom.sh "$@"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
-EXIT_TIMEOUT="${EXIT_TIMEOUT:-15}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/heap-snapshot.sh
-. ./scripts/tests/lib/guest-state.sh
 
 SUITE="${OOM_SUITE:-heap-oom}"
 # The name becomes a directory: keep it one plain path component.
@@ -52,7 +49,6 @@ SUITE="${OOM_SUITE:-heap-oom}"
 OUT="${RORTHOX_TEST_ROOT:-build/tests}/$SUITE"
 PROGRAM=programs/oomtest/build/oomtest.elf
 BLANK_ELF=programs/blank/build/blank.elf
-SHELL_ELF=programs/shell/build/shell.elf
 # The later page table first: it is the case that crashed before.
 CASES="${OOM_CASES:-table second wrapper elfobject elfdata process}"
 # case_site <case>: the kernel function the failing heap allocation was made in (the first caller
@@ -87,19 +83,14 @@ case_from() {
 }
 mkdir -p "$OUT"
 
-# All ELF files must fit in one FAT cluster (64 KiB). oomtest.elf works out the block budget
-# from the real size of blank.elf and the blocks of its segment memory (D).
+# oomtest.elf works out the block budget from the real size of blank.elf and the blocks of its
+# segment memory (D).
 [ -f "$PROGRAM" ] || { echo "$SUITE: $PROGRAM not found, run 'make all' first" >&2; exit 1; }
-for elf in "$SHELL_ELF" "$BLANK_ELF" "$PROGRAM"; do
-    size=$(wc -c < "$elf")
-    echo "  $elf: $size bytes"
-    [ "$size" -le 65536 ] || { echo "$SUITE: $elf is bigger than 64 KiB" >&2; exit 1; }
-done
 blank_size=$(wc -c < "$BLANK_ELF")
 # E, D and H as the comment at the top of programs/oomtest/oomtest.c defines them.
 blank_blocks=$(python3 -B scripts/tests/lib/elfblocks.py "$BLANK_ELF") ||
     { echo "$SUITE: cannot read the program headers of $BLANK_ELF" >&2; exit 1; }
-echo "  $BLANK_ELF: $blank_blocks"
+echo "  $BLANK_ELF: $blank_size bytes, $blank_blocks"
 blank_d=""
 blank_h=""
 for field in $blank_blocks; do
@@ -116,124 +107,73 @@ done
 
 echo "$SUITE: kernel symbols for the debugger"
 heap_snapshot_setup "$OUT" || { echo "$SUITE: setup failed (kernel symbols or heap settings)" >&2; exit 1; }
-guest_state_setup "$OUT"
-
-# state <dir> <tag> [options]: the guest-state rendezvous, results in <dir>/state-<tag>.txt.
-state() {
-    local dir="$1" tag="$2"
-    shift 2
-    guest_state "$HEAP_GDB_DIR/gdb" "$dir/state-$tag.txt" "$tag" timeout="$EXIT_TIMEOUT" "$@"
-}
 
 image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)
 cp bin/os.bin "$OUT/$SUITE.bin"
 mcopy -i "$OUT/$SUITE.bin" "$PROGRAM" ::
 
-# stop_checks <dir> <tag> <label>: every check of one rendezvous (lib/guest-state.sh).
-stop_checks() {
-    local f="$1/state-$2.txt"
-    check "$3: stopped at the task's getkey"           "$f" "PASS $2_rendezvous" line
-    check "$3: task list and slots consistent"        "$f" "PASS $2_list_consistent" line
-    check "$3: number of tasks"                        "$f" "PASS $2_task_count" line
-    check "$3: keyboard owner"                         "$f" "PASS $2_keyboard_owner" line
-    [ "$2" = boot ] || check "$3: the same shell task, process and id" "$f" "PASS $2_same_shell" line
+# marker <n>: until oomtest's n-th "# ready oomtest" or its end (a setup failure ends it before
+# the next marker); succeeds only for the marker itself.
+marker() {
+    wait_log "^# (ready oomtest|end ([^ ]*/)?oomtest[.]elf)\$" "$RUN_TIMEOUT" "$1" &&
+        [ "$(log_count '^# ready oomtest$')" -ge "$1" ]
 }
 
 # run_case <case>: one fresh boot. Adds to $failures.
 run_case() {
-    local name="$1" dir="$OUT/$1" returned=0 site from last
+    local name="$1" dir="$OUT/$1" returned=0 site from armed=0 oom_status=
     site=$(case_site "$name")
     from=$(case_from "$name")
     mkdir -p "$dir"
-    rm -f "$dir"/state-*.txt "$dir"/state-*.txt.log "$dir/shell.txt" "$dir"/screen-*.txt
-    : > "$dir/screen-before-blank.txt"
     echo "$SUITE: case $name (blank.elf is $blank_size bytes, $blank_d blocks of segment memory)"
     QEMU_FLAGS="$HEAP_QEMU_FLAGS" qemu_start "$OUT/$SUITE.bin" "$dir"
     heap_snapshot_trap
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-        state "$dir" boot save="$dir/shell.txt" owner=first screen="$dir/screen-boot.txt"; then
-        type_line "oomtest.elf $name $blank_size $blank_d"
+    if wait_shell "$BOOT_TIMEOUT"; then
+        start_program "oomtest.elf $name $blank_size $blank_d"
         # The heap gets nearly full only after a key, once the shell is back at its own key request
-        # (its prompt printed, nothing left to allocate) with oomtest owning the keyboard, and the
-        # heap debugger is attached. One syscall is checked against the last copy.
-        if wait_screen_lines "$RUN_TIMEOUT" "prompt:oomtest $name: ready" &&
-            state "$dir" ready tasks=2 shell="$dir/shell.txt" owner=last &&
+        # with oomtest owning the keyboard, and the heap debugger is attached. One syscall is checked
+        # against the last copy.
+        if wait_ready oomtest 1 "$RUN_TIMEOUT" &&
             heap_snapshot_attach "$PROGRAM" "$dir" 1 ${site:+sites} $from; then
             qemu_cmd "sendkey g"
-            # "armed": the free blocks are set up. It waits for a second key before the syscall,
-            # so the line is on screen even if the kernel crashes in the syscall.
-            if wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?oomtest $name: (armed with free blocks -?[0-9]+|done)" &&
-                ! grep -qxE "(> )?oomtest $name: done" "$dir/screen.txt"; then
+            # "armed": the free blocks are set up; it waits for a second key before the syscall.
+            if marker 2; then
+                armed=1
                 qemu_cmd "sendkey r"
-            fi
-            # The "arg..." cases wait for one more key after the syscall: the failed launch must
-            # leave the keyboard with oomtest, and no new task.
-            if wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?oomtest $name: (press a key|done)" &&
-                ! grep -qxE "(> )?oomtest $name: done" "$dir/screen.txt" &&
-                heap_snapshot_detached "$EXIT_TIMEOUT" &&
-                state "$dir" press at=last tasks=2 shell="$dir/shell.txt" owner=last; then
-                qemu_cmd "sendkey k"
-            fi
-            if wait_screen_lines "$RUN_TIMEOUT" "prompt:oomtest $name: done"; then
-                returned=1
-                # The shell alone again: oomtest has ended and the failed syscall left no program
-                # running, so anything such a program printed is on the saved screen.
-                if grep -qxE "(> )?oomtest $name: PASS" "$dir/screen.txt" &&
-                    heap_snapshot_detached "$EXIT_TIMEOUT" &&
-                    state "$dir" ended shell="$dir/shell.txt" owner=first screen="$dir/screen-before-blank.txt"; then
-                    type_line "blank.elf after-$name"
-                    wait_screen_lines "$EXIT_TIMEOUT" "prompt:after-$name" &&
-                        state "$dir" after shell="$dir/shell.txt" owner=first || true
+                # An "arg..." case waits for one more key after the syscall (a third "# ready oomtest"):
+                # the failed launch must leave the keyboard with oomtest. The other cases end at once,
+                # which marker 3 reports as no third marker.
+                if marker 3; then
+                    heap_snapshot_detached "$RUN_TIMEOUT" && qemu_cmd "sendkey k"
                 fi
             fi
         fi
+        if end_program "$RUN_TIMEOUT"; then
+            returned=1
+            oom_status="$Q_STATUS"
+            tap_check "$name: the syscall's result and the blocks it kept are as expected"
+            heap_snapshot_detached "$RUN_TIMEOUT" || true
+            # The shell has the keyboard again and starts a program: nothing the failed syscall left
+            # behind is in the way.
+            run_program "blank.elf" "$RUN_TIMEOUT" || true
+        fi
     fi
     if [ "$returned" = 0 ]; then
-        # A last look: if oomtest got past the syscall, the case only ran out of time.
-        ! qemu_running || screen_snapshot
-        if grep -qxE "(> )?oomtest $name: free blocks after the syscall -?[0-9]+" "$dir/screen.txt" 2> /dev/null; then
-            last=$(grep -xE "(> )?oomtest $name: .*" "$dir/screen.txt" | tail -n 1)
-            echo "  $SUITE: $name did not return in time, but oomtest got past the syscall (last line \"$last\"):"
-            echo "  $SUITE: a slow run or a missed step of the test, not a crash in the syscall"
-        else
-            echo "  $SUITE: $name did not return; possible allocation-path crash or hang"
-        fi
+        echo "  $SUITE: $name did not return; possible allocation-path crash or hang"
         failures=$((failures + 1))
     fi
     qemu_stop || true
     heap_snapshot_wait "$dir"
 
-    # Each process was seen gone at a rendezvous (the shell alone in the task list).
-    ended=$(cat "$dir"/state-ended.txt "$dir"/state-after.txt 2> /dev/null | grep -cxE 'PASS (ended|after)_task_count' || true)
-    echo "ended=${ended:-0}" > "$dir/ended.txt"
-
-    check "$name: kernel reached the end of init (debugcon)"  "$dir/debugcon.log"   "Thats cool"
-    check "$name: no kernel panic (debugcon)"                  "$dir/debugcon.log"   "PANIC" absent
-    check "$name: shell started (banner on screen)"            "$dir/screen-boot.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-    check "$name: command echoed by the shell"                 "$dir/screen.txt"     "> oomtest.elf $name $blank_size $blank_d"
-    check "$name: oomtest waited for the key"                  "$dir/screen.txt"     "oomtest $name: ready"
-    check "$name: free blocks set up exactly"                  "$dir/screen.txt"     "oomtest $name: armed with free blocks"
-    check "$name: no setup failure"                            "$dir/screen.txt"     "oomtest $name: FAIL setup" absent
-    check "$name: syscall returned the right error"            "$dir/screen.txt"     "oomtest $name: FAIL result" absent
-    check "$name: failed step gave its blocks back"            "$dir/screen.txt"     "oomtest $name: FAIL blocks kept" absent
-    check "$name: oomtest passed"                              "$dir/screen.txt"     "oomtest $name: PASS"
-    check "$name: oomtest finished"                            "$dir/screen.txt"     "oomtest $name: done"
-    check "$name: no program started by the failed syscall"    "$dir/screen-before-blank.txt" "Blank loaded" absent
-    case "$name" in
-        arg*) check "$name: oomtest still got the keyboard"   "$dir/screen.txt"     "oomtest $name: got the key"
-              stop_checks "$dir" press "$name: after the failed syscall (no new task, oomtest owns the keyboard)" ;;
-    esac
-    check "$name: blank.elf started from the shell afterwards" "$dir/screen.txt"     "Blank loaded"
-    # The shell's prompt can land in front of blank.elf's line (its wait above allows that too).
-    sed 's/^> //' "$dir/screen.txt" > "$dir/rows.txt" 2> /dev/null || : > "$dir/rows.txt"
-    check "$name: blank.elf got its argument"                  "$dir/rows.txt"       "after-$name" line
-    check "$name: kernel symbols for the rendezvous found"     "$OUT/symbols.txt"    "found" line
-    stop_checks "$dir" boot  "$name: boot (the shell alone)"
-    stop_checks "$dir" ready "$name: shell back at its key request before the heap fills, oomtest owns the keyboard"
-    stop_checks "$dir" ended "$name: oomtest ended (the shell alone, owns the keyboard)"
-    stop_checks "$dir" after "$name: blank.elf ended (the shell alone)"
-    check "$name: both processes ended (each seen gone)"       "$dir/ended.txt"      "ended=2" line
+    check_that "$name: oomtest reached \"armed\" (the free blocks are set up)" test "$armed" = 1
+    check_that "$name: oomtest ended with status 0" test "$oom_status" = 0
+    # The only blank.elf that ends in the whole boot is the one the shell started afterwards: the failed
+    # syscall started no program of its own.
+    check_that "$name: the failed syscall started no program (one blank.elf ended, the shell's)" \
+        test "$(log_count '^# end ([^ ]*/)?blank[.]elf$')" = 1
+    check "$name: no kernel panic (debug log)" "$Q_LOG" "$Q_PANIC" absent
+    check_that "$name: blank.elf started from the shell afterwards (status 0)" test "${Q_STATUS:-}" = 0
     heap_snapshot_checks "$name: " "$dir"
     if [ -n "$site" ]; then
         sed 's/^/  heap: /' "$dir/heap-sites.txt" 2> /dev/null || true

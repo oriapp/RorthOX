@@ -17,11 +17,15 @@
  *
  * Each program prints "<who>: FAIL <check>" for every check that fails and
  * "<who>: <failed> of <checks> checks failed"; the child ends with "budget child: done".
+ * Every check is also a TAP result on the debug log (tap.h). The parent writes its plan before it
+ * starts the child, so the two programs' lines never mix, and then a note that it ran on (it
+ * never ends, so it has no exit line).
  * One print call per line: the shell runs alongside and may print between two calls.
  */
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
+#include "tap.h"
 #include "rorthox-config.h"
 
 #define PAGE 4096U
@@ -60,6 +64,7 @@ static char *add(char *line, const char *text, int n, int with_number)
 static void check(struct tally *t, int ok, const char *text)
 {
     t->checks++;
+    tap_ok(ok, text);
     if (!ok)
     {
         char line[160] = "";
@@ -92,16 +97,16 @@ static int child(int argc)
     struct tally t = {"budget child", 0, 0};
     unsigned int rest = LIMIT - arguments_charge(argc);
     char *all = malloc(rest);
-    check(&t, all != 0, "the rest of its own budget does not fit while the parent holds all of its own");
+    check(&t, all != 0, "the rest of its own budget fits while the parent holds all of its own");
     if (all)
     {
         all[0] = 1;
         all[rest - 1] = 1;
     }
-    refused(&t, 1, "one more byte admitted");
+    refused(&t, 1, "one more byte is refused");
     summary(&t);
     print("budget child: done\n");
-    return 0;
+    return tap_done();
 }
 
 int main(int argc, char **argv)
@@ -114,44 +119,48 @@ int main(int argc, char **argv)
     struct tally t = {"budget parent", 0, 0};
     // The child's command first: once the budget is full there is no room for it.
     struct command_argument *command = rorthox_parse_command("budget.elf child", 1024);
-    check(&t, command != 0, "no command for the child");
+    check(&t, command != 0, "the command for the child could be made");
     unsigned int used = arguments_charge(argc) + 2 * pages(sizeof(struct command_argument));
     unsigned int rest = LIMIT - used;
     char line[160] = "";
     print(add(add(add(line, "budget parent: budget", LIMIT, 1), ", in use", used, 1), "\n", 0, 0));
+    tap_note("budget", LIMIT);
+    tap_note("in use", used);
 
-    refused(&t, rest + 1, "one byte more than the rest admitted");
+    refused(&t, rest + 1, "one byte more than the rest is refused");
     char *all = malloc(rest);
-    check(&t, all != 0, "the rest of the budget does not fit");
+    check(&t, all != 0, "the rest of the budget fits");
     if (all)
     {
         all[0] = 1;
         all[rest - 1] = 1;
     }
-    refused(&t, 1, "one byte over the budget admitted");
+    refused(&t, 1, "one byte over the budget is refused");
 
     free(all);
     all = malloc(rest - PAGE);
-    check(&t, all != 0, "after a free, all but a page does not fit again");
+    check(&t, all != 0, "after a free, all but a page fits again");
     char *one = malloc(1);
-    check(&t, one != 0, "1 byte does not fit in the last page");
-    refused(&t, 1, "1 more byte admitted (1 byte must cost a whole page)");
+    check(&t, one != 0, "1 byte fits in the last page");
+    refused(&t, 1, "1 more byte is refused (1 byte costs a whole page)");
     free(one);
     free(one);
-    refused(&t, 2 * PAGE, "two pages admitted after freeing the 1-byte allocation twice");
+    refused(&t, 2 * PAGE, "two pages are refused after freeing the 1-byte allocation twice");
     if (all)
     {
         free(all + PAGE);
     }
-    refused(&t, 2 * PAGE, "two pages admitted after a free inside an allocation");
+    refused(&t, 2 * PAGE, "two pages are refused after a free inside an allocation");
     one = malloc(PAGE);
-    check(&t, one != 0, "freeing the 1-byte allocation did not give back a whole page");
-    refused(&t, 1, "one byte admitted with the whole budget held");
+    check(&t, one != 0, "freeing the 1-byte allocation gives back a whole page");
+    refused(&t, 1, "one byte is refused with the whole budget held");
     summary(&t);
+    tap_done();
 
     print("budget parent: holds its whole budget, starting the child\n");
     rorthox_system(command);
     print("budget parent: child started\n");
+    tap_note("parent ran on after starting the child", 1);
     while (1)
     {
         sleep(1000);

@@ -10,28 +10,26 @@
 # kept block.
 #
 # QEMU part: programs/pagetest fills heap blocks with 0xA5, frees them and asks for less; first
-# fit must give back the same blocks (checked), and they must read as zero. The shell frees its
-# command list when it gets the CPU back after the launch, below pagetest's blocks, so pagetest
-# waits for a key first: scripts/tests/lib/guest-state.sh stops the guest at the shell's next key
-# request with both tasks in the list (the shell has freed the list by then), and only then the
-# key goes to pagetest.
+# fit must give back the same blocks (checked), and they must read as zero; syscalls still accept
+# only the requested bytes. Every check is a TAP result: the plan must match, none may be "not ok",
+# and the program must end with status 0. The shell frees its command list when it gets the CPU
+# back after the launch, below pagetest's blocks, so pagetest writes "# ready pagetest" and waits
+# for a key first: the script sends it once the shell has printed its prompt (it has freed the list
+# by then). The shell must start a program afterwards.
 #
-# Needs python3 for the QEMU part.
 # Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for pagetest)
-#      EXIT_TIMEOUT=15 (for the process to end)   HOST_ONLY=1 (skip QEMU)
+#      HOST_ONLY=1 (skip QEMU)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
-EXIT_TIMEOUT="${EXIT_TIMEOUT:-15}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/user-pages
 PROGRAM=programs/pagetest/build/pagetest.elf
 mkdir -p "$OUT"
-rm -f "$OUT"/state-*.txt "$OUT"/state-*.txt.log "$OUT"/symbols.txt
 
 rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log"
 host_failed=0
@@ -50,32 +48,25 @@ fi
 [ "${HOST_ONLY:-0}" = 0 ] || exit "$host_failed"
 
 [ -f "$PROGRAM" ] || { echo "user-pages: $PROGRAM not found, run 'make all' first" >&2; exit 1; }
-command -v python3 > /dev/null || { echo "user-pages: python3 not found" >&2; exit 1; }
-. ./scripts/tests/lib/guest-state.sh
-guest_state_setup "$OUT"
 image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)
 cp bin/os.bin "$OUT/user-pages.bin"
 mcopy -i "$OUT/user-pages.bin" "$PROGRAM" ::
-GDB_DIR=
-cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
-Q_CLEANUP=cleanup
-trap qemu_exit EXIT
-GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-SOCK="$GDB_DIR/gdb"
 
 echo "user-pages: boot a copy of bin/os.bin with pagetest.elf and run it"
-QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/user-pages.bin" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "pagetest.elf"
+qemu_start "$OUT/user-pages.bin" "$OUT"
+if wait_shell "$BOOT_TIMEOUT"; then
+    start_program "pagetest.elf"
     # The shell back at its key request with pagetest still there: its command list is freed, and
     # pagetest (waiting for its key) owns the keyboard.
-    if wait_screen "pagetest: ready" "$RUN_TIMEOUT" &&
-        guest_state "$SOCK" "$OUT/state-settled.txt" settled timeout="$RUN_TIMEOUT" tasks=2 owner=last; then
+    if wait_ready pagetest 1 "$RUN_TIMEOUT"; then
         qemu_cmd "sendkey k"
     fi
-    if wait_screen "pagetest: done" "$RUN_TIMEOUT"; then
-        wait_screen "Process was terminated" "$EXIT_TIMEOUT" || true
+    if end_program "$RUN_TIMEOUT"; then
+        tap_check "pagetest: freed blocks come back zero to their end, syscalls take only the asked bytes, odd sizes are refused"
+        check_that "pagetest ended with status 0" test "${Q_STATUS:-}" = 0
+        run_program "blank.elf" "$RUN_TIMEOUT" || true
+        check_that "the shell still starts a program afterwards" test "${Q_STATUS:-}" = 0
     else
         echo "  pagetest did not complete"
         failures=$((failures + 1))
@@ -84,25 +75,7 @@ fi
 qemu_stop || true
 
 [ "$hash_before" = "$(image_hash)" ] && echo "unchanged" > "$OUT/image.txt" || echo "changed" > "$OUT/image.txt"
-
-[ -f "$OUT/state-settled.txt" ] || : > "$OUT/state-settled.txt"
-check "no kernel panic (debugcon)"                 "$OUT/debugcon.log" "PANIC" absent
-check "typed command echoed by the shell"          "$OUT/screen.txt"   "> pagetest.elf"
-check "kernel symbols for the rendezvous found"    "$OUT/symbols.txt"  "found" line
-check "shell back at its key request after launch" "$OUT/state-settled.txt" "PASS settled_rendezvous" line
-check "shell and pagetest both in the task list"   "$OUT/state-settled.txt" "PASS settled_task_count" line
-check "task list and slots consistent"             "$OUT/state-settled.txt" "PASS settled_list_consistent" line
-check "pagetest owns the keyboard"                 "$OUT/state-settled.txt" "PASS settled_keyboard_owner" line
-check "freed block reused for malloc(1)"           "$OUT/screen.txt"   "pagetest: FAIL freed block not reused" absent
-check "malloc(1) block zero to its end"            "$OUT/screen.txt"   "pagetest: one block zero 1"
-check "malloc(1) owns 1 byte"                      "$OUT/screen.txt"   "pagetest: exact ownership 1"
-check "malloc(8197) blocks zero to their end"      "$OUT/screen.txt"   "pagetest: three blocks zero 8197"
-check "malloc(8197) owns 8197 bytes"               "$OUT/screen.txt"   "pagetest: exact ownership 8197"
-check "zero, unroundable and huge sizes refused"   "$OUT/screen.txt"   "pagetest: refused sizes 4"
-check "pagetest reported no failure"               "$OUT/screen.txt"   "pagetest: FAIL" absent
-check "pagetest passed"                            "$OUT/screen.txt"   "pagetest: PASS"
-check "pagetest finished"                          "$OUT/screen.txt"   "pagetest: done"
-check "pagetest process ended"                     "$OUT/screen.txt"   "Process was terminated"
+check "no kernel panic (debug log)"                "$Q_LOG"            "$Q_PANIC" absent
 check "bin/os.bin not changed by the test"         "$OUT/image.txt"    "unchanged" line
 failures=$((failures + host_failed))
 finish user-pages

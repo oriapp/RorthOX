@@ -16,12 +16,14 @@
  * sends it once the shell is back at its key request (it has freed the list by then).
  *
  * One print call per line; the run ends with "pagetest: PASS" or "pagetest: FAIL <what>", then
- * "pagetest: done".
+ * "pagetest: done". Every check is also a TAP result on the debug log (tap.h), and "# ready
+ * pagetest" is written where it waits for the key: the script reads those.
  */
 #include <stdint.h>
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
+#include "tap.h"
 #include "config.h"
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
@@ -46,6 +48,9 @@ static int fail(const char *what, int value)
     strcpy(failure + strlen(failure), what);
     say(failure, value);
     print("pagetest: done\n");
+    tap_note("value", value);
+    tap_fail(what, "see the FAIL line on the screen");
+    tap_done();
     return 1;
 }
 
@@ -86,6 +91,7 @@ static unsigned char *reuse(int blocks, unsigned int request, const char *name)
         }
     }
     say(name, (int)request);
+    tap_ok(true, name);
     return (unsigned char *)now;
 }
 
@@ -101,12 +107,15 @@ static int exact(int fd, unsigned char *ptr, unsigned int request)
         return fail("last byte refused by read, size", (int)request);
     }
     say("exact ownership", (int)request);
+    tap_note("exact ownership of", (int)request);
+    tap_ok(true, "syscalls take only the requested bytes");
     return 0;
 }
 
 int main(int argc, char **argv)
 {
     print("pagetest: ready\n");
+    tap_ready("pagetest");
     rorthox_getkeyblock();
 
     int fd = rorthox_open("0:/shell.elf", RORTHOX_FILE_READ);
@@ -148,9 +157,10 @@ int main(int argc, char **argv)
     }
     free(again);
     say("refused sizes", 4);
+    tap_ok(true, "zero, unroundable and huge sizes are refused and keep no block");
 
     rorthox_close(fd);
     print("pagetest: PASS\n");
     print("pagetest: done\n");
-    return 0;
+    return tap_done();
 }

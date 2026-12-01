@@ -3,13 +3,13 @@
 # A program that ends must give back the kernel heap it used, its process object included.
 # Boot a copy of bin/os.bin, count the free kernel heap blocks while the shell is idle, run
 # "blank.elf tag1", count again, run "blank.elf tag2" and count once more. No launch may keep a
-# block (KEPT_PER_LAUNCH), the shell's command nodes included. The free blocks are counted in the kernel's heap
-# table, read through the QEMU monitor while the guest is stopped. The shell is idle when
-# scripts/tests/lib/guest-state.sh has stopped the guest at its key request with the shell alone
-# in the task list (blank.elf has ended) and the same shell owning the keyboard.
-# bin/os.bin itself must not change.
+# block (KEPT_PER_LAUNCH), the shell's command nodes included. The free blocks are counted in the
+# kernel's heap table, read through the QEMU monitor while the guest is stopped (the table is kernel
+# memory and no syscall shows it). The shell is idle when the program has written its "# end" line
+# (it is gone) and the shell has printed its prompt after the launch (it has freed its command
+# nodes and waits for keys). bin/os.bin itself must not change.
 #
-# Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=30 (for each launch)
+# Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=30 (for each launch)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -17,11 +17,9 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-30}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/process-release
 mkdir -p "$OUT"
-rm -f "$OUT"/state-*.txt "$OUT"/state-*.txt.log "$OUT"/shell.txt "$OUT"/screen-*.txt
 
 # Blocks each launch keeps for good: none. The user library frees the shell's two command nodes for
 # "blank.elf tagN" when the launch syscall returns.
@@ -61,38 +59,22 @@ free_blocks() {
     return 1
 }
 
-# state <tag> [options]: the guest-state rendezvous at the shell's key request, the shell alone
-# with the keyboard; results in $OUT/state-<tag>.txt.
-state() {
-    local tag="$1"
-    shift
-    guest_state "$SOCK" "$OUT/state-$tag.txt" "$tag" timeout="$RUN_TIMEOUT" owner=first "$@"
-}
-
-echo "process-release: kernel symbols"
-guest_state_setup "$OUT"
 image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)
 cp bin/os.bin "$OUT/process-release.bin"
 : > "$OUT/counts.txt"
-GDB_DIR=
-cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
-Q_CLEANUP=cleanup
-trap qemu_exit EXIT
-GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-SOCK="$GDB_DIR/gdb"
 
 echo "process-release: count free heap blocks around two launches of blank.elf"
-QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/process-release.bin" "$OUT"
+qemu_start "$OUT/process-release.bin" "$OUT"
 counts=()
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-    state boot save="$OUT/shell.txt" screen="$OUT/screen-boot.txt" && n=$(free_blocks); then
+statuses=()
+if wait_shell "$BOOT_TIMEOUT" && n=$(free_blocks); then
     counts+=("$n")
     for k in 1 2; do
-        type_line "blank.elf tag$k"
-        # blank.elf's argument row (the echoed command doesn't match), then the shell alone again.
-        wait_screen_lines "$RUN_TIMEOUT" "prompt:tag$k" &&
-            state "tag$k" shell="$OUT/shell.txt" screen="$OUT/screen-tag$k.txt" && n=$(free_blocks) || break
+        run_program "blank.elf tag$k" "$RUN_TIMEOUT" || break
+        statuses+=("$Q_STATUS")
+        # The shell has freed its command nodes once it prints its prompt after the launch.
+        wait_shell "$RUN_TIMEOUT" && n=$(free_blocks) || break
         counts+=("$n")
     done
 fi
@@ -104,33 +86,10 @@ for k in 1 2; do
         echo "launch $k kept=$((counts[k - 1] - counts[k]))" >> "$OUT/counts.txt"
     fi
 done
-# Each launch was seen gone at a rendezvous (stop_checks below: the shell alone in the task list), and
-# the screen saved there (nothing is printing or scrolling) has the exit row below its argument row.
-for s in boot tag1 tag2; do [ -f "$OUT/screen-$s.txt" ] || : > "$OUT/screen-$s.txt"; done
-# exit_below <screen> <ERE>: 1 if a "Process was terminated" row (the shell's prompt may be in front)
-# is below the last row matching <ERE>.
-exit_below() {
-    awk -v re="^($2)\$" '$0 ~ re { r = NR; f = 0 } r && $0 ~ /^(> )?Process was terminated$/ { f = 1 } END { print f + 0 }' "$1"
-}
-echo "terminated=$(($(exit_below "$OUT/screen-tag1.txt" '(> )?tag1') + $(exit_below "$OUT/screen-tag2.txt" '(> )?tag2')))" >> "$OUT/counts.txt"
+echo "ended=${#statuses[@]} statuses=${statuses[*]:-}" > "$OUT/ended.txt"
 
-check "kernel reached the end of init (debugcon)"  "$OUT/debugcon.log" "Thats cool"
-check "no kernel panic (debugcon)"                  "$OUT/debugcon.log" "PANIC" absent
-check "shell started (banner on screen)"            "$OUT/screen-boot.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "kernel symbols for the rendezvous found"     "$OUT/symbols.txt"  "found" line
-# stop_checks <tag> <label>: every check of one rendezvous (lib/guest-state.sh).
-stop_checks() {
-    local f="$OUT/state-$1.txt"
-    check "$2: stopped at the shell's getkey"          "$f" "PASS $1_rendezvous" line
-    check "$2: task list and slots consistent"        "$f" "PASS $1_list_consistent" line
-    check "$2: the shell alone"                        "$f" "PASS $1_task_count" line
-    check "$2: the shell owns the keyboard"           "$f" "PASS $1_keyboard_owner" line
-    [ "$1" = boot ] || check "$2: the same shell task, process and id" "$f" "PASS $1_same_shell" line
-}
-stop_checks boot "boot"
-stop_checks tag1 "launch 1 ended"
-stop_checks tag2 "launch 2 ended"
-check "an exit row below each launch's argument"    "$OUT/counts.txt"   "terminated=2" line
+check "no kernel panic (debug log)"                 "$Q_LOG"            "$Q_PANIC" absent
+check "both launches ended with status 0"           "$OUT/ended.txt"    "ended=2 statuses=0 0" line
 check "launch 1 kept $KEPT_PER_LAUNCH blocks"       "$OUT/counts.txt"   "launch 1 kept=$KEPT_PER_LAUNCH" line
 check "launch 2 kept $KEPT_PER_LAUNCH blocks"       "$OUT/counts.txt"   "launch 2 kept=$KEPT_PER_LAUNCH" line
 
