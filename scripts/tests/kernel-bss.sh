@@ -55,7 +55,7 @@ run_case() {
     sed 's/^/  /' "$dir/rsp.log"
     echo "exit=$status" > "$dir/rsp-status.txt"
     if [ "$status" -eq 0 ]; then
-        wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" || true
+        if wait_shell "$BOOT_TIMEOUT"; then echo ready > "$dir/shell.txt"; fi
     fi
     qemu_stop || true
 
@@ -74,8 +74,8 @@ run_case() {
     check "$name: interrupts still off at kernel_main"      "$r" "PASS main_interrupts_off" line
     check "$name: DF clear at kernel_main"                  "$r" "PASS main_direction_clear" line
     check "$name: kernel_main on the boot stack"            "$r" "PASS main_boot_stack" line
-    check "$name: kernel reached the end of init"           "$dir/debugcon.log" "Thats cool"
-    check "$name: shell started after the debugger left"    "$dir/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
+    check "$name: shell ready after the debugger left"      "$dir/shell.txt" "ready" line
+    check "$name: no kernel panic (debugcon)"               "$dir/debugcon.log" "$Q_PANIC" absent
 }
 
 cp bin/os.bin "$OUT/kernel.bin.img"

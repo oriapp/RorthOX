@@ -30,17 +30,12 @@ fail() {
     exit 1
 }
 
-run_program() {
-    wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" 25 || fail "shell did not start"
-    type_line "blank.elf grubcheck"
-    wait_screen "Process was terminated" 15 || fail "blank did not terminate"
-    # The echoed command includes grubcheck too: require its own argv output row.
-    check "blank loaded" "$Q_OUT/screen.txt" "Blank loaded"
-    check "blank received its argument" "$Q_OUT/screen.txt" "grubcheck" line
-    check "blank terminated" "$Q_OUT/screen.txt" "Process was terminated"
-    check "kernel init completed" "$Q_OUT/debugcon.log" "Thats cool"
-    check "no panic in debugcon" "$Q_OUT/debugcon.log" "PANIC" absent
-    check "no panic on screen" "$Q_OUT/screen.txt" "PANIC" absent
+# boot_and_run: the shell is ready, blank.elf runs with an argument and exits with status 0, and QEMU ends cleanly.
+boot_and_run() {
+    wait_shell 25 || fail "shell did not start"
+    run_program "blank.elf grubcheck" 15 || fail "blank did not end"
+    check_that "blank.elf ran and exited with status 0" test "$Q_STATUS" = 0
+    check "no panic in debugcon" "$Q_LOG" "$Q_PANIC" absent
     local status=0
     qemu_stop || status=$?
     echo "exit=$status" > "$Q_OUT/qemu-status.txt"
@@ -70,7 +65,7 @@ check "configured menu entry visible" "$OUT/grub-menu.txt" "$RORTHOX_NAME"
 qemu_cmd "screendump \"$OUT/grub-menu.ppm\""
 wait_file "$OUT/grub-menu.ppm" 1 || fail "GRUB menu screenshot missing"
 qemu_cmd cont
-run_program
+boot_and_run
 
 # EB FE is jmp $. Keep byte 2, BPB (offset 3), signature, kernel and FAT bytes.
 python3 -B - "$OUT/trap.img" <<'PY'
@@ -96,7 +91,7 @@ timeout $((BOOT_TIMEOUT + 30)) python3 -B scripts/tests/lib/multiboot_entry.py "
 cat "$OUT/entry/rsp.log"
 echo "exit=$status" > "$OUT/entry/rsp-status.txt"
 [ "$status" -eq 0 ] || fail "Multiboot machine-state checks failed (exit $status)"
-run_program
+boot_and_run
 sha256sum -c "$OUT/images.sha256" > "$OUT/images-result.txt" || fail "production images changed"
 cat "$OUT/images-result.txt"
 echo "grub-boot: elapsed ${SECONDS} s"

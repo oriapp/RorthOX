@@ -38,7 +38,7 @@ if python3 -B scripts/tests/lib/idt_load.py "$GDB_DIR/gdb" build/kernel.map "$OU
 sed 's/^/  /' "$OUT/rsp.log"
 echo "exit=$status" > "$OUT/rsp-status.txt"
 if [ "$status" -eq 0 ]; then
-    wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" || true
+    if wait_shell "$BOOT_TIMEOUT"; then echo ready > "$OUT/shell.txt"; fi
 fi
 qemu_stop || true
 rm -rf "$GDB_DIR"
@@ -59,7 +59,7 @@ check "EBP preserved"                                 "$r" "PASS ebp_preserved" 
 check "stack balanced (ESP past the return address)"  "$r" "PASS stack_balanced" line
 check "IDTR holds the descriptor's base and limit"    "$r" "PASS idtr_loaded" line
 check "IDTR limit covers the 256 vectors (0x7ff)"     "$r" "PASS idtr_limit_256_vectors" line
-check "kernel reached the end of init (debugcon)"     "$OUT/debugcon.log" "Thats cool"
-check "shell started after the debugger left"         "$OUT/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
+check "shell ready after the debugger left"           "$OUT/shell.txt" "ready" line
+check "no kernel panic (debugcon)"                    "$OUT/debugcon.log" "$Q_PANIC" absent
 check "bin/os.bin not changed by the test"            "$OUT/image.txt" "unchanged" line
 finish idt-load

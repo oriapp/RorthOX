@@ -48,10 +48,11 @@ if python3 -B scripts/tests/lib/exceptions.py layout "$SOCK" build/kernel.map "$
 sed 's/^/  /' "$OUT/layout.log"
 echo "  debugger session took $((SECONDS - start)) s"
 echo "exit=$status" > "$OUT/status.txt"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "blank.elf frames"
-    # The only program in this boot: its argument, then its end (the prompt may land in front).
-    wait_screen_lines "$STEP_TIMEOUT" "line:frames" "prompt:Process was terminated" || true
+ready=1 blank=none
+if wait_shell "$BOOT_TIMEOUT"; then
+    ready=0
+    run_program "blank.elf frames" "$STEP_TIMEOUT" || true
+    blank="${Q_STATUS:-none}"
 fi
 qemu_stop || true
 rm -rf "$GDB_DIR"
@@ -69,8 +70,8 @@ check "syscall stub returns with the error code popped"          "$r" "PASS sysc
 check "unused vector returns with the error code popped"         "$r" "PASS unused_vector_return" line
 check "ring-0 NMI returns: no save, no switch, segments kept"    "$r" "PASS kernel_nmi_return" line
 check "ring-0 NMI leaves CR3 alone"                              "$r" "PASS kernel_nmi_cr3" line
-check "shell started afterwards"                                 "$OUT/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "blank.elf ran afterwards"                                 "$OUT/screen.txt" "frames" line
-check "no kernel panic (debugcon)"                               "$OUT/debugcon.log" "PANIC" absent
+check_that "shell ready afterwards"                              test "$ready" = 0
+check_that "blank.elf ran afterwards and exited with status 0"      test "$blank" = 0
+check "no kernel panic (debugcon)"                               "$OUT/debugcon.log" "$Q_PANIC" absent
 check "bin/os.bin not changed by the test"                       "$OUT/image.txt" "unchanged" line
 finish exception-frames

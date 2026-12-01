@@ -3,15 +3,17 @@
  * the test images, as fault.elf: the FAT16 driver has no long names).
  *
  *   fault.elf ud2|int3|cli|pf|int14|int18|in|out|in21|out20|inffff
- *                                     prints "faulttest: armed", waits for a key, then raises
+ *                                     prints "faulttest: armed" and "# ready faulttest" on the
+ *                                     debug log, waits for a key, then raises
  *                                     the CPU exception named by the argument (pf: allocate a
  *                                     page, free it and read it; in/out: read or write one
  *                                     byte at port 0x80, which ring 3 may not use: #GP;
  *                                     in21/out20/inffff: the same at ports 0x21, 0x20, 0xffff).
  *                                     The kernel must end the
- *                                     program, so "faulttest: survived" must never show.
+ *                                     program, so "faulttest: survived" (and a "not ok" line on the
+ *                                     debug log) must never show.
  *   fault.elf parent                  starts "fault.elf child" (which then owns the keyboard)
- *                                     and raises #UD itself.
+ *                                     and raises #UD itself (a "not ok" line if it survives).
  *   fault.elf child                   prints "faulttest child: ready", waits for a key, prints
  *                                     "faulttest child: done" and exits.
  *
@@ -41,6 +43,7 @@
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
+#include "tap.h"
 
 void fault_ud2(void);
 void fault_int3(void);
@@ -329,12 +332,14 @@ int main(int argc, char **argv)
         print("faulttest parent: faulting\n");
         fault_ud2();
         print("faulttest: survived\n");
+        tap_fail("survived", "the exception did not end the program");
         return 0;
     }
 
     // An allocation the program still holds when it faults: ending the program must free it.
     void *held = malloc(64);
     print("faulttest: armed\n");
+    tap_ready("faulttest");
     rorthox_getkeyblock();
 
     if (is(mode, "ud2"))
@@ -392,6 +397,7 @@ int main(int argc, char **argv)
     }
 
     print("faulttest: survived\n");
+    tap_fail("survived", "the exception did not end the program");
     free(held);
     return 0;
 }

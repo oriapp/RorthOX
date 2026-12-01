@@ -10,10 +10,11 @@
  * fail the case too: the line number goes through a local buffer, not itoa's shared one, and the
  * debug line is not built by concatenation.
  *
- * The expected screen comes from a model: the copyright row of terminal_initialize, then the
- * unchanged advice lines, "Reason: <message>" on one row, "at <file>:<line>" on the next, and
- * nothing after that, all white on red, every other cell
- * as terminal_initialize left it. Control characters in the message and file show as spaces.
+ * The screen is checked for what PANIC is for, not for the wording around it: the row that starts
+ * with "Reason:" (found by looking for it, wherever the layout puts it) shows "Reason: <message>",
+ * the next row "at <file>:<line>", no row after those has any text, and every cell is white on red
+ * (the screen was cleared and redrawn, none of the cells set before the panic is left).
+ * Control characters in the message and file show as spaces.
  * The message shows at most 71 characters and the file at most 64 (the rest is cut, optionally
  * marked with up to three of . ~ >), so each fits one row. Message and file strings end at an
  * unmapped page, so reading past their NUL stops the case.
@@ -54,6 +55,7 @@ static unsigned long host_strlen(const char *s)
 #define ROWS 25
 #define CELLS (COLS * ROWS)
 #define GUARD 0xCC
+#define FILL_CHAR 0xB1     // what the screen holds before PANIC; PANIC never prints it
 #define PANIC_ATTR 0x4F    // white on red
 
 static volatile uint16_t *const vga = (volatile uint16_t *)VGA_ADDRESS;
@@ -170,81 +172,7 @@ static char *repeat(char c0, unsigned long n)
     return buf;
 }
 
-// --- the model ----------------------------------------------------------------------------------
-
-static const char *const advice[] = {
-    "A problem has been detected and RorthOX has been shut down to prevent damage to your computer.\n",
-    "If this is the first time you've seen this stop error screen, restart your computer. If this screen appears again, follow these steps: \n",
-    "Check to make sure any new hardware or software is properly installed.\n",
-    "If this is a new install, check your software/hardware vendor for\n",
-    "any drivers or OS updates you may need.\n",
-    "If problems continue, remove any newly installed hardware or software.\n",
-    "Disable BIOS memory options such as caching or shadowing.\n",
-    "\n",
-    "Finally, if all else fails, go to https://github.com/oriapp/RorthOX/issues\n",
-    "and submit an issue with the information below.\n",
-    "\n",
-};
-
-static uint16_t want[CELLS];
-static int m_row, m_col, m_scrolled;
-
-static void m_put(char c)
-{
-    if (c == '\n')
-    {
-        m_row++;
-        m_col = 0;
-    }
-    else
-    {
-        if (m_row < ROWS)
-        {
-            want[m_row * COLS + m_col] = (uint8_t)c | PANIC_ATTR << 8;
-        }
-        m_col++;
-        if (m_col >= COLS)
-        {
-            m_col = 0;
-            m_row++;
-        }
-    }
-    if (m_row >= ROWS)
-    {
-        m_scrolled = 1;
-    }
-}
-
-static void m_print(const char *s)
-{
-    for (; *s; s++)
-    {
-        m_put(*s);
-    }
-}
-
-// The screen terminal_initialize(red) leaves: NUL characters, the copyright on row 0, position (0,1).
-static void m_start(void)
-{
-    static const char copyright[] = "Copyright (C) R C N, GPL-2.0";
-    for (int i = 0; i < CELLS; i++)
-    {
-        want[i] = PANIC_ATTR << 8;
-    }
-    for (unsigned i = 0; i < sizeof(copyright); i++)
-    {
-        want[i] = (uint8_t)copyright[i] | PANIC_ATTR << 8;
-    }
-    m_row = 1;
-    m_col = 0;
-    m_scrolled = 0;
-    for (unsigned i = 0; i < sizeof(advice) / sizeof(advice[0]); i++)
-    {
-        m_print(advice[i]);
-    }
-}
-
-static int reason_row;   // where "Reason: " must be
+// --- reading the screen ------------------------------------------------------------------------
 
 // Screen text of a field: control characters as spaces.
 static void shown(char *out, const char *s, unsigned long n)
@@ -278,7 +206,7 @@ static void run_panic(const char *msg, const char *file, int line)
     // Every cell and the bytes after the screen set to known values first.
     for (int i = 0; i < CELLS; i++)
     {
-        vga[i] = initial[i] = (uint16_t)('a' + i % 26) | (uint16_t)(0x17 << 8);
+        vga[i] = initial[i] = (uint16_t)FILL_CHAR | (uint16_t)(0x17 << 8);
     }
     for (unsigned long i = CELLS * 2; i < PAGE; i++)
     {
@@ -316,55 +244,96 @@ static void run_panic(const char *msg, const char *file, int line)
             break;
         }
     }
-    char row0[COLS + 1];
-    row_text(0, row0);
-    if (strcmp(row0, "Copyright (C) R C N, GPL-2.0") != 0)
-    {
-        BAD("row 0 is \"%s\", not the copyright line", row0);
-    }
 }
 
-// Compare every cell with the model.
-static void expect_screen(const char *what)
+// The row that starts with "Reason:" (the first one), or -1. (An empty message leaves "Reason:" alone.)
+static int find_reason_row(void)
 {
-    if (m_scrolled)
-    {
-        BAD("%s: the model does not fit 25 rows", what);
-    }
+    char row[COLS + 1];
     for (int r = 0; r < ROWS; r++)
     {
-        for (int c = 0; c < COLS; c++)
+        row_text(r, row);
+        if (host_strstr(row, "Reason:") == row)
         {
-            int i = r * COLS + c;
-            if (vga[i] != want[i])
-            {
-                char got[COLS + 1];
-                row_text(r, got);
-                BAD("%s: cell (%d,%d) is 0x%02x/0x%02x, expected 0x%02x/0x%02x; row %d is \"%s\"", what, c, r,
-                    vga[i] & 0xFF, vga[i] >> 8, want[i] & 0xFF, want[i] >> 8, r, got);
-                break;
-            }
+            return r;
+        }
+    }
+    BAD("no row starts with \"Reason:\"");
+    return -1;
+}
+
+// Every cell white on red and none left from before: the panic screen cleared and redrew all of it.
+static void expect_panic_colours(const char *what)
+{
+    for (int i = 0; i < CELLS; i++)
+    {
+        if ((vga[i] >> 8) != PANIC_ATTR)
+        {
+            BAD("%s: cell %d has attribute 0x%02x, expected 0x%02x", what, i, vga[i] >> 8, PANIC_ATTR);
+            return;
+        }
+        if ((vga[i] & 0xFF) == FILL_CHAR)
+        {
+            BAD("%s: cell %d still holds the character from before the panic", what, i);
+            return;
         }
     }
 }
 
-// The whole screen for a message and file that need no cutting.
+// The reason row and the one after it hold exactly <reason> and <where>, and nothing is below them.
+static void expect_screen(const char *what, const char *reason, const char *where)
+{
+    char got[COLS + 1];
+    int r = find_reason_row();
+    if (r < 0)
+    {
+        return;
+    }
+    expect_panic_colours(what);
+    row_text(r, got);
+    if (strcmp(got, reason) != 0)
+    {
+        BAD("%s: reason row is \"%s\", expected \"%s\"", what, got, reason);
+    }
+    if (r + 1 >= ROWS)
+    {
+        BAD("%s: no row after the reason", what);
+        return;
+    }
+    row_text(r + 1, got);
+    if (strcmp(got, where) != 0)
+    {
+        BAD("%s: location row is \"%s\", expected \"%s\"", what, got, where);
+    }
+    for (int i = r + 2; i < ROWS; i++)
+    {
+        row_text(i, got);
+        if (got[0])
+        {
+            BAD("%s: row %d is \"%s\", expected empty", what, i, got);
+        }
+    }
+}
+
+// The screen for a message and file that need no cutting.
 static void exact_case(const char *what, const char *msg, const char *file, int line)
 {
-    char tmp[4096];
+    char reason[4096], where[4096], tmp[4096];
     run_panic(edge(msg), edge(file), line);
-    m_start();
-    reason_row = m_row;
     shown(tmp, msg, host_strlen(msg));
-    m_print("Reason: ");
-    m_print(tmp);
-    m_print("\n");
-    m_print("at ");
+    host_snprintf(reason, sizeof(reason), "Reason: %s", tmp);
     shown(tmp, file, host_strlen(file));
-    m_print(tmp);
-    host_snprintf(tmp, sizeof(tmp), ":%d\n", line);
-    m_print(tmp);
-    expect_screen(what);
+    host_snprintf(where, sizeof(where), "at %s:%d", tmp, line);
+    // The screen rows have no trailing blanks (row_text strips them), so neither do the expected rows.
+    for (char *p = reason + host_strlen(reason); p > reason && p[-1] == ' '; p--)
+    {
+        p[-1] = 0;
+    }
+    for (char *p = where + host_strlen(where); p > where && p[-1] == ' '; p--)
+    {
+        p[-1] = 0;
+    }
+    expect_screen(what, reason, where);
 }
 
 static int debug_has(const char *s)
@@ -381,10 +350,6 @@ static void c_basic(void)
     if (!debug_has("\033[1m[PANIC]: Kernel exception at ./kernel/idt/idt.c:123\033[0m"))
     {
         BAD("debugcon has no \"[PANIC]: Kernel exception at ./kernel/idt/idt.c:123\" line: \"%s\"", debugcon);
-    }
-    if (reason_row != 14)
-    {
-        BAD("the model puts the reason on row %d, not 14", reason_row);
     }
 }
 
@@ -466,7 +431,7 @@ static int cut_ok(const char *field, const char *full, unsigned long max, unsign
     return n - k <= 3 && k >= min_kept;
 }
 
-// Longer than one row: cut, and everything after still in place.
+// Longer than one row: cut, and nothing after the location row.
 static void c_long(void)
 {
     static const unsigned long lengths[][2] = { { 72, 65 }, { 79, 70 }, { 200, 150 }, { 3000, 3000 } };
@@ -477,8 +442,17 @@ static void c_long(void)
         host_memcpy(file, repeat('a', lengths[t][1]), lengths[t][1] + 1);
         host_snprintf(what, sizeof(what), "%lu-character message, %lu-character file", lengths[t][0], lengths[t][1]);
         run_panic(edge(msg), edge(file), INT_MIN);
-        m_start();
-        int r = m_row;
+        int r = find_reason_row();
+        if (r < 0)
+        {
+            continue;
+        }
+        if (r + 1 >= ROWS)
+        {
+            BAD("%s: no row after the reason", what);
+            continue;
+        }
+        expect_panic_colours(what);
         row_text(r, row);
         if (host_strstr(row, "Reason: ") != row || !cut_ok(row + 8, msg, 71, 64))
         {
@@ -527,7 +501,7 @@ static void c_long(void)
     }
 }
 
-// NULL message or file: some fixed text instead, the rest of the screen in place.
+// NULL message or file: some fixed text instead, nothing after the location row.
 static void c_null(void)
 {
     static const char *const msgs[] = { 0, "msg", 0 };
@@ -536,8 +510,16 @@ static void c_null(void)
     {
         char row[COLS + 1];
         run_panic(edge(msgs[t]), edge(files[t]), 9);
-        m_start();
-        int r = m_row;
+        int r = find_reason_row();
+        if (r < 0)
+        {
+            continue;
+        }
+        if (r + 1 >= ROWS)
+        {
+            BAD("NULL case %d: no row after the reason", t);
+            continue;
+        }
         row_text(r, row);
         if (host_strstr(row, "Reason: ") != row || host_strlen(row) > 79 || (msgs[t] && strcmp(row, "Reason: msg") != 0))
         {
@@ -550,10 +532,13 @@ static void c_null(void)
         {
             BAD("NULL case %d: location row is \"%s\"", t, row);
         }
-        row_text(r + 2, row);
-        if (row[0])
+        if (r + 2 < ROWS)
         {
-            BAD("NULL case %d: row %d is \"%s\", expected empty", t, r + 2, row);
+            row_text(r + 2, row);
+            if (row[0])
+            {
+                BAD("NULL case %d: row %d is \"%s\", expected empty", t, r + 2, row);
+            }
         }
     }
 }

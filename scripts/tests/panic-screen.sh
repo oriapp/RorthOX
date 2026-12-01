@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #
 # The panic screen shows the reason (K32): PANIC(msg, file, line) prints "Reason: <msg>" and
-# "at <file>:<line>" where the screen had the placeholder "Reason: Reason!", keeps every other line
-# of the screen as it was, and fits 25 rows. It turns interrupts off first, uses no heap, writes the
-# debugcon line "[PANIC]: <msg> at <file>:<line>" without building it in a fixed buffer, and halts.
+# "at <file>:<line>" where the screen had the placeholder "Reason: Reason!", draws all of the
+# screen white on red with nothing below those two rows. It turns interrupts off
+# first, uses no heap, writes the debugcon line "[PANIC]: <msg> at <file>:<line>" without building it
+# in a fixed buffer, and halts.
 #
 # Host check only (scripts/tests/host/panic-screen.c): the real sys.c, tty.c and string.c, built
 # with the host C compiler and AddressSanitizer, on a VGA page at 0xB8000 with unmapped pages
 # around it. Cases:
-#   basic           message, file and line: every cell of the screen against the model, and the
+#   basic           message, file and line: the reason and location rows, and the
 #                   debugcon line
 #   newline         the boot panic "Failed to load shell.elf\n" (the newline shows as a space)
 #   empty           empty message and file
@@ -17,13 +18,13 @@
 #                   don't move the text to other rows
 #   lines           INT_MAX, INT_MIN and -1 as the line
 #   fit             the longest message (71) and file (64, with an 11-character line) that fit
-#   long            longer messages and files are cut to one row each, and the rows after them stay
-#                   in place; debugcon has both fields, at most 1023 characters of each
-#   null            NULL message or file: fixed text, the rest in place
+#   long            longer messages and files are cut to one row each, and nothing follows them;
+#                   debugcon has both fields, at most 1023 characters of each
+#   null            NULL message or file: fixed text
 #   debug_overflow  a 999-character message with a 1000-character file (overflowed the old
 #                   1024-byte debug buffer)
 # Every case: IRQ_OFF before any output, PAUSE reached once, PANIC never returns, no kmalloc/
-# kzalloc/kfree, no itoa or strcat, nothing written after the screen, row 0 still the copyright.
+# kzalloc/kfree, no itoa or strcat, nothing written after the screen.
 # The QEMU side is in panic.sh and kernel-exceptions.sh.
 #
 # Env: HOST_CC=cc

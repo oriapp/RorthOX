@@ -81,9 +81,11 @@ if python3 -B scripts/tests/lib/descriptor_tables.py "$GDB_DIR/gdb" build/kernel
     > "$OUT/rsp.log" 2>&1; then status=0; else status=$?; fi
 sed 's/^/  /' "$OUT/rsp.log"
 echo "exit=$status" > "$OUT/rsp-status.txt"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "blank.elf tables"
-    wait_screen "Process was terminated" "$STEP_TIMEOUT" || true
+ready=1 blank=none
+if wait_shell "$BOOT_TIMEOUT"; then
+    ready=0
+    run_program "blank.elf tables" "$STEP_TIMEOUT" || true
+    blank="${Q_STATUS:-none}"
 fi
 qemu_stop || true
 rm -rf "$GDB_DIR"
@@ -123,10 +125,8 @@ check "TR selector is the TSS selector"                 "$r" "PASS tr_selector" 
 check "TR base is the tss object"                       "$r" "PASS tr_base" line
 check "TR limit is 104 - 1 = 0x67"                      "$r" "PASS tr_limit" line
 check "TSS descriptor busy in memory after LTR"         "$r" "PASS tss_descriptor_busy" line
-check "kernel reached the end of init (debugcon)"       "$OUT/debugcon.log" "Thats cool"
-check "no kernel panic (debugcon)"                      "$OUT/debugcon.log" "PANIC" absent
-check "shell started after the debugger left"           "$OUT/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "blank.elf ran from the shell"                    "$OUT/screen.txt" "tables" line
-check "blank.elf ended"                                 "$OUT/screen.txt" "Process was terminated"
+check "no kernel panic (debugcon)"                      "$OUT/debugcon.log" "$Q_PANIC" absent
+check_that "shell ready after the debugger left"        test "$ready" = 0
+check_that "blank.elf ran from the shell and exited with status 0" test "$blank" = 0
 check "bin/os.bin not changed by the test"              "$OUT/image.txt" "unchanged" line
 finish descriptor-tables

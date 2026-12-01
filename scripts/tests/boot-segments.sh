@@ -54,7 +54,7 @@ for mode in bios dirty; do
         "$mode" "$OUT/$mode/rsp-result.txt" > "$OUT/$mode/rsp.log" 2>&1; then status=0; else status=$?; fi
     sed 's/^/  /' "$OUT/$mode/rsp.log"
     echo "exit=$status" > "$OUT/$mode/rsp-status.txt"
-    wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" || true
+    if wait_shell "$BOOT_TIMEOUT"; then echo ready > "$OUT/$mode/shell.txt"; else echo "not ready" > "$OUT/$mode/shell.txt"; fi
     qemu_stop || true
 done
 rm -rf "$GDB_DIR"
@@ -76,8 +76,8 @@ for mode in bios dirty; do
     check "$mode: DF=0 at rep insw"                             "$r" "PASS insw_df" line
     check "$mode: A20 on at rep insw"                           "$r" "PASS insw_a20" line
     check "$mode: rep insw reads 256 words from 0x1f0 to the load address" "$r" "PASS insw_operands" line
-    check "$mode: kernel reached the end of init (debugcon)"    "$o/debugcon.log" "Thats cool"
-    check "$mode: shell started after the debugger left"        "$o/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
+    check "$mode: shell ready after the debugger left"         "$o/shell.txt" "ready" line
+    check "$mode: no kernel panic (debugcon)"                   "$o/debugcon.log" "$Q_PANIC" absent
 done
 check "bin/os.bin not changed by the test"                      "$OUT/image.txt" "unchanged" line
 finish boot-segments

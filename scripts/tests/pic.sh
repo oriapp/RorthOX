@@ -42,10 +42,11 @@ pic_at() {
 echo "pic: boot a copy of bin/os.bin and run blank.elf"
 cp bin/os.bin "$OUT/pic.bin"
 QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/pic.bin" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+blank=none
+if wait_shell "$BOOT_TIMEOUT"; then
     pic_at boot || true
-    type_line "blank.elf"
-    if wait_screen "Process was terminated" "$RUN_TIMEOUT"; then
+    if run_program "blank.elf" "$RUN_TIMEOUT"; then
+        blank="${Q_STATUS:-none}"
         pic_at blank || true
     fi
 fi
@@ -73,7 +74,7 @@ check "kernel symbols for the rendezvous found"      "$OUT/symbols.txt" "found" 
 check "boot: PIC read at the shell's key request"   "$OUT/state-boot.txt" "PASS boot_rendezvous" line
 check "boot: master PIC has nothing in service"     "$B" "pic0 isr=00" line
 check "boot: slave PIC has nothing in service"      "$B" "pic1 isr=00" line
-check "blank.elf ran (the kernel reached user mode)" "$OUT/screen.txt" "Process was terminated"
+check_that "blank.elf ran (the kernel reached user mode) and exited with status 0" test "$blank" = 0
 check "PIC read at the shell's key request"         "$OUT/state-blank.txt" "PASS blank_rendezvous" line
 check "blank.elf had ended: the shell alone"         "$OUT/state-blank.txt" "PASS blank_task_count" line
 printf -v master_base '%x' "$PIC_MASTER_VECTOR_BASE"

@@ -1,0 +1,27 @@
+# The CPU's halt state through the QEMU monitor: hardware state with no other interface (a panic
+# stops the machine in PAUSE: HLT, interrupts off). Source it after scripts/qemu-lib.sh.
+#
+#   wait_halted <file> [tries]   poll "info registers" (every 0.25 s, 40 tries unless given) until the
+#                                CPU shows HLT=1, then write to <file>: "halted" and "interrupts off"
+#                                (EFLAGS.IF clear) for what holds, "eip=<hex>" and "cr3=<hex>". With
+#                                no halt in time the file lacks "halted". Prints the register line.
+wait_halted() {
+    local i regs= eflags seen
+    seen=$(grep -a -c 'HLT=' "$Q_OUT/monitor.log" 2> /dev/null) || seen=0   # earlier register lines don't count
+    for ((i = 0; i < ${2:-40}; i++)); do
+        qemu_running || break
+        qemu_cmd "info registers"
+        screen_snapshot      # a monitor round trip: the registers are in monitor.log after it
+        regs=$(grep -a -o 'EIP=[0-9a-f]* EFL=[0-9a-f]* .*HLT=[01]' "$Q_OUT/monitor.log" | tail -n +$((seen + 1)) | tail -1 || true)
+        echo "$regs" | grep -q 'HLT=1' && break
+        sleep 0.25
+    done
+    eflags=$(echo "$regs" | sed -n 's/^EIP=[0-9a-f]* EFL=\([0-9a-f]*\).*/\1/p')
+    {
+        echo "$regs" | grep -q 'HLT=1' && echo "halted"
+        [ -n "$eflags" ] && (( (16#$eflags & 0x200) == 0 )) && echo "interrupts off"
+        echo "eip=$(echo "$regs" | sed -n 's/^EIP=\([0-9a-f]*\).*/\1/p')"
+        echo "cr3=$(grep -a -o 'CR3=[0-9a-f]*' "$Q_OUT/monitor.log" | tail -n +$((seen + 1)) | tail -1 | cut -d= -f2)"
+    } > "$1" || true
+    echo "  registers: ${regs:-none}"
+}

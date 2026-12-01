@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 #
-# The boot clock line shows the CMOS time as HH:MM:SS with leading zeros, on both boot paths.
+# The boot clock shows the CMOS time as HH:MM:SS with leading zeros, on both boot paths.
 #
 # QEMU's clock starts at 01:02:00 (-rtc base=...,clock=vm: the CMOS clock runs with the guest, from
-# that time), so the kernel must print "System Time: 01:02:SS": the hour and minute exactly, with
-# their leading zeros, and the seconds as two digits (the seconds the boot took). The line is waited
-# for by its whole text, so the boot's speed doesn't matter as long as it takes under a minute.
+# that time), so the kernel must print one row that is the time 01:02:SS: the hour and minute
+# exactly, with their leading zeros, and the seconds as two digits (the seconds the boot took).
+# The row is read once the shell is ready ("# ready shell" on the debug log), so the boot's speed
+# doesn't matter as long as it takes under a minute. The clock row is the feature, so it is the
+# one fact read from the screen: a row that ends in the time and has no digit before it (the
+# build date row has digits before it and text after).
 #   disk  the default boot from bin/os.bin
 #   grub  the real GRUB ISO with the disk's boot sector replaced by "jmp $" (as in grub-boot.sh), so
 #         only GRUB can start the kernel; the shell still comes from the disk
@@ -19,7 +22,7 @@ cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 CASES="${BOOT_CLOCK_CASES:-disk grub}"
 RTC_BASE="2026-11-15T01:02:00"
-CLOCK_LINE="System Time: 01:02:[0-5][0-9]"
+CLOCK_ROW='[^0-9]*01:02:[0-5][0-9]'
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/iso-check.sh
 
@@ -33,25 +36,19 @@ fail() {
 
 # run_case <case> <image> [qemu flags]
 run_case() {
-    local c="$1" image="$2" status=0
+    local c="$1" image="$2" ready=0
     local D="$OUT/$c"
     echo "boot-clock: $c"
     QEMU_FLAGS="-rtc base=$RTC_BASE,clock=vm ${3:-}" qemu_start "$image" "$D"
-    # The clock line, and the shell idle at its prompt (nothing prints after that, so the screen
-    # read at the end shows the same rows).
-    wait_screen_lines "$BOOT_TIMEOUT" "regex:$CLOCK_LINE" "line:${RORTHOX_NAME} v${RORTHOX_VERSION}" "line:>" ||
-        status=1
-    echo "exit=$status" > "$D/wait-status.txt"
+    # The clock row is printed before the shell starts, and nothing prints after the shell's prompt.
+    wait_shell "$BOOT_TIMEOUT" || ready=1
     qemu_stop || true
-    # The rows that start like the clock line, as the screen showed them at the end.
-    local rows good
-    rows=$(grep -cE '^System Time:' "$D/screen.txt" || true)
-    good=$(grep -cxE "$CLOCK_LINE" "$D/screen.txt" || true)
-    grep -E '^System Time:' "$D/screen.txt" > "$D/clock.txt" || true
-    echo "clock rows=$rows matching=$good" > "$D/count.txt"
-    check "$c: clock line, then the shell's prompt"   "$D/wait-status.txt" "exit=0" line
-    check "$c: one System Time row, and it matches"   "$D/count.txt" "clock rows=1 matching=1" line
-    check "$c: no panic in debugcon"                  "$D/debugcon.log" "PANIC" absent
+    # The rows that look like the clock row (no digit before the time), as the screen showed them.
+    grep -E "^$CLOCK_ROW\$" "$D/screen.txt" > "$D/clock.txt" || true
+    echo "clock rows=$(wc -l < "$D/clock.txt")" > "$D/count.txt"
+    check_that "$c: the shell became ready"             test "$ready" = 0
+    check "$c: one row is the time 01:02:SS"          "$D/count.txt" "clock rows=1" line
+    check "$c: no panic in debugcon"                  "$D/debugcon.log" "$Q_PANIC" absent
 }
 
 for c in $CASES; do

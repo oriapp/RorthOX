@@ -22,7 +22,8 @@
 # (No user pointer can make a kernel #PF any more: every syscall reads user memory through a
 # checked copy, see user-pointers.sh. That's why kpf needs the debugger to make one.)
 #
-# The panic screen must show the reason and where PANIC was called (exception_fatal_stop in idt.c).
+# The panic screen must show the reason. Where the screen puts file and line is panic-screen.sh's
+# business, and the program ending (or not) is read from the debug log ("# end", "# fault").
 #
 # Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)  STEP_TIMEOUT=20
 #      KERNEL_EXCEPTION_CASES="early nested kpf df"
@@ -33,6 +34,7 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-20}"
 CASES="${KERNEL_EXCEPTION_CASES:-early nested kpf df}"
 . ./scripts/qemu-lib.sh
+. ./scripts/tests/lib/halt-state.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/kernel-exceptions
 PROGRAM=programs/faulttest/build/faulttest.elf
@@ -50,34 +52,19 @@ debugger() {
     return "$status"
 }
 
-# halted <file>: wait until "info registers" shows the CPU halted, then write "halted" and
-# "interrupts off" (or not) and the CR3 value into <file>.
-halted() {
-    local i regs= eflags
-    for ((i = 0; i < 40; i++)); do
-        qemu_running || break
-        qemu_cmd "info registers"
-        screen_snapshot      # a monitor round trip: the registers are in monitor.log after it
-        regs=$(grep -a -o 'EFL=[0-9a-f]* .*HLT=[01]' "$Q_OUT/monitor.log" | tail -1 || true)
-        echo "$regs" | grep -q 'HLT=1' && break
-        sleep 0.25
-    done
-    eflags=$(echo "$regs" | sed -n 's/^EFL=\([0-9a-f]*\).*/\1/p')
-    {
-        echo "$regs" | grep -q 'HLT=1' && echo "halted"
-        [ -n "$eflags" ] && (( (16#$eflags & 0x200) == 0 )) && echo "interrupts off"
-        echo "cr3=$(grep -a -o 'CR3=[0-9a-f]*' "$Q_OUT/monitor.log" | tail -1 | cut -d= -f2)"
-    } > "$1" || true
-    echo "  registers: ${regs:-none}"
-}
-
-# counts <file>: number of exception lines and panics on debugcon.
+# counts <file>: number of exception lines, panics and process ends on debugcon.
 counts() {
     {
-        echo "exceptions=$(grep -a -c '^exception: ' "$D/debugcon.log" || true)"
-        echo "panics=$(grep -a -c -F '[PANIC]' "$D/debugcon.log" || true)"
-        echo "terminated=$(grep -cF "Process was terminated" "$D/screen.txt" 2> /dev/null || true)"
+        echo "exceptions=$(log_count '^exception: ')"
+        echo "panics=$(log_count '\[PANIC\]')"
+        echo "located=$(log_count ' at [^ ]+\.c:[0-9]+')"   # PANIC got a file and a line (none pinned)
+        echo "ends=$(log_count '^# (end|fault) ')"
     } > "$1"
+}
+
+# panic_shown <seconds>: the panic line on debugcon, then the reason on the screen (drawn after it).
+panic_shown() {
+    wait_log '\[PANIC\]: Kernel exception' "$1" && wait_screen "Reason: Kernel exception" "$1"
 }
 
 # key_when_running: send a key once the monitor reports the guest running again. The debugger
@@ -110,17 +97,6 @@ cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
 Q_CLEANUP=cleanup
 trap qemu_exit EXIT
 GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-# exception_fatal_stop calls PANIC(msg, __FILE__, __LINE__): the location the panic screen shows.
-panic_line=$(grep -n 'PANIC(msg, __FILE__, __LINE__);' kernel/idt/idt.c | cut -d: -f1)
-[ "$(echo "$panic_line" | wc -w)" = 1 ] || { echo "kernel-exceptions: no single PANIC(msg, ...) in idt.c" >&2; exit 1; }
-
-# panic_screen <case>: the reason and location on the panic screen, no placeholder.
-panic_screen() {
-    check "$1: screen shows the reason"            "$D/screen.txt" "Reason: Kernel exception" line
-    check "$1: screen shows file and line"         "$D/screen.txt" "at ./kernel/idt/idt.c:$panic_line" line
-    check "$1: screen has no placeholder"          "$D/screen.txt" "Reason!" absent
-    check "$1: screen keeps the issue line"        "$D/screen.txt" "and submit an issue with the information below." line
-}
 SOCK="$GDB_DIR/gdb"
 
 case_start() {
@@ -141,8 +117,8 @@ run_early() {
         status=$?
     fi
     echo "exit=$status" > "$D/status.txt"
-    [ "$c" = early ] && { wait_screen "A problem has been detected" "$STEP_TIMEOUT" || true; }
-    halted "$D/halt.txt"
+    [ "$c" = early ] && { panic_shown "$STEP_TIMEOUT" || true; }
+    wait_halted "$D/halt.txt"
     qemu_stop || true
     counts "$D/counts.txt"
     local r="$D/early.txt"
@@ -157,10 +133,10 @@ run_early() {
     if [ "$c" = early ]; then
         check "$c: exception line on debugcon"     "$D/debugcon.log" "exception: vector=0x00000006 error=0x00000000" line
         check "$c: one exception line"             "$D/counts.txt" "exceptions=1" line
-        check "$c: panic message on debugcon"      "$D/debugcon.log" "[PANIC]: Kernel exception at ./kernel/idt/idt.c:"
+        check "$c: panic message on debugcon"      "$D/debugcon.log" "[PANIC]: Kernel exception"
         check "$c: one panic"                      "$D/counts.txt" "panics=1" line
-        check "$c: panic screen shown"             "$D/screen.txt" "A problem has been detected"
-        panic_screen "$c"
+        check "$c: panic names a source file and line" "$D/counts.txt" "located=1" line
+        check "$c: panic screen shows the reason" "$D/screen.txt" "Reason: Kernel exception" line
         check "$c: halted in PAUSE"                "$r" "PASS halted_in_pause" line
     else
         check "$c: second ud2 (at PANIC) entered the #UD stub"         "$r" "PASS nested_stub" line
@@ -175,13 +151,13 @@ run_early() {
 run_kpf() {
     local status nmi_status="not run"
     case_start kpf
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+    if wait_shell "$BOOT_TIMEOUT"; then
         if debugger "$D/kpf.log" kpf "$SOCK" build/kernel.map "$D/kpf.txt"; then status=0; else status=$?; fi
         echo "exit=$status" > "$D/status.txt"
-        if [ "$status" = 0 ] && wait_screen "A problem has been detected" "$STEP_TIMEOUT"; then
-            halted "$D/halt.txt"
+        if [ "$status" = 0 ] && panic_shown "$STEP_TIMEOUT"; then
+            wait_halted "$D/halt.txt"
             if debugger "$D/nmi.log" nmi "$SOCK" build/kernel.map "$D/nmi.txt"; then nmi_status=0; else nmi_status=$?; fi
-            halted "$D/halt-after-nmi.txt"
+            wait_halted "$D/halt-after-nmi.txt"
         fi
     fi
     echo "exit=$nmi_status" > "$D/nmi-status.txt"
@@ -197,8 +173,9 @@ run_kpf() {
     check "kpf: halted in PAUSE"                                 "$r" "PASS halted_in_pause" line
     check "kpf: CR3 untouched (the shell's directory)"           "$r" "PASS cr3_untouched" line
     check "kpf: exception line with vector 14, error 0 and cr2"  "$D/debugcon.log" "exception: vector=0x0000000e error=0x00000000 cr2=0x07fff000" line
-    check "kpf: panic message on debugcon"                       "$D/debugcon.log" "[PANIC]: Kernel exception at ./kernel/idt/idt.c:"
-    panic_screen kpf
+    check "kpf: panic message on debugcon"                       "$D/debugcon.log" "[PANIC]: Kernel exception"
+    check "kpf: panic names a source file and line"              "$D/counts.txt" "located=1" line
+    check "kpf: panic screen shows the reason"                   "$D/screen.txt" "Reason: Kernel exception" line
     check "kpf: CPU halted"                                      "$D/halt.txt" "halted" line
     check "kpf: interrupts off"                                  "$D/halt.txt" "interrupts off" line
     check "nmi: debugger session finished without errors"        "$D/nmi-status.txt" "exit=0" line
@@ -217,9 +194,9 @@ run_df() {
     local status
     case_start df
     rm -f "$D/ready"
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+    if wait_shell "$BOOT_TIMEOUT"; then
         type_line "fault.elf cli"
-        if wait_screen "faulttest: armed" "$STEP_TIMEOUT"; then
+        if wait_log '^# ready faulttest$' "$STEP_TIMEOUT"; then
             python3 -B scripts/tests/lib/exceptions.py catch "$SOCK" build/kernel.map "$D/catch.txt" "$D/ready" df \
                 > "$D/catch.log" 2>&1 &
             local py=$! i
@@ -228,8 +205,8 @@ run_df() {
             if wait "$py"; then status=0; else status=$?; fi
             sed 's/^/  /' "$D/catch.log"
             echo "exit=$status" > "$D/status.txt"
-            wait_screen "A problem has been detected" "$STEP_TIMEOUT" || true
-            halted "$D/halt.txt"
+            panic_shown "$STEP_TIMEOUT" || true
+            wait_halted "$D/halt.txt"
         fi
     fi
     qemu_stop || true
@@ -245,11 +222,12 @@ run_df() {
     check "df: halted in PAUSE, process_terminate never called"     "$r" "PASS halted_in_pause" line
     check "df: exception line on debugcon"          "$D/debugcon.log" "exception: vector=0x00000008 error=0x00000000" line
     check "df: one exception line"                  "$D/counts.txt" "exceptions=1" line
-    check "df: panic message on debugcon"           "$D/debugcon.log" "[PANIC]: Kernel exception at ./kernel/idt/idt.c:"
+    check "df: panic message on debugcon"           "$D/debugcon.log" "[PANIC]: Kernel exception"
     check "df: one panic"                           "$D/counts.txt" "panics=1" line
-    check "df: panic screen shown"                  "$D/screen.txt" "A problem has been detected"
-    panic_screen df
-    check "df: program not ended"                   "$D/counts.txt" "terminated=0" line
+    check "df: panic names a source file and line"  "$D/counts.txt" "located=1" line
+    check "df: panic screen shows the reason"       "$D/screen.txt" "Reason: Kernel exception" line
+    check "df: no process end or fault line" "$D/counts.txt" "ends=0" line
+    check "df: program did not run on"              "$D/debugcon.log" "not ok" absent
     check "df: CPU halted"                          "$D/halt.txt" "halted" line
     check "df: interrupts off"                      "$D/halt.txt" "interrupts off" line
 }

@@ -35,7 +35,6 @@
     "scripts/tests/isolation.sh": 86.0,
     "scripts/tests/kernel-bss.sh": 2.4,
     "scripts/tests/kernel-exceptions.sh": 6.0,
-    "scripts/tests/kernel-headers.sh": 0.1,
     "scripts/tests/keyboard-burst.sh": 6.5,
     "scripts/tests/keyboard-extended.sh": 10.7,
     "scripts/tests/keyboard-queue.sh": 0.1,
