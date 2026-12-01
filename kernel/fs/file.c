@@ -374,6 +374,23 @@ int file_mkdir(const char *filename)
     return res;
 }
 
+int file_rmdir(const char *filename)
+{
+    struct path_root *root = pathparser_parse_extended(filename, 0);
+    if (ISERR(root))
+    {
+        return ERROR_I(root);
+    }
+    int res = -EIO;
+    struct disk *disk = disk_get(root->drive_no);
+    if (disk && disk->filesystem)
+    {
+        res = disk->filesystem->rmdir ? disk->filesystem->rmdir(disk, root->first) : -EUNIMP;
+    }
+    pathparser_free_extended(root);
+    return res;
+}
+
 int file_read(int fd, void *buffer, uint32_t count)
 {
     struct file_descriptor *desc = file_get_descriptor(fd);

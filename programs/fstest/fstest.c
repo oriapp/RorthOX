@@ -320,18 +320,93 @@ out:
     return failed;
 }
 
+static int rmdir_test(void)
+{
+    int fd = 0, failed = 1;
+    char unterminated[260], text[8] = {0}, path[16];
+    char *span = 0;
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: rmdir FAIL %s\n", label); goto out; } } while (0)
+    EXPECT(rorthox_rmdir("0:/EMPTY") == 0 && absent("0:/EMPTY") && !listed_dir("0:/", "EMPTY"), "short name");
+    EXPECT(rorthox_rmdir("0:/EMPTY") == -ENOENT, "second rmdir");
+    EXPECT(rorthox_rmdir("0:/An empty directory with a long name") == 0 &&
+        absent("0:/An empty directory with a long name") && absent("0:/ANEMPT~1"), "long name");
+    EXPECT(rorthox_rmdir("0:/d/INNER") == 0 && absent("0:/d/inner"), "nested");
+    EXPECT(rorthox_rmdir("0:/D/ANESTE~1") == 0 && absent("0:/d/A nested empty directory"), "nested by alias");
+    EXPECT(rorthox_rmdir("0:/grown") == 0 && absent("0:/grown"), "grown, deleted slots only");
+    EXPECT(rorthox_rmdir("0:/deleted") == 0 && absent("0:/deleted"), "deleted long-name slots");
+    // Not empty: a file, a hidden file with a dot-prefixed long name, a subdirectory.
+    EXPECT(rorthox_rmdir("0:/live") == -EISTKN, "live file");
+    EXPECT(rorthox_rmdir("0:/hidden") == -EISTKN, "hidden file");
+    EXPECT(rorthox_rmdir("0:/sub") == -EISTKN, "subdirectory");
+    EXPECT(rorthox_rmdir("0:/sub/child") == 0 && rorthox_rmdir("0:/sub") == 0 && absent("0:/sub"), "emptied");
+    EXPECT(rorthox_rmdir("0:/orphan") == -EIO, "orphan long-name record");
+    EXPECT(rorthox_rmdir("0:/rodir") == -ERDONLY && rorthox_rmdir("0:/rop/child") == -ERDONLY, "read-only");
+    EXPECT(rorthox_rmdir("0:/KEEP.TXT") == -EINVARG && rorthox_rmdir("0:/d/NESTED.TXT") == -EINVARG, "file refused");
+    EXPECT(rorthox_rmdir("0:/missing") == -ENOENT && rorthox_rmdir("0:/nodir/x") == -ENOENT, "missing");
+    EXPECT(rorthox_rmdir("0:/KEEP.TXT/x") == -EIO, "file as parent");
+    EXPECT(rorthox_rmdir("0:/RORTHOX") == -ENOENT && rorthox_rmdir("0:/rorthox") == -ENOENT, "volume label");
+    EXPECT(rorthox_rmdir("0:/") == -EINVARG && rorthox_rmdir("0:/live/.") == -EINVARG &&
+        rorthox_rmdir("0:/live/..") == -EINVARG && rorthox_rmdir("0://x") == -EINVARG &&
+        rorthox_rmdir("0:/live/") == -EINVARG, "path syntax");
+    // Made through 22 and removed again, also after it grew past one cluster.
+    EXPECT(rorthox_mkdir("0:/Made and removed") == 0 && rorthox_rmdir("0:/made and REMOVED") == 0 &&
+        absent("0:/Made and removed"), "made by mkdir");
+    EXPECT(rorthox_mkdir("0:/made") == 0, "made");
+    memcpy(path, "0:/made/D00", 12);
+    for (int i = 0; i < 63; i++)
+    {
+        path[9] = '0' + i / 10;
+        path[10] = '0' + i % 10;
+        EXPECT(rorthox_mkdir(path) == 0, "made entry");
+    }
+    EXPECT(rorthox_rmdir("0:/made") == -EISTKN, "made, not empty");
+    for (int i = 0; i < 63; i++)
+    {
+        path[9] = '0' + i / 10;
+        path[10] = '0' + i % 10;
+        EXPECT(rorthox_rmdir(path) == 0, "made entry removed");
+    }
+    EXPECT(rorthox_rmdir("0:/made") == 0 && absent("0:/made"), "made, grown and emptied");
+    EXPECT(rorthox_mkdir("0:/EMPTY") == 0 && rorthox_rmdir("0:/EMPTY") == 0, "name reused");
+    for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
+    EXPECT(rorthox_rmdir(unterminated) == -EINVARG, "unterminated path");
+    EXPECT(rorthox_rmdir(0) == -EINVARG && rorthox_rmdir((char *)0x100000) == -EINVARG, "bad path pointers");
+    EXPECT(bad_stack(SYSCALL_RMDIR, 0x100000) == -EINVARG, "bad operand");
+    span = malloc(4097);
+    EXPECT(span, "allocation");
+    // Mapped padding is writable, but not owned for syscall copying.
+    for (int i = 0; i < 7; i++) span[4096 + i] = "0:/sub"[i];
+    EXPECT(rorthox_mkdir("0:/sub") == 0 && rorthox_rmdir(span + 4096) == -EINVARG && !absent("0:/sub"),
+        "partial path ownership");
+    EXPECT(rorthox_rmdir("0:/sub") == 0, "partial path cleanup");
+    EXPECT(!absent("0:/live") && !absent("0:/hidden") && !absent("0:/orphan") && !absent("0:/rodir") &&
+        !absent("0:/rop/child"), "refused directories stay");
+    fd = rorthox_open("0:/live/F.TXT", RORTHOX_FILE_READ);
+    EXPECT(fd == 1 && rorthox_read(fd, text, 4) == 4 && strncmp(text, "live", 4) == 0 && rorthox_close(fd) == 0,
+        "file in a refused directory");
+    fd = 0;
+    failed = 0;
+out:
+    if (fd > 0) rorthox_close(fd);
+    if (span) free(span);
+    printf("fstest: rmdir %s\n", failed ? "FAIL" : "PASS");
+#undef EXPECT
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strncmp(argv[1], "open-long", 10) == 0) return open_long_test();
     if (argc == 2 && strncmp(argv[1], "unlink", 7) == 0) return unlink_test();
     if (argc == 2 && strncmp(argv[1], "mkdir", 6) == 0) return mkdir_test();
+    if (argc == 2 && strncmp(argv[1], "rmdir", 6) == 0) return rmdir_test();
     if (argc == 3 && strncmp(argv[1], "bad", 4) == 0)
     {
         return bad_mode(argv[2]);
     }
     if (argc != 4 || strncmp(argv[1], "list", 5) != 0)
     {
-        printf("fstest: use list path expected-count, bad path, open-long, unlink or mkdir\n");
+        printf("fstest: use list path expected-count, bad path, open-long, unlink, mkdir or rmdir\n");
         return 1;
     }
     int expected = 0;

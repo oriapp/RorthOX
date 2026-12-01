@@ -31,6 +31,7 @@ void isr80h_register_commands()
     isr80h_register_command(SYSTEM_COMMAND19_GET_TICKS, isr80h_command19_get_ticks);
     isr80h_register_command(SYSTEM_COMMAND20_UNLINK, isr80h_command_unlink);
     isr80h_register_command(SYSTEM_COMMAND22_MKDIR, isr80h_command_mkdir);
+    isr80h_register_command(SYSTEM_COMMAND23_RMDIR, isr80h_command_rmdir);
     isr80h_register_command(SYSTEM_COMMAND24_READDIR, isr80h_command_readdir);
     isr80h_register_command(SYSTEM_COMMAND25_OPEN_LONG, isr80h_command_open_long);
 }
