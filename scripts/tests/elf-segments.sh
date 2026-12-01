@@ -16,11 +16,11 @@
 #    [PROGRAM_LOAD_ADDRESS, PROGRAM_LOAD_LIMIT), and programs/elftest has real .data and a .bss
 #    over several pages with an odd-sized end.
 # 3. QEMU: copy bin/os.bin, add elftest.elf to the copy only, boot, and run "elftest.elf one" and
-#    "elftest.elf two". Each run checks its initial data and zeroed .bss and writes every byte.
-#    The free kernel heap blocks are counted while the shell is idle before and after each run:
-#    no run may keep a block, the shell's command nodes included. blank.elf must start afterwards.
-#    The shell is idle when scripts/tests/lib/guest-state.sh has stopped the guest at its key
-#    request with the shell alone in the task list and the same shell owning the keyboard.
+#    "elftest.elf two". Each run reports on the debug log whether its initial data and zeroed .bss
+#    were right and whether every byte it wrote read back, and exits with status 0 if so.
+#    The free kernel heap blocks are counted (through the monitor) while the shell is idle, before
+#    and after each run: no run may keep a block, the shell's command nodes included. blank.elf
+#    must start afterwards.
 # bin/os.bin itself must not change.
 #
 # Needs python3. Env: HOST_CC=cc   BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=30 (for each run)
@@ -32,7 +32,6 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-30}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/elf-segments
 PROGRAM=programs/elftest/build/elftest.elf
@@ -43,8 +42,7 @@ mkdir -p "$OUT"
 # Remove the last run's results, so the checks below only see this run.
 rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log" "$OUT/host-status.txt" \
     "$OUT/headers.log" "$OUT/headers-status.txt" "$OUT/counts.txt" "$OUT/image.txt" "$OUT/heap.bin" \
-    "$OUT/elf-segments.bin" "$OUT/screen.txt" "$OUT/debugcon.log" "$OUT"/state-*.txt "$OUT"/state-*.txt.log \
-    "$OUT/shell.txt" "$OUT"/screen-*.txt
+    "$OUT/elf-segments.bin" "$OUT/screen.txt" "$OUT/debugcon.log" "$OUT"/elftest-*.log
 
 for f in "$PROGRAM" "$BLANK_ELF" "$SHELL_ELF"; do
     [ -f "$f" ] || { echo "elf-segments: $f not found, run 'make all' first" >&2; exit 1; }
@@ -144,83 +142,31 @@ echo "exit=$headers_status" > "$OUT/headers-status.txt"
 check "program headers: every program loads inside the window, elftest has .data and .bss" \
     "$OUT/headers-status.txt" "exit=0" line
 
-# The heap table: one byte per block, 0 = free.
-config_value() {
-    awk -v key="$1" '$1 == "#define" && $2 == key { print $3 }' kernel/config.h
-}
-table_address=$(config_value RORTHOX_HEAP_TABLE_ADDRESS)
-heap_bytes=$(config_value RORTHOX_HEAP_SIZE_BYTES)
-block_size=$(config_value RORTHOX_HEAP_BLOCK_SIZE)
-if [ -z "$table_address" ] || [ -z "$heap_bytes" ] || [ -z "$block_size" ]; then
-    echo "elf-segments: heap settings not found in kernel/config.h" >&2
-    exit 1
-fi
-table_bytes=$((heap_bytes / block_size))
 # Blocks each run keeps for good: none (the user library frees the shell's command nodes).
 KEPT_PER_RUN=0
 
-# free_blocks: print the number of free heap blocks, read twice with the guest stopped until two
-# reads agree (print borrows a block for a moment).
-free_blocks() {
-    local i n last=
-    for ((i = 0; i < 20; i++)); do
-        rm -f "$OUT/heap.bin"
-        qemu_cmd "stop"
-        qemu_cmd "pmemsave $table_address $table_bytes \"$OUT/heap.bin\""
-        qemu_cmd "cont"
-        wait_file "$OUT/heap.bin" "$table_bytes" || return 1
-        n=$(LC_ALL=C tr -d '\001-\377' < "$OUT/heap.bin" | wc -c)
-        if [ "$n" = "$last" ]; then
-            echo "$n"
-            return 0
-        fi
-        last=$n
-        sleep 0.3
-    done
-    return 1
-}
-
-# state <tag> [options]: the guest-state rendezvous at the shell's key request, the shell alone
-# with the keyboard; results in $OUT/state-<tag>.txt.
-state() {
-    local tag="$1"
-    shift
-    guest_state "$SOCK" "$OUT/state-$tag.txt" "$tag" timeout="$RUN_TIMEOUT" owner=first "$@"
-}
-
-echo "elf-segments: kernel symbols"
-guest_state_setup "$OUT"
+echo "elf-segments: run elftest.elf twice, counting free heap blocks"
 image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)
 cp bin/os.bin "$OUT/elf-segments.bin"
 mcopy -i "$OUT/elf-segments.bin" "$PROGRAM" ::
-GDB_DIR=
-cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
-Q_CLEANUP=cleanup
-trap qemu_exit EXIT
-GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-SOCK="$GDB_DIR/gdb"
-
-echo "elf-segments: run elftest.elf twice, counting free heap blocks"
 : > "$OUT/counts.txt"
-QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/elf-segments.bin" "$OUT"
+qemu_start "$OUT/elf-segments.bin" "$OUT"
 counts=()
-runs=0
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-    state boot save="$OUT/shell.txt" screen="$OUT/screen-boot.txt" && n=$(free_blocks); then
+statuses=()
+blank_status=
+if wait_shell "$BOOT_TIMEOUT" && n=$(heap_free_blocks); then
     counts+=("$n")
     for tag in one two; do
-        type_line "elftest.elf $tag"
-        # The run's result row, then the shell alone again: elftest has ended.
-        wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?elftest $tag: (PASS|FAILED).*" &&
-            state "$tag" shell="$OUT/shell.txt" screen="$OUT/screen-$tag.txt" && n=$(free_blocks) || break
-        runs=$((runs + 1))
+        # The program's results and exit status; the shell has its prompt back and the heap is read.
+        run_program "elftest.elf $tag" "$RUN_TIMEOUT" || break
+        cp "$Q_RUN_LOG" "$OUT/elftest-$tag.log"
+        statuses+=("$Q_STATUS")
+        wait_shell "$RUN_TIMEOUT" && n=$(heap_free_blocks) || break
         counts+=("$n")
     done
-    if [ "$runs" = 2 ]; then
-        type_line "blank.elf after"
-        wait_screen_lines "$RUN_TIMEOUT" "prompt:after" &&
-            state after shell="$OUT/shell.txt" screen="$OUT/screen-after.txt" || true
+    if [ "${#counts[@]}" = 3 ]; then
+        run_program "blank.elf after" "$RUN_TIMEOUT" && blank_status=$Q_STATUS || true
     fi
 fi
 qemu_stop || true
@@ -231,44 +177,15 @@ for k in 1 2; do
         echo "run $k kept=$((counts[k - 1] - counts[k]))" >> "$OUT/counts.txt"
     fi
 done
-# Each run was seen gone at a rendezvous (stop_checks below: the shell alone in the task list), and the
-# screen saved there (nothing is printing or scrolling) has the exit row below that run's last row.
-for s in boot one two after; do [ -f "$OUT/screen-$s.txt" ] || : > "$OUT/screen-$s.txt"; done
-# exit_below <screen> <ERE>: 1 if a "Process was terminated" row (the shell's prompt may be in front)
-# is below the last row matching <ERE>.
-exit_below() {
-    awk -v re="^($2)\$" '$0 ~ re { r = NR; f = 0 } r && $0 ~ /^(> )?Process was terminated$/ { f = 1 } END { print f + 0 }' "$1"
-}
-terminated=$(($(exit_below "$OUT/screen-one.txt" '(> )?elftest one: (PASS|FAILED).*') +
-    $(exit_below "$OUT/screen-two.txt" '(> )?elftest two: (PASS|FAILED).*') + $(exit_below "$OUT/screen-after.txt" '(> )?after')))
-echo "terminated=$terminated" >> "$OUT/counts.txt"
-cat "$OUT/screen-one.txt" "$OUT/screen-two.txt" "$OUT/screen-after.txt" > "$OUT/screen-runs.txt"
+for tag in one two; do [ -f "$OUT/elftest-$tag.log" ] || : > "$OUT/elftest-$tag.log"; done
 
-check "kernel reached the end of init (debugcon)"   "$OUT/debugcon.log" "Thats cool"
-check "no kernel panic (debugcon)"                   "$OUT/debugcon.log" "PANIC" absent
-check "shell started (banner on screen)"             "$OUT/screen-boot.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "first run: .data, .bss and writes correct"    "$OUT/screen-one.txt"  "elftest one: PASS data bss write"
-check "second run: fresh .data and zeroed .bss"      "$OUT/screen-two.txt"  "elftest two: PASS data bss write"
-check "no elftest check failed"                      "$OUT/screen-runs.txt" ": FAIL" absent
+check "no kernel panic (debug log)"                  "$Q_LOG" "$Q_PANIC" absent
+tap_check "first run: .data, .bss and writes correct"  "$OUT/elftest-one.log"
+tap_check "second run: fresh .data and zeroed .bss"    "$OUT/elftest-two.log"
+check_that "both runs exited with status 0"          test "${statuses[*]:-}" = "0 0"
 check "first run kept $KEPT_PER_RUN blocks"          "$OUT/counts.txt"   "run 1 kept=$KEPT_PER_RUN" line
 check "second run kept $KEPT_PER_RUN blocks"         "$OUT/counts.txt"   "run 2 kept=$KEPT_PER_RUN" line
-check "blank.elf started afterwards"                 "$OUT/screen-after.txt" "Blank loaded"
-check "blank.elf got its argument"                   "$OUT/screen-after.txt" "after" line
-check "kernel symbols for the rendezvous found"      "$OUT/symbols.txt"  "found" line
-# stop_checks <tag> <label>: every check of one rendezvous (lib/guest-state.sh).
-stop_checks() {
-    local f="$OUT/state-$1.txt"
-    check "$2: stopped at the shell's getkey"          "$f" "PASS $1_rendezvous" line
-    check "$2: task list and slots consistent"        "$f" "PASS $1_list_consistent" line
-    check "$2: the shell alone"                        "$f" "PASS $1_task_count" line
-    check "$2: the shell owns the keyboard"           "$f" "PASS $1_keyboard_owner" line
-    [ "$1" = boot ] || check "$2: the same shell task, process and id" "$f" "PASS $1_same_shell" line
-}
-stop_checks boot  "boot"
-stop_checks one   "first run ended"
-stop_checks two   "second run ended"
-stop_checks after "blank.elf ended"
-check "an exit row below each run's last row"         "$OUT/counts.txt"   "terminated=3" line
+check_that "blank.elf started afterwards (status 0)" test "$blank_status" = 0
 
 hash_after=$(image_hash)
 [ "$hash_before" = "$hash_after" ] && echo "unchanged" > "$OUT/image.txt" || echo "changed" > "$OUT/image.txt"

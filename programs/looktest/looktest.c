@@ -6,9 +6,11 @@
  *
  *   looktest.elf s6 <name>          start <name> with syscall 6
  *   looktest.elf s7 <name> <tag>    start <name> with syscall 7, arguments <name> <tag>
- *   looktest.elf neg                start names whose root file is broken or missing; print what
- *                                   each call returned, then "looktest: done"
- *   anything else (the copies)      print "looktest: payload <argc> <argv...>" on one line
+ *   looktest.elf neg                start names whose root file is broken or missing; report on the
+ *                                   debug log (tap.h) what each call returned (one result each), and
+ *                                   print it too, then "looktest: done"
+ *   anything else (the copies)      note "# payload <argc>" and "# argv <i> <word>" for each argument
+ *                                   on the debug log, and print them on one line
  *
  * One line per print call: the shell runs alongside and may print between two calls.
  */
@@ -16,6 +18,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "memory.h"
+#include "tap.h"
 
 // Syscall 6 leaves its result in eax; the stdlib wrapper is declared void.
 int load_start_result(const char *filename) __asm__("rorthox_process_load_start");
@@ -31,6 +34,20 @@ static void say(const char *a, const char *b, const char *c)
     strcpy(line + strlen(line), c);
     strcpy(line + strlen(line), "\n");
     print(line);
+}
+
+// One result: passed if the call returned <want>, else failed with what it returned.
+static void expect(const char *name, int got, int want)
+{
+    if (got == want)
+    {
+        tap_ok(true, name);
+        return;
+    }
+    char reason[32];
+    strcpy(reason, "returned ");
+    strcpy(reason + strlen(reason), itoa(got));
+    tap_fail(name, reason);
 }
 
 static int system_with_tag(const char *name, const char *tag)
@@ -55,7 +72,13 @@ static int payload(int argc, char **argv)
     }
     strcpy(line + strlen(line), "\n");
     print(line);
-    return 0;
+    tap_note("payload", argc);
+    for (int i = 0; i < argc; i++)
+    {
+        tap_note_string("argv", i, argv[i]);
+    }
+    tap_ok(true, "started");
+    return tap_done();
 }
 
 int main(int argc, char **argv)
@@ -74,15 +97,24 @@ int main(int argc, char **argv)
     {
         // The first three have a valid copy in 0:/bin/ that must not start; nosuch.elf is nowhere.
         const char *names[] = { "brk.elf", "empty.elf", "big.elf", "nosuch.elf" };
+        const char *what[] = { "syscall 7: a broken ELF file in the root is refused", "syscall 7: an empty file in the root is refused",
+                               "syscall 7: a file over the raw program limit in the root is refused", "syscall 7: a name found nowhere" };
+        const int want[] = { -2, -2, -2, -1 };
         for (int i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         {
-            say("s7", names[i], itoa(system_with_tag(names[i], "x")));
+            int res = system_with_tag(names[i], "x");
+            say("s7", names[i], itoa(res));
+            expect(what[i], res, want[i]);
         }
         // Syscall 6 last: if one of them did start a program, the lines above are already out.
-        say("s6", "brk.elf", itoa(load_start_result("brk.elf")));
-        say("s6", "nosuch.elf", itoa(load_start_result("nosuch.elf")));
+        int res = load_start_result("brk.elf");
+        say("s6", "brk.elf", itoa(res));
+        expect("syscall 6: a broken ELF file in the root returns 0", res, 0);
+        res = load_start_result("nosuch.elf");
+        say("s6", "nosuch.elf", itoa(res));
+        expect("syscall 6: a name found nowhere returns 0", res, 0);
         print("looktest: done\n");
-        return 0;
+        return tap_done();
     }
     return payload(argc, argv);
 }

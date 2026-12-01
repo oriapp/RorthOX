@@ -50,6 +50,8 @@ static int content_size;
 static uint32_t advertised_size;
 static uint32_t file_position;
 int host_short_read_at;
+int host_short_read_tail;
+int host_open_error = -EIO;
 int host_read_error;
 uint32_t host_read_bytes;
 
@@ -90,6 +92,8 @@ void host_reset(void)
     host_open_calls = host_stat_calls = host_read_calls = host_map_calls = host_unmap_calls = 0;
     host_failed = host_unmap_failed = 0;
     host_short_read_at = 0;
+    host_short_read_tail = 0;
+    host_open_error = -EIO;
     host_read_error = -EIO;
     host_read_bytes = 0;
     host_map_log_count = 0;
@@ -112,7 +116,7 @@ int fopen_status(const char *filename, const char *mode_str)
     if (++host_open_calls == host_fail_open_at)
     {
         host_failed = 1;
-        return -EIO;
+        return host_open_error;
     }
     host_open_files++;
     file_position = 0;
@@ -157,7 +161,18 @@ int fread(void *ptr, uint32_t size, uint32_t nmemb, int fd)
         host_failed = 1;
         return host_read_error;
     }
-    if (host_read_calls == host_short_read_at) { host_failed = 1; return 0; }
+    if (host_read_calls == host_short_read_at)
+    {
+        host_failed = 1;
+        if (host_short_read_tail && size * nmemb > 1)
+        {
+            // Everything but the last byte arrives, yet the call says it read nothing.
+            uint32_t n = size * nmemb - 1;
+            uint32_t left = file_position < (uint32_t)content_size ? (uint32_t)content_size - file_position : 0;
+            memcpy(ptr, content + file_position, n < left ? n : left);
+        }
+        return 0;
+    }
     if (!size || nmemb > ((uint32_t)content_size - file_position) / size) return 0;
     memcpy(ptr, content + file_position, size * nmemb);
     file_position += size * nmemb;

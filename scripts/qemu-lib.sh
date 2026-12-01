@@ -311,6 +311,31 @@ run_log() {
     tail -n +$((Q_START + 1)) "$Q_LOG" > "$Q_RUN_LOG"
 }
 
+# heap_free_blocks: print the number of free blocks in the kernel heap. The table (one byte per block, 0 = free) is
+# read through the monitor with the guest stopped, until two reads agree: the end of a process or a print may be
+# halfway through a block. The table's address and size are in the kernel's own config header.
+heap_free_blocks() {
+    local table_address table_bytes i n last=
+    table_address=$(awk '$1 == "#define" && $2 == "RORTHOX_HEAP_TABLE_ADDRESS" { print $3 }' kernel/config.h)
+    table_bytes=$(awk '$1 == "#define" { v[$2] = $3 } END { print v["RORTHOX_HEAP_SIZE_BYTES"] / v["RORTHOX_HEAP_BLOCK_SIZE"] }' kernel/config.h)
+    [ -n "$table_address" ] && [ "${table_bytes:-0}" -gt 0 ] || { echo "  no heap table in kernel/config.h" >&2; return 1; }
+    for ((i = 0; i < 20; i++)); do
+        rm -f "$Q_OUT/heap.bin"
+        qemu_cmd "stop"
+        qemu_cmd "pmemsave $table_address $table_bytes \"$Q_OUT/heap.bin\""
+        qemu_cmd "cont"
+        wait_file "$Q_OUT/heap.bin" "$table_bytes" || return 1
+        n=$(LC_ALL=C tr -d '\001-\377' < "$Q_OUT/heap.bin" | wc -c)
+        if [ "$n" = "$last" ]; then
+            echo "$n"
+            return 0
+        fi
+        last=$n
+        sleep 0.3
+    done
+    return 1
+}
+
 # wait_ready <who> <n> [seconds]: <who>'s n-th "# ready <who>", and the shell's prompt after start_program.
 wait_ready() {
     wait_log "^# ready $1\$" "${3:-30}" "$2" && wait_shell "${3:-30}"

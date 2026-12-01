@@ -1,14 +1,17 @@
 /*
- * Host check of elf_load() in kernel/loader/formats/elfloader.c (scripts/tests/elf-unwind.sh).
+ * Host check of elf_load() in kernel/loader/formats/elfloader.c and of the load path of the real
+ * kernel/task/process.c (scripts/tests/elf-unwind.sh).
  *
- * Builds the real elfloader.c, and process_load_elf()/process_load_data() cut out of
- * kernel/task/process.c, with the host C compiler. The file calls (fopen, fstat, fread, fclose)
- * are stubs that serve one file from memory and can fail; the heap is scripts/tests/host/kalloc.c.
+ * Builds the real elfloader.c and process.c (included here, so that the static process_load_data()
+ * can be called) with the host C compiler. The file layer and paging are the stand-ins of
+ * scripts/tests/host/process-host.c (one file served from memory, any call can fail); the heap is
+ * scripts/tests/host/kalloc.c.
  * Every failing elf_load() must return an error, leave *file_out alone, close the file and leave
  * nothing allocated. A failed open is -ENOENT when the file is missing and -EIO for any other
  * error (-EINVARG, -ENOMEM). A file that is not an ELF file must be gone from the heap before
- * process_load_data() falls back to loading it as a flat binary; a file with the ELF magic that
- * is not a supported ELF file (here a 64-bit one) is -EINVARG and is never tried as a flat binary. A good ELF file keeps
+ * process_load_data() falls back to loading it as a flat binary (afterwards the flat binary's one
+ * allocation is all that is live); a file with the ELF magic that is not a supported ELF file
+ * (here a 64-bit one) is -EINVARG and is never tried as a flat binary (the file is opened once). A good ELF file keeps
  * its object, its buffer, the pointer array and one zeroed allocation per loaded segment (and
  * nothing else) until elf_close(). A short fread (0 items, with nothing or all but the last byte
  * copied) is -EIO before any header is read, and is not tried as a flat binary. Each case runs in
@@ -18,6 +21,7 @@
  */
 #include "host.h"
 #include "kalloc.h"
+#include "process-host.h"
 #include "config.h"
 #include "kernel.h"
 #include "status.h"
@@ -25,102 +29,14 @@
 #include "memory/memory.h"
 #include "fs/file.h"
 #include "loader/formats/elfloader.h"
-#include "task/process.h"
+#include "task/process.c"
 
 #define MAX_FILE (64 * 1024)
-#define FD 3
 
-static unsigned char content[MAX_FILE];
-static int content_size;
 static unsigned char blank[MAX_FILE];
 static int blank_size;
-// What fopen_status() returns instead of opening the file (0: it opens it).
-static int fail_open;
-static int fail_stat;
-static int fail_read;
-// 1: fread returns 0 items and copies nothing; 2: it copies all but the last byte and returns 0.
-static int short_read;
-static int is_open;
-static int opens;
-static uint32_t position;
 
 #define say printf
-
-// The file layer: one file, served from content[].
-int fopen_status(const char *filename, const char *mode_str)
-{
-    if (fail_open)
-    {
-        return fail_open;
-    }
-    opens++;
-    is_open = 1;
-    position = 0;
-    return FD;
-}
-
-int fopen(const char *filename, const char *mode_str)
-{
-    int res = fopen_status(filename, mode_str);
-    return res > 0 ? res : 0;
-}
-
-int fstat(int fd, struct file_stat *stat)
-{
-    if (fd != FD || !is_open || fail_stat)
-    {
-        return -EIO;
-    }
-    stat->filesize = content_size;
-    stat->flags = 0;
-    return 0;
-}
-
-int fread(void *ptr, uint32_t size, uint32_t nmemb, int fd)
-{
-    if (fd != FD || !is_open || fail_read)
-    {
-        return -EIO;
-    }
-    if (short_read)
-    {
-        if (short_read == 2 && size * nmemb > 1)
-        {
-            memcpy(ptr, content, size * nmemb - 1 < (uint32_t)content_size ? (int)(size * nmemb - 1) : content_size);
-        }
-        return 0;
-    }
-    if (!size || nmemb > ((uint32_t)content_size - position) / size) return 0;
-    memcpy(ptr, content + position, size * nmemb);
-    position += size * nmemb;
-    return nmemb;
-}
-
-int fclose(int fd)
-{
-    if (fd != FD || !is_open)
-    {
-        return -EIO;
-    }
-    is_open = 0;
-    return 0;
-}
-
-// process_load_data() falls back to this for files that are not ELF files.
-static int binary_calls;
-static int binary_live_at_entry;
-static int binary_open_at_entry;
-
-static int process_load_binary(const char *filename, struct process *process)
-{
-    binary_calls++;
-    binary_live_at_entry = kalloc_live();
-    binary_open_at_entry = is_open;
-    process->filetype = PROCESS_FILETYPE_BINARY;
-    return 0;
-}
-
-#include "process-load-data.c"
 
 static struct elf_file *const untouched = (struct elf_file *)0x1234;
 
@@ -189,8 +105,7 @@ static int owned_allocations(const char *what, struct elf_file *out)
 
 static void serve(const void *data, int size)
 {
-    memcpy(content, (void *)data, size);
-    content_size = size;
+    host_file_serve(data, size);
 }
 
 static int clean_failure(const char *what, int res, int want, struct elf_file *out)
@@ -205,7 +120,7 @@ static int clean_failure(const char *what, int res, int want, struct elf_file *o
         say("%s: *file_out was changed\n", what);
         return 1;
     }
-    if (is_open)
+    if (host_open_files != 0)
     {
         say("%s: the file was left open\n", what);
         return 1;
@@ -221,6 +136,19 @@ static int clean_failure(const char *what, int res, int want, struct elf_file *o
         return 1;
     }
     return 0;
+}
+
+// process_load_data() refused the file for good: nothing left, and no second try as a flat binary
+// (that would open the file again).
+static int refused_for_good(const char *what, int res, int want)
+{
+    if (res != want || host_open_calls != 1)
+    {
+        say("%s: returned %d (expected %d), the file was opened %d times (expected 1)\n", what, res, want,
+            host_open_calls);
+        return 1;
+    }
+    return kalloc_live() == 0 && host_open_files == 0 ? 0 : (say("%s: %d allocations left\n", what, kalloc_live()), 1);
 }
 
 enum
@@ -258,8 +186,12 @@ static int run_case(int which)
     struct elf_file *out = untouched;
     const char *what = case_name[which];
     static const char not_elf[] = "This is a flat binary, not an ELF file. It is long enough for a header.....";
+    static unsigned char class64[MAX_FILE];
     kalloc_init();
+    host_reset();
     serve(blank, blank_size);
+    memcpy(class64, blank, blank_size);
+    class64[EI_CLASS] = ELFCLASS64;
 
     switch (which)
     {
@@ -267,34 +199,38 @@ static int run_case(int which)
         kalloc_fail_at(1);
         return clean_failure(what, elf_load("0:/blank.elf", &out), -ENOMEM, out);
     case OPEN:
-        fail_open = -EINVARG;
+        host_fail_open_at = 1;
+        host_open_error = -EINVARG;
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EIO, out);
     case OPEN_NOMEM:
-        fail_open = -ENOMEM;
+        host_fail_open_at = 1;
+        host_open_error = -ENOMEM;
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EIO, out);
     case OPEN_MISSING:
-        fail_open = -ENOENT;
+        host_fail_open_at = 1;
+        host_open_error = -ENOENT;
         return clean_failure(what, elf_load("0:/blank.elf", &out), -ENOENT, out);
     case STAT:
-        fail_stat = 1;
+        host_fail_stat_at = 1;
         return clean_failure(what, elf_load("0:/blank.elf", &out), 0, out);
     case BUFFER_ALLOC:
         kalloc_fail_at(2);
         return clean_failure(what, elf_load("0:/blank.elf", &out), -ENOMEM, out);
     case READ:
-        fail_read = 1;
+        host_fail_read_at = 1;
         return clean_failure(what, elf_load("0:/blank.elf", &out), 0, out);
     case SHORT_READ:
-        short_read = 1;
+        host_short_read_at = 1;
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EIO, out);
     case SHORT_TAIL:
-        short_read = 2;
+        host_short_read_at = 1;
+        host_short_read_tail = 1;
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EIO, out);
     case NOT_ELF:
         serve(not_elf, sizeof(not_elf));
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EINFORMAT, out);
     case BAD_CLASS:
-        content[EI_CLASS] = ELFCLASS64;
+        serve(class64, blank_size);
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EINVARG, out);
     case GOOD:
     {
@@ -304,7 +240,7 @@ static int run_case(int which)
             say("%s: elf_load returned %d\n", what, res);
             return 1;
         }
-        if (is_open || !kalloc_is_live(out) || !kalloc_is_live(out->elf_memory) ||
+        if (host_open_files != 0 || !kalloc_is_live(out) || !kalloc_is_live(out->elf_memory) ||
             memcmp(out->elf_memory, blank, blank_size) != 0)
         {
             say("%s: expected the file closed and the ELF object and its buffer kept\n", what);
@@ -327,15 +263,17 @@ static int run_case(int which)
         static struct process process;
         serve(not_elf, sizeof(not_elf));
         int res = process_load_data("0:/blank.elf", &process);
-        if (res != 0 || binary_calls != 1 || process.filetype != PROCESS_FILETYPE_BINARY)
+        if (res != 0 || process.filetype != PROCESS_FILETYPE_BINARY || process.size != sizeof(not_elf))
         {
-            say("%s: returned %d, flat binary loader called %d times\n", what, res, binary_calls);
+            say("%s: returned %d, file type %d, size %d\n", what, res, (int)process.filetype, (int)process.size);
             return 1;
         }
-        if (binary_live_at_entry != 0 || binary_open_at_entry)
+        // The failed ELF load's object and buffer are gone: the flat binary's data is all that is live.
+        if (host_open_files != 0 || kalloc_live() != 1 || !kalloc_is_live(process.ptr) ||
+            memcmp(process.ptr, not_elf, sizeof(not_elf)) != 0)
         {
-            say("%s: %d allocations of the failed ELF load%s still there when the binary load started\n", what,
-                binary_live_at_entry, binary_open_at_entry ? " and its open file" : "");
+            say("%s: %d allocations live and %d files open after the flat binary load (expected its data only)\n", what,
+                kalloc_live(), host_open_files);
             return 1;
         }
         return 0;
@@ -343,38 +281,22 @@ static int run_case(int which)
     case NO_FALLBACK:
     {
         static struct process process;
-        fail_open = -EINVARG;
+        host_fail_open_at = 1;
+        host_open_error = -EINVARG;
         int res = process_load_data("0:/blank.elf", &process);
-        if (res >= 0 || binary_calls != 0)
-        {
-            say("%s: returned %d, flat binary loader called %d times\n", what, res, binary_calls);
-            return 1;
-        }
-        return kalloc_live() == 0 ? 0 : (say("%s: %d allocations left\n", what, kalloc_live()), 1);
+        return refused_for_good(what, res, -EIO);
     }
     case NO_FALLBACK_CLASS:
     {
         static struct process process;
-        content[EI_CLASS] = ELFCLASS64;
-        int res = process_load_data("0:/blank.elf", &process);
-        if (res != -EINVARG || binary_calls != 0)
-        {
-            say("%s: returned %d, flat binary loader called %d times\n", what, res, binary_calls);
-            return 1;
-        }
-        return kalloc_live() == 0 && !is_open ? 0 : (say("%s: %d allocations left\n", what, kalloc_live()), 1);
+        serve(class64, blank_size);
+        return refused_for_good(what, process_load_data("0:/blank.elf", &process), -EINVARG);
     }
     case NO_FALLBACK_SHORT:
     {
         static struct process process;
-        short_read = 1;
-        int res = process_load_data("0:/blank.elf", &process);
-        if (res != -EIO || binary_calls != 0)
-        {
-            say("%s: returned %d, flat binary loader called %d times\n", what, res, binary_calls);
-            return 1;
-        }
-        return kalloc_live() == 0 && !is_open ? 0 : (say("%s: %d allocations left\n", what, kalloc_live()), 1);
+        host_short_read_at = 1;
+        return refused_for_good(what, process_load_data("0:/blank.elf", &process), -EIO);
     }
     }
     return 1;

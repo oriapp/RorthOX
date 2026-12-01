@@ -81,6 +81,10 @@ void host_reset(void);
 // allocations and the open files.
 void host_file_size(uint32_t size);
 extern int host_short_read_at;
+// 1: the short read (host_short_read_at) copies all but the last byte first.
+extern int host_short_read_tail;
+// What the failing fopen (host_fail_open_at) returns (default -EIO).
+extern int host_open_error;
 extern int host_read_error;
 extern uint32_t host_read_bytes;
 

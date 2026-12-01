@@ -6,13 +6,15 @@
  * every byte of both and reads it back. Run it twice: the second run must see fresh initial
  * values and zeroes again.
  *
- * Usage: elftest.elf <tag>. Prints a "elftest <tag>: FAIL ..." line for each check that fails,
- * then "elftest <tag>: PASS data bss write" or "elftest <tag>: FAILED". Few lines, so the whole
- * test fits on the screen.
+ * Usage: elftest.elf <tag>. Reports three results on the debug log (tap.h): the initial data, the
+ * zeroed .bss and the written bytes reading back, then the plan; the status is 0 if all passed.
+ * It also prints a "elftest <tag>: FAIL ..." line for each check that fails, then
+ * "elftest <tag>: PASS data bss write" or "elftest <tag>: FAILED".
  */
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
+#include "tap.h"
 
 #define BSS_SIZE (3 * 4096 + 123)
 
@@ -76,6 +78,7 @@ int main(int argc, char **argv)
         say(tag, "FAIL data differs at item ", bad);
         failed = 1;
     }
+    tap_ok(bad < 0, "the initial .data values");
 
     bad = -1;
     for (int i = 0; i < BSS_SIZE; i++)
@@ -95,6 +98,7 @@ int main(int argc, char **argv)
         say(tag, "FAIL bss not zero at byte ", bad);
         failed = 1;
     }
+    tap_ok(bad < 0, "a zeroed .bss");
 
     for (int i = 0; i < BSS_SIZE; i++)
     {
@@ -130,7 +134,8 @@ int main(int argc, char **argv)
         say(tag, "FAIL write did not read back at ", bad);
         failed = 1;
     }
+    tap_ok(bad < 0, "every byte written reads back");
 
     say(tag, failed ? "FAILED" : "PASS data bss write", -1);
-    return failed;
+    return tap_done();
 }
