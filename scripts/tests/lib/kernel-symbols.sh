@@ -19,25 +19,28 @@
 # Returns 1 if something is missing (a cross tool, a symbol or the struct fields) or the check fails;
 # a missing cross tool is named in an error message.
 #
+# kernel_link_symbols <outdir> [<name>...] does the link and the check only and sets the SYM_*
+# addresses: a test that reads just a few of them (sleep-idle: IRQ_ON_AND_PAUSE and kernel_chunk)
+# needs nothing else to exist. Every <name> given (statics too) must be in the relinked kernel and,
+# if the map has it, at the same address (on top of the check of every global in the map).
+# Returns 0 if the link is sound, 1 if a check failed, 2 if a cross tool or the link is missing.
+#
 # Only the host uses these: sleep.sh, sleep-idle.sh and guest-state.sh read jiffies, the task list
 # and struct task through the QEMU monitor and gdbstub while the VM is stopped. The user programs
 # they run get no
 # kernel address and never read kernel memory (they time themselves with the tick syscall).
-kernel_symbols() {
-    local out="$1" elf="$1/kernel.elf" fix="$1/task-offsets" map=build/kernel.map linked=ok
+kernel_link_symbols() {
+    local out="$1" elf="$1/kernel.elf" map=build/kernel.map linked=ok
+    shift
     SYM_TICKS='' SYM_CURRENT_TASK='' SYM_TASK_HEAD='' SYM_PAUSE='' SYM_KERNEL_CHUNK=''
-    TASK_REGISTERS_OFFSET='' TASK_STATE_OFFSET='' TASK_WAKE_OFFSET='' TASK_NEXT_OFFSET=''
-    TASK_PROCESS_OFFSET='' TASK_DIRECTORY_OFFSET='' PROCESS_FILENAME_OFFSET=''
     SYM_TASK_TAIL='' SYM_CURRENT_PROCESS='' SYM_PROCESSES='' SYM_ISR80H_HANDLER=''
-    TASK_PREV_OFFSET='' TASK_ID_OFFSET='' PROCESS_ID_OFFSET='' PROCESS_TASK_OFFSET='' FRAME_CS_OFFSET=''
-    MAX_PROCESSES=''
     local tool
     for tool in i686-elf-ld i686-elf-nm i686-elf-objcopy i686-elf-gcc; do
         command -v "$tool" > /dev/null ||
-            { echo "  ERROR: $tool not found in PATH: the kernel symbols need the cross toolchain" >&2; return 1; }
+            { echo "  ERROR: $tool not found in PATH: the kernel symbols need the cross toolchain" >&2; return 2; }
     done
     i686-elf-ld -L build/config -T kernel/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$elf" ||
-        { echo "  ERROR: i686-elf-ld could not link build/kernelfull.o for the kernel symbols" >&2; return 1; }
+        { echo "  ERROR: i686-elf-ld could not link build/kernelfull.o for the kernel symbols" >&2; return 2; }
     i686-elf-nm "$elf" > "$out/kernel-nm.txt"
     sym() { awk -v n="$1" '$3 == n { print $1; exit }' "$out/kernel-nm.txt"; }
     SYM_TICKS=$(sym jiffies)
@@ -69,9 +72,13 @@ kernel_symbols() {
             echo "$bad" | head -n 10 | sed 's/^/    /'
             linked=bad
         fi
-        for s in current_task task_head task_tail current_process isr80h_handler IRQ_ON_AND_PAUSE; do
-            grep -qx "ok $s" "$out/map-check.txt" ||
-                { echo "  ERROR: $s is not at the same address in $map and the relinked kernel"; linked=bad; }
+        # A name asked for must be in the relinked kernel (statics too) and, if the map has it, at the same address.
+        for s in "$@"; do
+            if ! awk -v n="$s" '$3 == n { found = 1 } END { exit !found }' "$out/kernel-nm.txt"; then
+                echo "  ERROR: $s is not in the relinked kernel"; linked=bad
+            elif grep -qE "^(missing|mismatch) $s " "$out/map-check.txt"; then
+                echo "  ERROR: $s is not at the same address in $map and the relinked kernel"; linked=bad
+            fi
         done
         echo "  $checked globals from $map match the relinked kernel"
     else
@@ -84,6 +91,18 @@ kernel_symbols() {
         echo "  ERROR: the relinked kernel image differs from bin/kernel.bin"; linked=bad
     fi
 
+    [ "$linked" = ok ]
+}
+
+kernel_symbols() {
+    local out="$1" fix="$1/task-offsets" linked=ok rc=0
+    TASK_REGISTERS_OFFSET='' TASK_STATE_OFFSET='' TASK_WAKE_OFFSET='' TASK_NEXT_OFFSET=''
+    TASK_PROCESS_OFFSET='' TASK_DIRECTORY_OFFSET='' PROCESS_FILENAME_OFFSET=''
+    TASK_PREV_OFFSET='' TASK_ID_OFFSET='' PROCESS_ID_OFFSET='' PROCESS_TASK_OFFSET='' FRAME_CS_OFFSET=''
+    MAX_PROCESSES=''
+    kernel_link_symbols "$out" current_task task_head task_tail current_process isr80h_handler IRQ_ON_AND_PAUSE || rc=$?
+    [ "$rc" -ne 2 ] || return 1
+    [ "$rc" -eq 0 ] || linked=bad
     # The offsets as the sizes of arrays, compiled with the kernel's own headers.
     cat > "$fix.c" << 'EOF'
 #include "task/task.h"
@@ -152,5 +171,20 @@ kernel_symbols_or_stop() {
     fi
     echo "missing" > "$1/symbols.txt"
     echo "$2: setup failed: no kernel symbols for the debugger, QEMU not started" >&2
+    return 1
+}
+
+# kernel_link_or_stop <outdir> <test> [<name>...]: kernel_link_symbols only (the SYM_* addresses, no
+# struct offsets), then <outdir>/symbols.txt "found" or "missing", like kernel_symbols_or_stop. For a test that
+# reads just a few symbols, so that a rename of one it doesn't use cannot stop it at setup.
+kernel_link_or_stop() {
+    local out="$1" test="$2"
+    shift 2
+    if kernel_link_symbols "$out" "$@"; then
+        echo "found" > "$out/symbols.txt"
+        return 0
+    fi
+    echo "missing" > "$out/symbols.txt"
+    echo "$test: setup failed: no kernel symbols for the debugger, QEMU not started" >&2
     return 1
 }

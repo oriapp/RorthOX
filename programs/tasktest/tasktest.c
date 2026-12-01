@@ -6,20 +6,25 @@
  * (shell, parent, child). The child waits for a key before it exits, so the script can check
  * that the parent is gone first. Afterwards the shell must still start programs.
  *
+ * The child reports on the debug log (tap.h): "# ready child", and once it has its key one result and
+ * its plan. The parent only exits (its "# end" and exit status show it). The screen lines stay as they were.
+ *
  * One line per print call: the shell runs alongside and may print between two calls.
- * No globals: the loader doesn't map .bss.
  */
 #include "rorthox.h"
 #include "string.h"
+#include "tap.h"
 
 int main(int argc, char **argv)
 {
     if (argc == 2 && strncmp(argv[1], "child", 6) == 0)
     {
         print("tasktest child: ready\n");
+        tap_ready("child");
         rorthox_getkeyblock();
         print("tasktest child: done\n");
-        return 0;
+        tap_ok(true, "the child got its key after the parent had ended");
+        return tap_done();
     }
 
     print("tasktest parent: start\n");

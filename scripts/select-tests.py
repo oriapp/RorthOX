@@ -49,7 +49,7 @@ DELEGATES = {
     'scripts/tests/exceptions.sh': ('tss-io',),
     'scripts/tests/kernel-exceptions.sh': ('test-isolation',),
     'scripts/tests/screen-waits.sh': ('test-isolation',),
-    'scripts/tests/task-list.sh': ('test-isolation',),
+    'scripts/tests/task-flags.sh': ('test-isolation',),
 }
 
 

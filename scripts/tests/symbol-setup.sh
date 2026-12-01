@@ -134,7 +134,7 @@ stopped() {
 }
 
 echo "symbol-setup: 1. no cross toolchain in PATH"
-for f in kernel_symbols_or_stop guest_state_setup heap_snapshot_setup; do
+for f in kernel_symbols_or_stop kernel_link_or_stop guest_state_setup heap_snapshot_setup; do
     setup "missing-$f" "$NO_CROSS" "$f"
     d="$OUT/missing-$f"
     expect "$f: returns 1" 'grep -qx "status=1" "$d/output.log"'
@@ -157,7 +157,7 @@ caller failing-link-caller "$OUT/bin:$PATH" guest-state
 stopped failing-link-caller "guest-state caller" "ERROR: i686-elf-ld could not link build/kernelfull.o"
 
 echo "symbol-setup: 3. the real toolchain"
-for f in kernel_symbols_or_stop guest_state_setup heap_snapshot_setup; do
+for f in kernel_symbols_or_stop kernel_link_or_stop guest_state_setup heap_snapshot_setup; do
     setup "found-$f" "$PATH" "$f"
     d="$OUT/found-$f"
     expect "$f: returns 0, symbols.txt says found" 'grep -qx "status=0" "$d/output.log" && grep -qx found "$d/symbols.txt"'

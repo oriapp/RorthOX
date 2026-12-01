@@ -6,7 +6,7 @@
 #
 # 1. Two runners at once, each with the same test: smoke (QEMU locks the disk it writes, so both
 #    must boot copies; runner a also names smoke twice), screen-waits (it stops only its own
-#    leftover processes) and task-list (a gdbstub socket each). All pass, each in its own directory.
+#    leftover processes) and task-flags (a gdbstub socket each). All pass, each in its own directory.
 # 2. TERM to kernel-exceptions right after its QEMU starts, and while its debugger is attached: no
 #    process of that run is left (QEMU and the debugger have its TMPDIR in their command line), and
 #    its TMPDIR is empty again (gdb socket directory, monitor pipe directory).
@@ -64,7 +64,7 @@ pair() {
 
 pair scripts/smoke.sh scripts/smoke.sh
 pair scripts/tests/screen-waits.sh
-pair scripts/tests/task-list.sh
+pair scripts/tests/task-flags.sh
 
 # The kernel's own line in each smoke boot, and QEMU's complaint if two of them shared a disk.
 for d in "$roots"/smoke-a/runs/run.*/001-smoke "$roots"/smoke-a/runs/run.*/002-smoke "$roots"/smoke-b/runs/run.*/001-smoke; do
@@ -129,7 +129,7 @@ check "smoke: runner b passed"                       "$OUT/smoke-b.log"         
 check "smoke: three boots in three directories"      "$OUT/smoke-boots.txt"         "boot=0" absent
 check "smoke: no disk lock clash"                    "$OUT/smoke-locks.txt"         "lock" absent
 check "screen-waits: both runners passed"            "$OUT/screen-waits-status.txt" "a=0 b=0" line
-check "task-list: both runners passed"               "$OUT/task-list-status.txt"    "a=0 b=0" line
+check "task-flags: both runners passed"              "$OUT/task-flags-status.txt"   "a=0 b=0" line
 check "runners removed their temporary directories"  "$OUT/runner-tmp.txt"          "rx." absent
 for name in qemu debugger; do
     r="$OUT/term-$name.txt"

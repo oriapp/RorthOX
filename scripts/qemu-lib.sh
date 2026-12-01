@@ -34,7 +34,8 @@
 #   start_program <command>       the first half of run_program, for a program that waits for keys: type <command>
 #                                 and note where its log lines start (track_program <name> only notes it, for
 #                                 a command typed key by key)
-#   end_program [secs]            the second half: wait for the "# end" of the program start_program started
+#   end_program [secs] [n]       the second half: wait for the n-th "# end" (default 1) of the program start_program started
+#   run_log                       refresh Q_RUN_LOG (the log since start_program) without waiting
 #   wait_ready <who> <n> [secs]   until <who> has written its n-th "# ready <who>" (it waits for keys from then on)
 #                                 and the shell has printed its prompt after start_program. Read the screen
 #                                 only after that: until then the prompt can land inside the program's output
@@ -292,16 +293,22 @@ track_program() {
     Q_START=$(wc -l < "$Q_LOG")
 }
 
-# end_program [seconds]: the program's next "# end" line. Q_STATUS gets its exit status and Q_RUN_LOG the log lines
+# end_program [seconds] [n]: the program's n-th "# end" line since start_program (default 1; a program that starts
+# another copy of itself ends more than once). Q_STATUS gets the last exit status and Q_RUN_LOG the log lines
 # since start_program.
 end_program() {
     local rc=0
-    wait_log "$Q_END_ERE" "${1:-60}" $((Q_ENDS + 1)) || rc=1
-    Q_RUN_LOG="$Q_OUT/run.log"
-    tail -n +$((Q_START + 1)) "$Q_LOG" > "$Q_RUN_LOG"
+    wait_log "$Q_END_ERE" "${1:-60}" $((Q_ENDS + ${2:-1})) || rc=1
+    run_log
     Q_STATUS=
     if [ $rc -eq 0 ]; then Q_STATUS=$(program_status "$Q_PROGRAM" "$Q_RUN_LOG") || Q_STATUS=; fi
     return $rc
+}
+
+# run_log: Q_RUN_LOG = the log lines since start_program, as they are now.
+run_log() {
+    Q_RUN_LOG="$Q_OUT/run.log"
+    tail -n +$((Q_START + 1)) "$Q_LOG" > "$Q_RUN_LOG"
 }
 
 # wait_ready <who> <n> [seconds]: <who>'s n-th "# ready <who>", and the shell's prompt after start_program.

@@ -10,14 +10,15 @@
 #    breakpoint on its iretd each time and checks the frame it built: EFLAGS = (saved & 0x00250dd5) | 0x202, and the
 #    other fields and registers from the saved state. Then it rewinds and lets the boot go on.
 # 2. In the shell, flagtest.elf (flagstest.elf copied under an 8.3 name: the FAT16 driver has no
-#    long names) prints "flagstest: armed" and waits for a key, then spins until task_flags.py
+#    long names) writes "# ready flagstest" and waits for a key, then spins until task_flags.py
 #    entry, attached after the key, releases it. It then sets CF PF AF ZF SF DF OF AC ID to four
 #    patterns and waits for a real timer tick (save, switch to the shell, come back through
 #    task_return; it spins with GS set to the null selector until the kernel's way back to ring 3
-#    loads GS again), does the same around a syscall, and prints "flagstest: PASS" if every flag
-#    came back. Meanwhile task_flags.py breaks at interrupt_handler and isr80h_handler and checks
+#    loads GS again), does the same around a syscall, and reports on the debug log (one result per
+#    pattern and path) whether every flag came back. Meanwhile task_flags.py breaks at interrupt_handler and isr80h_handler and checks
 #    that DF is clear on entry to C while the interrupted user code had DF set, and at
 #    task_return to check that each of the four timer waits really came back through it.
+#    The program must end with status 0 and the shell must start a program afterwards.
 #
 # Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell), STEP_TIMEOUT=60 (each step after)
 
@@ -54,10 +55,10 @@ sed 's/^/  /' "$OUT/frame.log"
 echo "exit=$frame_status" > "$OUT/frame-status.txt"
 
 entry_status="not run"
-if [ "$frame_status" -eq 0 ] && wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+if [ "$frame_status" -eq 0 ] && wait_shell "$BOOT_TIMEOUT"; then
     echo "task-flags: flagtest.elf"
-    type_line "flagtest.elf"
-    if wait_screen "flagstest: armed" "$STEP_TIMEOUT"; then
+    start_program "flagtest.elf"
+    if wait_ready flagstest 1 "$STEP_TIMEOUT"; then
         # QEMU drops key presses while a debugger has the guest stopped, so the key goes in first.
         # The screen dump after it is a monitor round trip: once it is back, the key is in.
         qemu_cmd "sendkey g"
@@ -65,11 +66,14 @@ if [ "$frame_status" -eq 0 ] && wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}
         if python3 -B scripts/tests/lib/task_flags.py entry "$SOCK" build/kernel.map "$OUT/entry-result.txt" \
             "$PROGRAM" > "$OUT/entry.log" 2>&1; then entry_status=0; else entry_status=$?; fi
         sed 's/^/  /' "$OUT/entry.log"
-        # The only program in this boot: its result, then its end (the prompt may land in front).
-        wait_screen_lines "$STEP_TIMEOUT" "regex:(> )?flagstest: (PASS|FAIL)" "prompt:Process was terminated" || true
+        end_program "$STEP_TIMEOUT" || true
+        cp "$Q_RUN_LOG" "$OUT/flagtest.log" 2> /dev/null || true
+        flagtest_status=$Q_STATUS
+        run_program "blank.elf" "$STEP_TIMEOUT" || true
     fi
 fi
 echo "exit=$entry_status" > "$OUT/entry-status.txt"
+after_status=${Q_STATUS:-}
 qemu_stop || true
 rm -rf "$GDB_DIR"
 
@@ -87,11 +91,6 @@ check "iret EFLAGS = (saved & 0x00250dd5) | 0x202"         "$f" "PASS frame_flag
 check "iret EIP/CS/ESP/SS from the saved registers"        "$f" "PASS frame_fields" line
 check "general registers from the saved registers"         "$f" "PASS frame_registers" line
 check "DS/ES/FS/GS loaded with the saved SS"               "$f" "PASS frame_segments" line
-check "shell started after the frame checks"               "$OUT/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "flagstest started and waited for its key"           "$OUT/screen.txt" "flagstest: armed"
-check "flags kept across the timer path and a syscall"     "$OUT/screen.txt" "flagstest: PASS"
-check "flagstest found no wrong flags"                     "$OUT/screen.txt" "flagstest: FAIL" absent
-check "flagstest exited"                                   "$OUT/screen.txt" "Process was terminated"
 check "entry session finished without errors"             "$OUT/entry-status.txt" "exit=0" line
 check "flagstest got its key and waited for the debugger"  "$e" "PASS gate_reached" line
 check "timer vector entered from ring 3 with DF set"       "$e" "PASS timer_entry_seen" line
@@ -99,6 +98,9 @@ check "DF clear on entry to interrupt_handler"             "$e" "PASS timer_entr
 check "every timer pattern came back through task_return"  "$e" "PASS timer_return_every_pattern" line
 check "syscall entered from ring 3 with DF set"            "$e" "PASS syscall_entry_seen" line
 check "DF clear on entry to isr80h_handler"                "$e" "PASS syscall_entry_df_clear" line
-check "no kernel panic (debugcon)"                         "$OUT/debugcon.log" "PANIC" absent
+tap_check "flags kept across the timer path and a syscall, every pattern" "$OUT/flagtest.log"
+check_that "flagstest ended with status 0" test "${flagtest_status:-}" = 0
+check_that "the shell started a program afterwards (status 0)" test "$after_status" = 0
+check "no kernel panic (debug log)"                        "$Q_LOG" "$Q_PANIC" absent
 check "bin/os.bin not changed by the test"                 "$OUT/image.txt" "unchanged" line
 finish task-flags

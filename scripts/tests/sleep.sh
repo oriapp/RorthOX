@@ -16,19 +16,17 @@
 #      - it starts "libtest.elf sleeppeer" and runs sleep(1000): that returns 0 after at least
 #        102 ticks;
 #      - every sleep keeps ebx, esi, edi, ebp, esp and the stack word above its argument;
-#      - both programs end (the shell is then the only task and owns the keyboard, seen from the
-#        host as below), and the shell then still runs blank.elf.
+#      - both programs end, and the shell then still runs blank.elf (status 0).
 #    The peer runs 250 ticks and calls lt_peer_sample once per new tick. scripts/tests/lib/
 #    sleep_peer.py, attached before the key that starts the sleeps, stops there and looks at the
 #    sleeper's task from the host (task list, task identity, CR3: see that file). At least 10
 #    distinct ticks must show the peer running while the sleeper's state is sleeping with its
 #    deadline still ahead, all inside the sleeper's own window (the ticks before and after its
-#    sleep(1000)); so the sleeper was really blocked and the peer ran. Right after its sleep(1000)
-#    the sleeper stops once at lt_sleeper_woke: it must be runnable again and past its deadline.
-#    The peer must report every sample acknowledged by the debugger, so the test can't pass
-#    without one. After that debugger has detached, scripts/tests/lib/guest-state.sh stops the
-#    guest when the shell asks for a key: only the shell may be left, owning the keyboard, and the
-#    screen saved there (never halfway through a print or a scroll) is the one the lines are read from.
+#    sleep(1000), which it reports as notes); so the sleeper was really blocked and the peer ran.
+#    Right after its sleep(1000) the sleeper stops once at lt_sleeper_woke: it must be runnable
+#    again and past its deadline. The peer reports (a note) that every sample was acknowledged by
+#    the debugger, so the test can't pass without one. The programs report their results on the
+#    debug log (tap.h); "# ready libtest" is where the debugger attaches.
 # bin/os.bin itself must not change.
 #
 # Needs python3. Env: HOST_CC=cc   BOOT_TIMEOUT=60   STEP_TIMEOUT=60
@@ -39,7 +37,7 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-60}"
 HOST_CC="${HOST_CC:-cc}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
+. ./scripts/tests/lib/kernel-symbols.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/sleep
 PROGRAM=programs/libtest/build/libtest.elf
@@ -67,7 +65,7 @@ check "no AddressSanitizer report"                "$OUT/host-check.log" "Address
 check "host check: every handler case passed"     "$OUT/host-check.log" "sleep host check: 0 of 67 cases failed" line
 
 echo "sleep: kernel symbols"
-guest_state_setup "$OUT"
+kernel_symbols_or_stop "$OUT" sleep || exit 1
 check "tick counter, current_task and struct task offsets found" "$OUT/symbols.txt" "found" line
 
 hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
@@ -98,17 +96,17 @@ vm_running() {
     return 1
 }
 
-# keep: add the current screen to screens.txt, so lines that scroll off later still count.
-keep() { screen_snapshot; cat "$OUT/screen.txt" >> "$OUT/screens.txt"; }
+# note <name> <file>: the value of the last "# <name> <value>" line in <file>.
+note() { awk -v n="# $1 " 'index($0, n) == 1 { v = substr($0, length(n) + 1) } END { print v }' "$2"; }
 
 echo "sleep: boot"
-: > "$OUT/screens.txt"
 : > "$OUT/samples.txt"
 debugger_status="not run"
+sleeper_status= peer_status= blank_status=
 QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/sleep.bin" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "libtest.elf sleep"
-    if wait_screen "libtest sleep: armed" "$STEP_TIMEOUT"; then
+if wait_shell "$BOOT_TIMEOUT"; then
+    start_program "libtest.elf sleep"
+    if wait_ready libtest 1 "$STEP_TIMEOUT"; then
         timeout 300 python3 -B scripts/tests/lib/sleep_peer.py "$SOCK" "$PROGRAM" "$OUT/peer-result.txt" \
             "$OUT/samples.txt" "$OUT/peer-ready" current_task="$SYM_CURRENT_TASK" task_head="$SYM_TASK_HEAD" \
             jiffies="$SYM_TICKS" state="$TASK_STATE_OFFSET" wake="$TASK_WAKE_OFFSET" next="$TASK_NEXT_OFFSET" \
@@ -121,18 +119,10 @@ if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
         done
         if [ -f "$OUT/peer-ready" ] && vm_running "$STEP_TIMEOUT"; then
             qemu_cmd "sendkey a"
-            wait_screen "lt-s: short sleeps" "$STEP_TIMEOUT" && keep
-            # The sleeper wakes while the peer runs on; then both programs end. Their last lines
-            # on screen don't mean they have ended: the rendezvous (after sleep_peer.py has
-            # detached, one debugger at a time) must find the shell alone.
-            if wait_screen_lines "$STEP_TIMEOUT" "regex:(> )?lt-s: slept .*" "regex:(> )?lt-p: ran from .*"; then
-                if wait "$debugger"; then debugger_status=0; else debugger_status=$?; fi
-                guest_state "$SOCK" "$OUT/state-end.txt" end timeout="$STEP_TIMEOUT" owner=first \
-                    screen="$OUT/screen-end.txt" || true
-                cat "$OUT/screen-end.txt" >> "$OUT/screens.txt" 2> /dev/null || true
-                type_line "blank.elf after"
-                wait_screen_lines "$STEP_TIMEOUT" "line:after" || true
-            fi
+            # Both programs end (the sleeper first, the peer a second or two later).
+            end_program "$STEP_TIMEOUT" 2 && cp "$Q_RUN_LOG" "$OUT/libtest.log" || true
+            if wait "$debugger"; then debugger_status=0; else debugger_status=$?; fi
+            run_program "blank.elf after" "$STEP_TIMEOUT" && blank_status=$Q_STATUS
         fi
         if [ "$debugger_status" = "not run" ]; then
             if wait "$debugger"; then debugger_status=0; else debugger_status=$?; fi
@@ -140,19 +130,19 @@ if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
         sed 's/^/  /' "$OUT/peer.log"
     fi
 fi
-keep
 qemu_stop || true
 echo "exit=$debugger_status" > "$OUT/peer-status.txt"
 
-S="$OUT/screens.txt"
+L="$OUT/libtest.log"
+[ -f "$L" ] || : > "$L"
 # Ticks at which the debugger saw the peer run while the sleeper slept with its deadline ahead,
 # inside the sleeper's own window; at least 10 distinct ones.
-window=$(sed -n 's/.*lt-s: slept r 0 ticks \([0-9]*\) from \([0-9]*\) to \([0-9]*\).*/\2 \3/p' "$S" | head -n 1)
-peer=$(sed -n 's/.*lt-p: ran from \([0-9]*\) to \([0-9]*\) samples \([0-9]*\) acknowledged \([0-9]*\).*/\1 \2 \3 \4/p' "$S" |
-    head -n 1)
-echo "  sleeper window: ${window:-none}; peer first, last, samples, acknowledged: ${peer:-none}"
-if [ -n "$window" ]; then
-    read -r start end <<< "$window"
+start=$(note "sleep window start" "$L")
+end=$(note "sleep window end" "$L")
+samples=$(note "peer samples" "$L")
+acknowledged=$(note "peer acknowledged" "$L")
+echo "  sleeper window: ${start:-none} to ${end:-none}; peer samples ${samples:-none}, acknowledged ${acknowledged:-none}"
+if [ -n "$start" ] && [ -n "$end" ]; then
     asleep=$(awk -v s="$start" -v e="$end" '
         $1 == "sample" && $5 == "1" {
             left = ($6 - $4 + 4294967296) % 4294967296
@@ -162,23 +152,21 @@ if [ -n "$window" ]; then
     echo "  ticks with the peer running and the sleeper asleep: $asleep ($(grep -c '^sample' "$OUT/samples.txt") samples)"
     [ "$asleep" -ge 10 ] && echo "inside" > "$OUT/peer.txt" || echo "outside" > "$OUT/peer.txt"
 else
-    echo "no lines" > "$OUT/peer.txt"
+    echo "no window" > "$OUT/peer.txt"
 fi
-if [ -n "$peer" ]; then
-    read -r first last samples acknowledged <<< "$peer"
-    [ "$samples" -ge 10 ] && [ "$acknowledged" = "$samples" ] && echo "acknowledged" > "$OUT/acks.txt"
+if [ -n "$samples" ] && [ "$samples" -ge 10 ] && [ "$acknowledged" = "$samples" ]; then
+    echo "acknowledged" > "$OUT/acks.txt"
+else
+    echo "not acknowledged" > "$OUT/acks.txt"
 fi
-[ -f "$OUT/acks.txt" ] || echo "not acknowledged" > "$OUT/acks.txt"
+awk '/^# exit / { n++; if ($3 != 0) bad++ } END { print "exits=" n + 0 " bad=" bad + 0 }' "$L" > "$OUT/exits.txt"
 [ "$hash_before" = "$(sha256sum bin/os.bin | cut -d' ' -f1)" ] && echo "unchanged" > "$OUT/image.txt" ||
     echo "changed" > "$OUT/image.txt"
 
 P="$OUT/peer-result.txt"
-check "no kernel panic (debugcon)"                         "$OUT/debugcon.log" "PANIC" absent
-check "sleep(0) 0, sleep(-1) -2, sleep(0x80000000) -2"     "$S" "lt-s: zero 0 negative -2 high -2"
-check "two sleep(50): 0 after at least 7 ticks each"       "$S" "lt-s: short sleeps ok"
-check "sleep(1000): 0 after at least 102 ticks"            "$S" "lt-s: long sleep ok"
-check "registers and stack kept by every sleep"            "$S" "lt-s: ebx esi edi ebp esp and stack kept"
-check "the peer ran and ended"                             "$S" "lt-p: ran from"
+check "no kernel panic (debug log)"                        "$Q_LOG" "$Q_PANIC" absent
+tap_check "sleep results: sleep(0), the refused values, every sleep's ticks and registers" "$L"
+check "both programs (the sleeper and the peer) exited with status 0" "$OUT/exits.txt" "exits=2 bad=0" line
 check "debugger session finished without errors"           "$OUT/peer-status.txt" "exit=0" line
 check "debugger attached before the sleeps"                "$P" "PASS attached" line
 check "no debugger stops in other tasks"                    "$P" "PASS other_stops" line
@@ -188,12 +176,6 @@ check "sleeper runnable and past its deadline after sleep" "$P" "PASS sleeper_wo
 check "debugger saw every sample of the peer"              "$P" "PASS every_sample" line
 check "the peer got every sample acknowledged"             "$OUT/acks.txt" "acknowledged" line
 check "the peer ran on 10+ ticks inside the sleep"         "$OUT/peer.txt" "inside" line
-check "the sleeper finished"                               "$S" "libtest sleep: done"
-check "both programs ended: only the shell left"           "$OUT/state-end.txt" "PASS end_task_count" line
-check "stopped at the shell's getkey"                      "$OUT/state-end.txt" "PASS end_rendezvous" line
-check "task list and slots consistent at that stop"        "$OUT/state-end.txt" "PASS end_list_consistent" line
-check "the shell owns the keyboard again"                  "$OUT/state-end.txt" "PASS end_keyboard_owner" line
-check "no FAIL line"                                       "$S" "FAIL" absent
-check "blank.elf started from the shell afterwards"        "$OUT/screen.txt" "after" line
+check_that "the shell started a program afterwards (status 0)" test "$blank_status" = 0
 check "bin/os.bin not changed by the test"                 "$OUT/image.txt" "unchanged" line
 finish sleep

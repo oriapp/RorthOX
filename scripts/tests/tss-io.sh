@@ -15,8 +15,8 @@
 #   inffff  "in al, dx" with dx = 0xffff
 # Each checks the #GP stub with error 0 and the saved ring-3 CS, the faulting instruction
 # (e4 80 / e6 80 / e4 21 / e6 20 / ec, and dx = 0xffff), interrupt_handler's frame,
-# process_terminate on the faulting process, "faulttest: survived" never shown, blank.elf from
-# the same shell afterwards, task list, heap, and no panic.
+# process_terminate on the faulting process, one "# fault 13" and no failed result on the debug log,
+# blank.elf from the same shell afterwards, the heap, and no panic.
 #
 # Env: as exceptions.sh
 

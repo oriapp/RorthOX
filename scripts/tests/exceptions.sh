@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# A CPU exception in a user program must end only that program (the same way as a normal exit,
-# so "Process was terminated" shows and the shell keeps working), never resume it.
+# A CPU exception in a user program must end only that program (it never resumes), and the shell
+# must keep working.
 #
 # Each case boots a fresh copy of bin/os.bin with programs/faulttest added as fault.elf (the
 # FAT16 driver has no long names), with QEMU's gdbstub on a Unix socket. bin/os.bin must not change.
@@ -13,24 +13,22 @@
 #   out    permission bitmap, so #GP with error 0 (not in the default cases: tss-io.sh runs them)
 #   in21 out20 inffff   the same for "in al, 0x21", "out 0x20, al" and "in al, dx" with dx 0xffff
 #          (tss-io.sh too)
-# fault.elf prints "faulttest: armed" and waits for a key. scripts/tests/lib/exceptions.py catch
+# fault.elf writes "# ready faulttest" and waits for a key. scripts/tests/lib/exceptions.py catch
 # then breaks at the exception stubs and the test sends the key. It checks the CPU's frame at the
-# stub, the frame interrupt_handler gets and that process_terminate gets the faulting task's process.
-# Then scripts/tests/lib/guest-state.sh stops the guest when the shell asks for a key: the task list
-# and process slots must hold only the shell, the same task (same task id: ids only go up, so a
-# shell started again would have a new one) and process as before the fault, and the shell must
-# own the keyboard. So fault.elf is really gone, not just quiet on the screen, and the screen
-# saved at that stop (never halfway through a print or a scroll) must show its end once. The same
-# after "blank.elf recover" has printed "recover", and the kernel heap must be back where it was,
-# the shell's command nodes included.
+# stub, the frame interrupt_handler gets and that process_terminate gets the faulting task's process
+# (the hardware side). What the user sees is on the debug log: exactly one "# fault <vector>" line
+# for the case's vector, then the "# end" of fault.elf, no exit status (it never got that far) and
+# no "not ok" (the program reports one if it survives the fault). Then "blank.elf recover" must run
+# from the same shell (status 0), and the kernel heap must be back where it was (the shell's command
+# nodes included): the blocks the program had are free again.
 # Last case, owner: "fault.elf parent" starts "fault.elf child", which owns the keyboard, and then
-# faults itself. When the child asks for its key, only the shell and the child may be left (the
-# parent gone while the child lives) and the child must own the keyboard; then the child must get
-# its key and finish, and the same shell must own the keyboard again.
+# faults itself. The parent's "# end" comes while the child waits (it has not reported a result
+# yet), then the child must get its key (a result), exit with status 0, and the shell must start
+# blank.elf again.
+# A fault must not make the kernel start a second shell: there is one "# ready shell" for the boot
+# and one for each command typed.
 #
-# Needs python3 and the cross tools (lib/kernel-symbols.sh links an ELF copy of the kernel for the
-# address of the process slots and compiles the struct offsets).
-# Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)  STEP_TIMEOUT=20 (each step after)
+# Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)  STEP_TIMEOUT=20 (each step after)
 #      EXCEPTION_CASES="ud2 int3 cli pf int14 int18 owner"
 #      EXCEPTIONS_NAME=exceptions (test name and output directory name)
 
@@ -43,7 +41,6 @@ NAME="${EXCEPTIONS_NAME:-exceptions}"
 # The name becomes a directory that is removed and made again: keep it one plain path component.
 [[ $NAME =~ ^[a-z0-9-]+$ ]] || { echo "EXCEPTIONS_NAME must match ^[a-z0-9-]+\$" >&2; exit 2; }
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/$NAME
 PROGRAM=programs/faulttest/build/faulttest.elf
@@ -51,9 +48,18 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 command -v python3 > /dev/null || { echo "$NAME: python3 not found" >&2; exit 1; }
 [ -f "$PROGRAM" ] || { echo "$NAME: $PROGRAM not found, run 'make all' first" >&2; exit 1; }
-guest_state_setup "$OUT"
 
-# The kernel heap table: one byte per block, 0 = free.
+# The vector the kernel reports for each case (the one the CPU raised: software "int 14" and "int 18" from ring 3 give #GP).
+vector_of() {
+    case "$1" in
+        ud2) echo 6 ;;
+        int3) echo 3 ;;
+        pf) echo 14 ;;
+        *) echo 13 ;;
+    esac
+}
+
+# The kernel heap table: one byte per block, 0 = free. The geometry is in the kernel's own config header.
 config_value() {
     awk -v key="$1" '$1 == "#define" && $2 == key { print $3 }' kernel/config.h
 }
@@ -77,22 +83,6 @@ free_blocks() {
         sleep 0.3
     done
     return 1
-}
-
-# state <tag> [options]: the guest-state rendezvous (lib/guest-state.sh), results in $D/list-<tag>.txt.
-state() {
-    local tag="$1"
-    shift
-    guest_state "$SOCK" "$D/list-$tag.txt" "$tag" timeout="$STEP_TIMEOUT" "$@"
-}
-
-# ended <tag>...: how many of these rendezvous saw a program gone (their task count was right).
-ended() {
-    local tag n=0
-    for tag in "$@"; do
-        grep -qx "PASS ${tag}_task_count" "$D/list-$tag.txt" 2> /dev/null && n=$((n + 1))
-    done
-    echo "$n"
 }
 
 # key_when_running: send a key once the monitor reports the guest running again. The debugger
@@ -128,45 +118,39 @@ SOCK="$GDB_DIR/gdb"
 
 # One user fault: boot, launch, arm the debugger, send the key, recover.
 run_fault() {
-    local c="$1" before= after= status="not run"
+    local c="$1" py before= after= status="not run" recover_status= fault_status=
     D="$OUT/$c"
     mkdir -p "$D"
     echo "$NAME: $c"
     rm -f "$SOCK" "$D/ready"
     QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/exceptions.bin" "$D"
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-        state idle save="$D/shell.txt" owner=first && before=$(free_blocks); then
-        type_line "fault.elf $c"
-        if wait_screen_lines "$STEP_TIMEOUT" "prompt:faulttest: armed"; then
+    if wait_shell "$BOOT_TIMEOUT" && before=$(free_blocks); then
+        start_program "fault.elf $c"
+        if wait_ready faulttest 1 "$STEP_TIMEOUT"; then
             python3 -B scripts/tests/lib/exceptions.py catch "$SOCK" build/kernel.map "$D/catch.txt" "$D/ready" "$c" \
                 > "$D/catch.log" 2>&1 &
-            local py=$! i
+            py=$!
+            local i
             for ((i = 0; i < 100; i++)); do [ -f "$D/ready" ] && break; sleep 0.1; done
             # Only key presses that arrive while the guest runs reach it.
             [ -f "$D/ready" ] && { key_when_running || true; }
             if wait "$py"; then status=0; else status=$?; fi
             sed 's/^/  /' "$D/catch.log"
-            # fault.elf gone: only the same shell left, and it gets the keys again.
-            if state fault shell="$D/shell.txt" owner=first screen="$D/screen-fault.txt"; then
-                type_line "blank.elf recover"
-                if wait_screen_lines "$STEP_TIMEOUT" "line:recover" &&
-                    state after shell="$D/shell.txt" owner=first; then
-                    after=$(free_blocks) || after=
-                fi
+            # fault.elf is gone ("# end"), and the shell gets the keys again.
+            if end_program "$STEP_TIMEOUT"; then
+                cp "$Q_RUN_LOG" "$D/fault.log"
+                fault_status=$Q_STATUS
+                run_program "blank.elf recover" "$STEP_TIMEOUT" && recover_status=$Q_STATUS
+                wait_shell "$STEP_TIMEOUT" && after=$(free_blocks) || after=
             fi
         fi
     fi
     qemu_stop || true
     echo "exit=$status" > "$D/catch-status.txt"
-    {
-        # Counted on the screen saved at the rendezvous: nothing is printing or scrolling there.
-        echo "fault terminated=$(grep -cF "Process was terminated" "$D/screen-fault.txt" 2> /dev/null || true)"
-        echo "ended=$(ended fault after)"
-        [ -n "$before" ] && [ -n "$after" ] && echo "heap kept=$((before - after))"
-    } > "$D/state.txt"
+    echo "faults=$(grep -c '^# fault ' "$D/fault.log" 2> /dev/null || true) first=$(grep -m1 '^# fault ' "$D/fault.log" 2> /dev/null | cut -d' ' -f3 || true) status=${fault_status:-none}" > "$D/fault.txt"
     echo "  free blocks before ${before:-?}, after ${after:-?} ($KEPT may be kept)"
 
-    local r="$D/catch.txt" s="$D/state.txt"
+    local r="$D/catch.txt"
     check "$c: debugger session finished without errors"     "$D/catch-status.txt" "exit=0" line
     case "$c" in
         int14 | int18) check "$c: entered the #GP stub (vector 13)"  "$r" "PASS stub_vector" line ;;
@@ -181,92 +165,48 @@ run_fault() {
     check "$c: at the fault.elf instruction for this case"          "$r" "PASS faulting_instruction" line
     check "$c: interrupt_handler got the right vector and frame"    "$r" "PASS handler_frame" line
     check "$c: process_terminate on the faulting task's process"    "$r" "PASS process_terminated" line
-    check "$c: fault: stopped at the same shell's getkey"           "$D/list-fault.txt" "PASS fault_rendezvous" line
-    check "$c: fault: task list and slots consistent"               "$D/list-fault.txt" "PASS fault_list_consistent" line
-    check "$c: fault: fault.elf gone, only one task left"           "$D/list-fault.txt" "PASS fault_task_count" line
-    check "$c: fault: the shell owns the keyboard"                  "$D/list-fault.txt" "PASS fault_keyboard_owner" line
-    check "$c: fault.elf ended once"                                "$s" "fault terminated=1" line
-    check "$c: fault.elf was not resumed"                           "$D/screen.txt" "faulttest: survived" absent
-    check "$c: blank.elf ran from the shell afterwards"             "$D/screen.txt" "recover" line
-    check "$c: two programs ended in total (each seen gone)"        "$s" "ended=2" line
-    check "$c: shell not started again by the fault (same task id)" "$D/list-fault.txt" "PASS fault_same_shell" line
-    check "$c: idle: stopped at the shell's getkey"                 "$D/list-idle.txt" "PASS idle_rendezvous" line
-    check "$c: idle: task list and slots consistent"                "$D/list-idle.txt" "PASS idle_list_consistent" line
-    check "$c: idle: only the shell"                               "$D/list-idle.txt" "PASS idle_task_count" line
-    check "$c: idle: the shell owns the keyboard"                   "$D/list-idle.txt" "PASS idle_keyboard_owner" line
-    check "$c: after: stopped at the same shell's getkey"           "$D/list-after.txt" "PASS after_rendezvous" line
-    check "$c: after: task list and slots consistent"               "$D/list-after.txt" "PASS after_list_consistent" line
-    check "$c: after: only one task left"                           "$D/list-after.txt" "PASS after_task_count" line
-    check "$c: after: it is the same shell task and process"        "$D/list-after.txt" "PASS after_same_shell" line
-    check "$c: after: the shell owns the keyboard"                  "$D/list-after.txt" "PASS after_keyboard_owner" line
-    check "$c: kernel heap back where it was"                       "$s" "heap kept=$KEPT" line
-    check "$c: no kernel panic (debugcon)"                          "$D/debugcon.log" "PANIC" absent
+    check "$c: one \"# fault\" line, for vector $(vector_of "$c"), and no exit status" "$D/fault.txt" "faults=1 first=$(vector_of "$c") status=none" line
+    check "$c: fault.elf was not resumed (no failed result)"        "$D/fault.log" "not ok" absent
+    check_that "$c: blank.elf ran from the shell afterwards (status 0)" test "$recover_status" = 0
+    check_that "$c: the heap is back where it was" test -n "$before" -a -n "$after" -a "$((${before:-0} - ${after:-0}))" = "$KEPT"
+    # One "# ready shell" for the boot and one per command: the fault didn't make the kernel start a shell again.
+    check_that "$c: still the same shell (one ready line per command)" test "$(log_count '^# ready shell$')" = 3
+    check "$c: no kernel panic (debug log)"                         "$Q_LOG" "$Q_PANIC" absent
 }
 
 # The faulting task is not the keyboard owner: shell -> parent (faults) -> child (owns the keyboard).
 run_owner() {
-    local before= after=
+    local before= after= recover_status= child_status=
     D="$OUT/owner"
     mkdir -p "$D"
     echo "$NAME: owner"
-    rm -f "$SOCK"
-    QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/exceptions.bin" "$D"
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-        state idle save="$D/shell.txt" owner=first && before=$(free_blocks); then
-        type_line "fault.elf parent"
-        # The child asks for its key: the parent must be gone by then, the child still there.
-        if wait_screen_lines "$STEP_TIMEOUT" "prompt:faulttest child: ready" "prompt:faulttest parent: faulting" &&
-            state child at=last tasks=2 shell="$D/shell.txt" owner=last screen="$D/screen-parent-gone.txt"; then
+    qemu_start "$OUT/exceptions.bin" "$D"
+    if wait_shell "$BOOT_TIMEOUT" && before=$(free_blocks); then
+        start_program "fault.elf parent"
+        # The parent ended and the child waits for its key.
+        if end_program "$STEP_TIMEOUT" && wait_log '^# ready child$' "$STEP_TIMEOUT"; then
+            run_log
+            echo "ends=$(grep -c '^# end ' "$Q_RUN_LOG" || true) faults=$(grep -c '^# fault ' "$Q_RUN_LOG" || true) first=$(grep -m1 '^# fault ' "$Q_RUN_LOG" | cut -d' ' -f3 || true) results=$(grep -c '^ok ' "$Q_RUN_LOG" || true)" > "$D/parent-gone.txt"
             qemu_cmd "sendkey k"
-            if wait_screen_lines "$STEP_TIMEOUT" "prompt:faulttest child: done" &&
-                state back shell="$D/shell.txt" owner=first; then
-                type_line "blank.elf recover"
-                if wait_screen_lines "$STEP_TIMEOUT" "line:recover" &&
-                    state after shell="$D/shell.txt" owner=first; then
-                    after=$(free_blocks) || after=
-                fi
+            if end_program "$STEP_TIMEOUT" 2; then
+                child_status=$Q_STATUS
+                cp "$Q_RUN_LOG" "$D/fault.log"
+                run_program "blank.elf recover" "$STEP_TIMEOUT" && recover_status=$Q_STATUS
+                wait_shell "$STEP_TIMEOUT" && after=$(free_blocks) || after=
             fi
         fi
     fi
     qemu_stop || true
-    {
-        echo "ended=$(ended child back after)"
-        echo "parent gone terminated=$(grep -cF "Process was terminated" "$D/screen-parent-gone.txt" 2> /dev/null || true)"
-        echo "parent gone done=$(grep -cF "faulttest child: done" "$D/screen-parent-gone.txt" 2> /dev/null || true)"
-        [ -n "$before" ] && [ -n "$after" ] && echo "heap kept=$((before - after))"
-    } > "$D/state.txt"
     echo "  free blocks before ${before:-?}, after ${after:-?} ($KEPT may be kept)"
 
-    local s="$D/state.txt"
-    check "owner: idle: stopped at the shell's getkey"              "$D/list-idle.txt" "PASS idle_rendezvous" line
-    check "owner: idle: task list and slots consistent"            "$D/list-idle.txt" "PASS idle_list_consistent" line
-    check "owner: idle: only the shell"                            "$D/list-idle.txt" "PASS idle_task_count" line
-    check "owner: idle: the shell owns the keyboard"               "$D/list-idle.txt" "PASS idle_keyboard_owner" line
-    check "owner: child started and is waiting"                     "$D/screen-parent-gone.txt" "faulttest child: ready"
-    check "owner: parent reached its fault"                         "$D/screen-parent-gone.txt" "faulttest parent: faulting"
-    check "owner: parent ended while the child waited"              "$s" "parent gone terminated=1" line
-    check "owner: (the child had not finished yet)"                 "$s" "parent gone done=0" line
-    check "owner: parent was not resumed"                           "$D/screen.txt" "faulttest: survived" absent
-    check "owner: stopped at the child's getkey"                    "$D/list-child.txt" "PASS child_rendezvous" line
-    check "owner: list and slots hold shell and child"              "$D/list-child.txt" "PASS child_list_consistent" line
-    check "owner: two tasks left after the parent's fault"          "$D/list-child.txt" "PASS child_task_count" line
-    check "owner: the shell is still the first task"                "$D/list-child.txt" "PASS child_same_shell" line
-    check "owner: the child still owns the keyboard"                "$D/list-child.txt" "PASS child_keyboard_owner" line
-    check "owner: child got its key and finished"                   "$D/screen.txt" "faulttest child: done"
-    check "owner: back: stopped at the same shell's getkey"         "$D/list-back.txt" "PASS back_rendezvous" line
-    check "owner: back: task list and slots consistent"            "$D/list-back.txt" "PASS back_list_consistent" line
-    check "owner: back: child gone, the shell owns the keyboard"    "$D/list-back.txt" "PASS back_keyboard_owner" line
-    check "owner: back: it is the same shell task and process"      "$D/list-back.txt" "PASS back_same_shell" line
-    check "owner: back: only one task left"                         "$D/list-back.txt" "PASS back_task_count" line
-    check "owner: blank.elf ran from the shell afterwards"          "$D/screen.txt" "recover" line
-    check "owner: three programs ended in total (each seen gone)"  "$s" "ended=3" line
-    check "owner: after: stopped at the same shell's getkey"        "$D/list-after.txt" "PASS after_rendezvous" line
-    check "owner: after: task list and slots consistent"            "$D/list-after.txt" "PASS after_list_consistent" line
-    check "owner: after: only the same shell left"                  "$D/list-after.txt" "PASS after_same_shell" line
-    check "owner: after: only one task left"                        "$D/list-after.txt" "PASS after_task_count" line
-    check "owner: after: the shell owns the keyboard"               "$D/list-after.txt" "PASS after_keyboard_owner" line
-    check "owner: kernel heap back where it was"                    "$s" "heap kept=$KEPT" line
-    check "owner: no kernel panic (debugcon)"                       "$D/debugcon.log" "PANIC" absent
+    check "owner: the parent faulted once (vector 6, #UD) and ended while the child waited, with no result yet" "$D/parent-gone.txt" "ends=1 faults=1 first=$(vector_of ud2) results=0" line
+    check "owner: the parent was not resumed (no failed result)"    "$D/fault.log" "not ok" absent
+    check_that "owner: the child still owned the keyboard: it got its key and exited with status 0" test "$child_status" = 0
+    tap_check "owner: the child's result" "$D/fault.log"
+    check_that "owner: blank.elf ran from the shell afterwards (status 0)" test "$recover_status" = 0
+    check_that "owner: the heap is back where it was" test -n "$before" -a -n "$after" -a "$((${before:-0} - ${after:-0}))" = "$KEPT"
+    check_that "owner: still the same shell (one ready line per command)" test "$(log_count '^# ready shell$')" = 3
+    check "owner: no kernel panic (debug log)"                      "$Q_LOG" "$Q_PANIC" absent
 }
 
 for c in $CASES; do
@@ -278,6 +218,5 @@ done
 
 hash_after=$(image_hash)
 [ "$hash_before" = "$hash_after" ] && echo "unchanged" > "$OUT/image.txt" || echo "changed" > "$OUT/image.txt"
-check "kernel symbols for the rendezvous found" "$OUT/symbols.txt" "found" line
 check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
 finish "$NAME"

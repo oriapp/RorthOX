@@ -46,6 +46,9 @@
  *     ticks <n> from <t0> to <t1>" and "lt-s: long sleep ok" for r 0 and n >= 102. Every sleep
  *     runs with the register and stack markers of printc; "lt-s: ebx esi edi ebp esp and stack
  *     kept". Ends with "libtest sleep: done" (or FAIL lines and "libtest sleep: FAIL").
+ *     The same facts are on the debug log (tap.h): "# ready libtest" before the key, one result per
+ *     sleep and one for the registers, the notes "# sleep window start/end <tick>" (the window the
+ *     peer's samples must fall in), the plan.
  *
  * libtest.elf sleeppeer
  *     Started by sleep. Runs for PEER_TICKS ticks (by the tick syscall), which spans the sleeper's
@@ -54,6 +57,7 @@
  *     the sleeper's task from the host, then acknowledges the sample by writing n into
  *     lt_peer_ack. At the end it calls lt_peer_done(samples) and prints "lt-p: ran from <first>
  *     to <last> samples <n> acknowledged <a>".
+ *     The notes "# peer samples <n>" and "# peer acknowledged <a>" say the same on the debug log.
  *
  * Started by the kernel as shell.elf (no arguments at all), for scripts/tests/sleep-idle.sh
  *     Prints "libtest idle: armed" and "lt-i: sleeping", sleeps 5000 ms as the only task (timed
@@ -62,10 +66,13 @@
  *     "lt-i: first sleep ok" (r 0, n >= 502, key 'k'). Then starts "libtest.elf idlechild",
  *     prints "lt-i: second sleeping", sleeps 3000 ms, "lt-i: second sleep ok" (n >= 302) and
  *     "libtest idle: done", and sleeps on forever (the last process must not exit).
+ *     On the debug log: "# ready libtest" before the first sleep, "# idle sleeping 2" before the second,
+ *     one result for each sleep, for the key and for the registers, and the plan.
  *
  * libtest.elf idlechild
  *     Prints "lt-ic: sleeping", sleeps 6000 ms, prints its result and ticks and
  *     "lt-ic: sleep ok" (r 0, n >= 602), and ends.
+ *     Debug log: "# idlechild sleeping 1" before the sleep, then a result for it, one for the registers, the plan.
  *
  * libtest.elf clock
  *     The tick syscall (19), for scripts/tests/clock.sh. Every rorthox_get_ticks() call runs with
@@ -401,6 +408,7 @@ static int sleeper(int argc, char **argv)
         return 1;
     }
     print("libtest sleep: armed\n");
+    tap_ready("libtest");
     rorthox_getkeyblock();
 
     int zero = sleep_checked(0);
@@ -415,6 +423,9 @@ static int sleeper(int argc, char **argv)
     add(line, "\n");
     print(line);
     failed |= zero != 0 || negative != -EINVARG || high != -EINVARG;
+    result_is("sleep", 0, zero, 0);
+    result_is("sleep", (unsigned int)-1, negative, -EINVARG);
+    result_is("sleep", 0x80000000u, high, -EINVARG);
 
     int r1, r2;
     unsigned int t1 = timed_sleep(50, &r1);
@@ -430,6 +441,8 @@ static int sleeper(int argc, char **argv)
     int ok = r1 == 0 && r2 == 0 && t1 >= least_ticks(50) && t2 >= least_ticks(50);
     print(ok ? "lt-s: short sleeps ok\n" : "lt-s: FAIL short sleeps\n");
     failed |= !ok;
+    tap_ok(r1 == 0 && t1 >= least_ticks(50), "sleep(50) returned 0 after the least ticks, first time");
+    tap_ok(r2 == 0 && t2 >= least_ticks(50), "sleep(50) returned 0 after the least ticks, second time");
 
     // The peer runs while this task sleeps; sleep.sh watches both from the host.
     rorthox_system_run("libtest.elf sleeppeer");
@@ -452,6 +465,10 @@ static int sleeper(int argc, char **argv)
     ok = r == 0 && end - start >= least_ticks(1000);
     print(ok ? "lt-s: long sleep ok\n" : "lt-s: FAIL long sleep\n");
     failed |= !ok;
+    tap_ok(ok, "sleep(1000) returned 0 after the least ticks");
+    // sleep.sh counts the peer's samples that fall inside this window.
+    tap_note("sleep window start", (int)start);
+    tap_note("sleep window end", (int)end);
 
     if (registers_changed)
     {
@@ -463,7 +480,8 @@ static int sleeper(int argc, char **argv)
         print("lt-s: ebx esi edi ebp esp and stack kept\n");
     }
     print(failed ? "libtest sleep: FAIL\n" : "libtest sleep: done\n");
-    return failed;
+    registers_kept();
+    return tap_done() | failed;
 }
 
 // libtest.elf sleeppeer: started by the sleeper, see the top of the file. Long enough to span
@@ -510,6 +528,9 @@ static int sleep_peer(int argc, char **argv)
         acknowledged += lt_peer_ack == samples;
     }
     lt_peer_done(samples);
+    // Notes, not results: the sleeper writes its results while this program runs on.
+    tap_note("peer samples", (int)samples);
+    tap_note("peer acknowledged", (int)acknowledged);
     strcpy(line, "lt-p: ran from");
     add_int(line, first);
     add(line, " to");
@@ -532,6 +553,7 @@ static int idle_boot(void)
 
     // Alone: the kernel halts until the deadline. A key typed meanwhile waits in the queue.
     print("lt-i: sleeping\n");
+    tap_ready("libtest");
     int r;
     unsigned int t = timed_sleep(5000, &r);
     int key = rorthox_getkey();
@@ -546,10 +568,13 @@ static int idle_boot(void)
     int ok = r == 0 && t >= least_ticks(5000) && key == 'k';
     print(ok ? "lt-i: first sleep ok\n" : "lt-i: FAIL first sleep\n");
     failed |= !ok;
+    tap_ok(r == 0 && t >= least_ticks(5000), "the first sleep, alone, returned 0 after the least ticks");
+    tap_ok(key == 'k', "the key typed during the sleep was read after it");
 
     // With a child that sleeps longer: both asleep, this one wakes first.
     rorthox_system_run("libtest.elf idlechild");
     print("lt-i: second sleeping\n");
+    tap_note("idle sleeping", 2);
     t = timed_sleep(3000, &r);
     strcpy(line, "lt-i: second woke r");
     add_int(line, r);
@@ -560,12 +585,15 @@ static int idle_boot(void)
     ok = r == 0 && t >= least_ticks(3000);
     print(ok ? "lt-i: second sleep ok\n" : "lt-i: FAIL second sleep\n");
     failed |= !ok;
+    tap_ok(r == 0 && t >= least_ticks(3000), "the second sleep, with the child asleep too, returned 0 after the least ticks");
     if (registers_changed)
     {
         fail("idle", "registers changed, mask", registers_changed, registers_changed, 0);
         failed = 1;
     }
+    registers_kept();
     print(failed ? "libtest idle: FAIL\n" : "libtest idle: done\n");
+    tap_done();
 
     // The last process must not exit (that is a kernel panic): sleep on.
     while (1)
@@ -584,6 +612,7 @@ static int idle_child(int argc, char **argv)
         return 1;
     }
     print("lt-ic: sleeping\n");
+    tap_note("idlechild sleeping", 1);
     int r;
     unsigned int t = timed_sleep(6000, &r);
     strcpy(line, "lt-ic: woke r");
@@ -594,7 +623,9 @@ static int idle_child(int argc, char **argv)
     print(line);
     int ok = r == 0 && t >= least_ticks(6000) && !registers_changed;
     print(ok ? "lt-ic: sleep ok\n" : "lt-ic: FAIL sleep\n");
-    return !ok;
+    tap_ok(r == 0 && t >= least_ticks(6000), "the child's sleep returned 0 after the least ticks");
+    registers_kept();
+    return tap_done() | !ok;
 }
 
 // ---- ticks (syscall 19) ----
