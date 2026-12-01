@@ -199,9 +199,11 @@ cp -pr kernel "$R/"
 cp -pr build/config "$R/build/"
 cp -p build/fs/fat/fat16.o build/fs/fat/fat16.d "$R/build/fs/fat/"
 # every copied output has to be newer than every copied source, whatever the checkout order was
-# (CI checks the sources out after the build job made the outputs)
+# (CI checks the sources out after the build job made the outputs). The outputs all get the same
+# fixed time, one year after the sources: touching them with the current time one by one made
+# fat16.o older than a file it depends on whenever find reached it first on a busy machine.
 find "$R/Makefile" "$R/config.mk" "$R/kernel" "$R/include" -exec touch -h -d @946684800 {} + 2> /dev/null || true
-find "$R/build" -type f -exec touch {} +
+find "$R/build" -type f -exec touch -d @978307200 {} +
 mk -C "$R" -q ./build/fs/fat/fat16.o > "$OUT/rebuild-before.log" 2>&1 && record "fat16.o up to date before"
 [ -s "$OUT/rebuild-before.log" ] && sed 's/^/  rebuild-before: /' "$OUT/rebuild-before.log" | head -n 20 || true
 sed '/-c \.\/kernel\/fs\/fat\/fat16\.c -o \.\/build\/fs\/fat\/fat16\.o$/ s/$/ -O1/' Makefile > "$R/Makefile"

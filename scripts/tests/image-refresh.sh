@@ -17,14 +17,57 @@
 #               os.bin is kept, because only the programs' bytes count
 # Every change starts from an image written after the programs were built, the state a make with
 # the change missing would leave behind.
+#
+# make compares file times, so it needs a wall clock that doesn't move backwards. On a loaded VM
+# (WSL2, a busy CI host) the clock is stepped back by seconds now and then, and a file written after
+# the step is older than one written before it: make then rebuilds what is up to date, or skips what
+# is not, and the image changes in a step that has nothing to do. A watcher compares the wall clock
+# with the uptime counter. When checks fail and the two moved apart during the run, the run is
+# discarded and repeated (RORTHOX_IMAGE_REFRESH_TRIES times at most; the logs and results of every
+# discarded attempt stay in build/tests/image-refresh.attempt-N); a failure with a steady clock fails
+# at once. Limit: a defect that shows only now and then, on a run that also saw the clock move, can be
+# repeated away; a defect that shows every time fails every attempt.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh   # only for check()
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/image-refresh
+TRIES=${RORTHOX_IMAGE_REFRESH_TRIES:-5}
+ATTEMPT=${IMAGE_REFRESH_ATTEMPT:-1}
+[ "$ATTEMPT" -gt 1 ] || rm -rf "$OUT".attempt-*
 rm -rf "$OUT"
 mkdir -p "$OUT"
+
+# clock_watch <file>: runs in the background and keeps the largest difference, in milliseconds,
+# that it has seen between the wall clock and the uptime counter in <file>. Every sample reads the
+# uptime before and after the wall clock and is dropped when the two reads are more than 20 ms apart
+# (the watcher was descheduled in between), so a busy host doesn't look like a clock step.
+clock_watch() {
+    local lo='' hi='' wall up up2 off max=0
+    while :; do
+        read -r up _ < /proc/uptime || return 0
+        wall=${EPOCHREALTIME/[.,]/}
+        read -r up2 _ < /proc/uptime || return 0
+        if [ $((10#${up2/./} - 10#${up/./})) -gt 2 ]; then sleep 0.02; continue; fi
+        off=$((wall - 10#${up/./} * 10000))
+        [ -n "$lo" ] || lo=$off hi=$off
+        [ "$off" -ge "$lo" ] || lo=$off
+        [ "$off" -le "$hi" ] || hi=$off
+        if [ $(((hi - lo) / 1000)) -gt "$max" ]; then
+            max=$(((hi - lo) / 1000))
+            echo "$max" > "$1"
+        fi
+        sleep 0.02
+    done
+}
+echo 0 > "$OUT/clock-moved-ms"
+watcher=''
+if [ -n "${EPOCHREALTIME:-}" ] && [ -r /proc/uptime ]; then
+    clock_watch "$OUT/clock-moved-ms" &
+    watcher=$!
+    trap 'kill "$watcher" 2> /dev/null || true' EXIT
+fi
 TREE="$OUT/tree"
 RESULTS="$OUT/results.txt"
 : > "$RESULTS"
@@ -137,8 +180,17 @@ check "touched shell.c: shell.elf is relinked with the same bytes" "$RESULTS" "s
 check "touched shell.c: os.bin keeps its bytes, inode and time" "$RESULTS" "same-bytes image unchanged" line
 check "touched shell.c: the file written into os.bin survives" "$RESULTS" "same-bytes note kept" line
 
+[ -z "$watcher" ] || kill "$watcher" 2> /dev/null || true
 if [ "$failures" -ne 0 ]; then
-    echo "image-refresh: $failures check(s) failed; the scratch tree stays in $TREE" >&2
+    moved=$(cat "$OUT/clock-moved-ms")
+    if [ "$moved" -gt 100 ] && [ "$ATTEMPT" -lt "$TRIES" ]; then
+        echo "image-refresh: the clock moved by $moved ms during attempt $ATTEMPT, so make's file times mean nothing; repeating (logs of this attempt in $OUT.attempt-$ATTEMPT)" >&2
+        rm -rf "$TREE"
+        rm -rf "$OUT.attempt-$ATTEMPT"
+        mv "$OUT" "$OUT.attempt-$ATTEMPT"
+        IMAGE_REFRESH_ATTEMPT=$((ATTEMPT + 1)) exec bash scripts/tests/image-refresh.sh
+    fi
+    echo "image-refresh: $failures check(s) failed (attempt $ATTEMPT, clock moved $moved ms); the scratch tree stays in $TREE" >&2
     exit 1
 fi
 rm -rf "$TREE"
