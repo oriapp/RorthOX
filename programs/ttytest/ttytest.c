@@ -1,23 +1,25 @@
 /*
  * Terminal test program for scripts/tests/tty-backspace.sh and scripts/tests/tty-scroll.sh. Only
- * copied into those tests' images.
+ * copied into those tests' images. After every step it writes "# ready ttytest" to the debug log
+ * and waits for a key: the test reads the screen there, when nothing is being printed.
  *
  * ttytest.elf bs
- *     Prints "ttytest bs: armed" and waits for a key. Then, in one print: a newline, a row of
- *     exactly 80 characters ("ttytest-bs-" and digits, the last one 'Z'), a backspace and 'R'.
- *     The backspace at column 0 must go back to the last column of the full row, so 'R' replaces
- *     the 'Z'. Waits for a key, prints "ttytest bs: done" and ends.
+ *     Prints "ttytest bs: armed" (ready 1), waits for a key. Then, in one print: a newline, a row of
+ *     exactly 80 characters ("ttytest-bs-" and digits, the last one 'Z'), a backspace, 'R' and 'N'
+ *     (ready 2). The backspace at column 0 must go back to the last column of the full row, so 'R'
+ *     replaces the 'Z', and the next character 'N' starts the row below. Waits for a key and ends.
  *
  * ttytest.elf scroll
- *     Prints "ttytest scroll: armed" and waits for a key. Phase 1: a newline, 64 numbered lines
- *     ("scroll line NN ..."), then "ttytest scroll: lines end" without a newline, and waits for a
- *     key. Phase 2: a newline, 40 numbered blocks of exactly 80 characters without newlines
- *     ("wrap block NN ..."), then "ttytest scroll: wrap end", and waits for a key. Then prints
- *     "ttytest scroll: done" and ends. The test script rebuilds the same lines.
+ *     Prints "ttytest scroll: armed" (ready 1), waits for a key. Phase 1: a newline, 64 numbered
+ *     lines ("scroll line NN ..."), then "ttytest scroll: lines end" without a newline (ready 2),
+ *     waits for a key. Phase 2: a newline, 40 numbered blocks of exactly 80 characters without
+ *     newlines ("wrap block NN ..."), then "ttytest scroll: wrap end" (ready 3), waits for a key and
+ *     ends. The test script rebuilds the same lines.
  */
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
+#include "tap.h"
 
 #define WIDTH 80
 
@@ -55,11 +57,12 @@ static void wrap_block(char *out, int n)
 
 static int backspace(void)
 {
-    char buf[WIDTH + 4];
+    char buf[WIDTH + 5];
     print("ttytest bs: armed\n");
+    tap_ready("ttytest");
     rorthox_getkeyblock();
 
-    // One print, so nothing else can land between the row and the backspace.
+    // One print, so nothing else can land between the row, the backspace and the next characters.
     const char *start = "ttytest-bs-";
     buf[0] = '\n';
     for (int i = 0; i < WIDTH; i++)
@@ -69,11 +72,11 @@ static int backspace(void)
     buf[WIDTH] = 'Z';
     buf[WIDTH + 1] = 0x08;
     buf[WIDTH + 2] = 'R';
-    buf[WIDTH + 3] = 0;
+    buf[WIDTH + 3] = 'N';
+    buf[WIDTH + 4] = 0;
     print(buf);
+    tap_ready("ttytest");
     rorthox_getkeyblock();
-
-    print("ttytest bs: done\n");
     return 0;
 }
 
@@ -81,6 +84,7 @@ static int scroll(void)
 {
     char line[WIDTH + 2];
     print("ttytest scroll: armed\n");
+    tap_ready("ttytest");
     rorthox_getkeyblock();
 
     print("\n");
@@ -90,6 +94,7 @@ static int scroll(void)
         print(line);
     }
     print("ttytest scroll: lines end");
+    tap_ready("ttytest");
     rorthox_getkeyblock();
 
     print("\n");
@@ -99,9 +104,8 @@ static int scroll(void)
         print(line);
     }
     print("ttytest scroll: wrap end");
+    tap_ready("ttytest");
     rorthox_getkeyblock();
-
-    print("\nttytest scroll: done\n");
     return 0;
 }
 

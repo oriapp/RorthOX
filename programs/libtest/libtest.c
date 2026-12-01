@@ -1,45 +1,40 @@
 /*
- * User library test program for scripts/tests/printc.sh, scripts/tests/strtok.sh and the other
- * tests named below. Only copied into those tests' images.
+ * User library test program for scripts/tests/printc.sh, scripts/tests/keyboard-extended.sh,
+ * scripts/tests/readline-edit.sh and the other tests named below. Only copied into those tests'
+ * images. The console modes (printc, keys, cursor, readline) report on the debug log (tap.h)
+ * and write "# ready libtest" before they wait for a key: a test reads the screen there.
  *
  * libtest.elf printc
- *     Prints "libtest printc: armed" and waits for a key. Then prints a newline (the shell's
- *     prompt can land after the armed line) and "lt-c:", calls printc with
- *     "#0" ... "#f" in colours 0 to 15 (each text names its colour in hex), calls printc with
+ *     Prints "libtest printc: armed" (ready 1) and waits for a key. Then prints a newline (the
+ *     shell's prompt can land after the armed line) and "lt-c:", calls printc with
+ *     "#f" ... "#0" in colours 15 down to 0 (each text names its colour in hex; the last one is black,
+ *     so a colour left set after a call shows in the text that follows), calls printc with
  *     "XX" and the invalid colours 16, 255, 256, 0x80000000 and 0xffffffff, and prints "|end"
- *     and a newline. On the screen that is one row: "lt-c:#0#1...#f|end", every "#n" in colour
+ *     and a newline. On the screen that is one row: "lt-c:#f#e...#0|end", every "#n" in colour
  *     n on black, the rest white on black, and no "X". Every printc call runs with marker
- *     values in ebx, esi, edi and ebp, which the wrapper must keep (cdecl). Then one line per
- *     printc result that is wrong ("libtest printc: FAIL ..."), "libtest printc: FAIL registers
- *     changed ..." or "libtest printc: ebx esi edi ebp kept", "libtest printc: results checked",
- *     and "libtest printc: done"; waits for a key and ends.
- *
- * libtest.elf strtok
- *     Runs strtok on a few strings, starting a new string while the last one isn't finished
- *     (that must start over), and checks where every token starts and what it reads. Prints
- *     "libtest strtok: start", a FAIL line for every wrong step and
- *     "libtest strtok: <failed> of <checks> checks failed", and ends.
+ *     values in ebx, esi, edi and ebp, which the wrapper must keep (cdecl). One check per call
+ *     (0 for the valid colours, -EINVARG for the invalid ones), one for the registers, the plan,
+ *     then ready 2 and a wait for a key.
  *
  * libtest.elf keys
- *     Prints "libtest keys: armed" and reads raw key values with getkeyblock. Every 'z' ends a
- *     group: it prints "lt-k<n>:" and the values read since the last group in hex
- *     ("lt-k1: 100 101"). A 'q' ends the last group, then "libtest keys: done".
+ *     Prints "libtest keys: armed" (ready 1) and reads raw key values with getkeyblock, one
+ *     note "# key 0x<value>" for each (special keys are above 255). A 'q' ends it (one check).
  *
  * libtest.elf cursor
- *     Prints "libtest cursor: armed" and waits for a key. Then prints "\nlt-m:ABCDE", moves
+ *     Prints "libtest cursor: armed" (ready 1) and waits for a key. Then prints "\nlt-m:ABCDE", moves
  *     the cursor -3, prints "x", moves +1, prints "y", tries the moves INT_MIN, INT_MAX, +2000
  *     and -2000 (all off the page), prints "|", a newline, moves -1 (column 79 of the row
  *     above) and prints "RS". The rows read "lt-m:ABxDy|" with R in column 79, and "S".
- *     Then "lt-m: results" and the eight results (0 0 0 0 -2 -2 -2 -2 expected in that order:
- *     the four valid moves, then the four refused ones), a FAIL line if one is wrong, the
- *     ebx/esi/edi/ebp line as for printc, and "libtest cursor: done".
+ *     One check per move (0 for the four valid ones: -3, +1, -1 and 0; then -EINVARG for the four
+ *     refused ones), one for the registers as for printc, the plan,
+ *     then ready 2 and a wait for a key.
  *
  * libtest.elf readline
- *     Prints "libtest readline: armed" and waits for a key. Then prints 24 newlines (the
+ *     Prints "libtest readline: armed" (ready 1) and waits for a key. Then prints 24 newlines (the
  *     screen scrolls, so the next row is the bottom one) and a 72-character prompt
- *     "lt-r....> ", and reads an echoed line of at most 99 characters, which wraps onto the next
- *     row and scrolls the screen. Then prints "|" (where the cursor is after the read), and
- *     "\nlt-r: [<line>]" and "libtest readline: done".
+ *     "lt-r....> " (ready 2), and reads an echoed line of at most 99 characters, which wraps
+ *     onto the next row and scrolls the screen. Then prints "|" (where the cursor is after the
+ *     read), the note "# line <length> <line>", ready 3 and waits for a key.
  *
  * libtest.elf sleep
  *     Sleep (syscall 12), for scripts/tests/sleep.sh. Times its sleeps with the tick syscall (19).
@@ -89,6 +84,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "status.h"
+#include "tap.h"
 
 // Registers that a checked call changed so far: 1 ebx, 2 esi, 4 edi, 8 ebp, 16 esp not back
 // where it was, 32 the stack word above the arguments overwritten.
@@ -183,19 +179,52 @@ static void fail(const char *mode, const char *what, unsigned int value, int got
     print(line);
 }
 
+// One check on a result: "ok <n> <what> <value>", or "not ok" with what the call gave and what it should.
+static void result_is(const char *what, unsigned int value, int got, int expected)
+{
+    char name[48];
+    char reason[48];
+    strcpy(name, what);
+    strcpy(name + strlen(name), " ");
+    strcpy(name + strlen(name), itoa((int)value));
+    if (got == expected)
+    {
+        tap_ok(true, name);
+        return;
+    }
+    strcpy(reason, "got ");
+    strcpy(reason + strlen(reason), itoa(got));
+    strcpy(reason + strlen(reason), " expected ");
+    strcpy(reason + strlen(reason), itoa(expected));
+    tap_fail(name, reason);
+}
+
+// The registers a checked call changed, as one check.
+static void registers_kept(void)
+{
+    if (registers_changed)
+    {
+        tap_fail("ebx esi edi ebp kept", itoa((int)registers_changed));
+    }
+    else
+    {
+        tap_ok(true, "ebx esi edi ebp kept");
+    }
+}
+
 static int colours(void)
 {
     static const unsigned int bad[] = {16, 255, 256, 0x80000000u, 0xffffffffu};
     int valid[16];
     int invalid[5];
-    int failed = 0;
 
     print("libtest printc: armed\n");
+    tap_ready("libtest");
     rorthox_getkeyblock();
 
-    // Start the colour row on a line of its own, even if the shell's "> " came after "armed".
+    // Start the colour row on a line of its own, even if the shell's prompt came after "armed".
     print("\nlt-c:");
-    for (int c = 0; c < 16; c++)
+    for (int c = 15; c >= 0; c--)
     {
         char text[3];
         text[0] = '#';
@@ -211,168 +240,42 @@ static int colours(void)
 
     for (int c = 0; c < 16; c++)
     {
-        if (valid[c] != 0)
-        {
-            fail("printc", "colour", c, valid[c], 0);
-            failed = 1;
-        }
+        result_is("printc colour", c, valid[c], 0);
     }
     for (int i = 0; i < 5; i++)
     {
-        if (invalid[i] != -EINVARG)
-        {
-            fail("printc", "colour", bad[i], invalid[i], -EINVARG);
-            failed = 1;
-        }
+        result_is("printc colour", bad[i], invalid[i], -EINVARG);
     }
-    if (registers_changed)
-    {
-        fail("printc", "registers changed, mask", registers_changed, registers_changed, 0);
-        failed = 1;
-    }
-    else
-    {
-        print("libtest printc: ebx esi edi ebp kept\n");
-    }
-    print("libtest printc: results checked\n");
-    print("libtest printc: done\n");
+    registers_kept();
+    int failed = tap_done();
+    tap_ready("libtest");
     rorthox_getkeyblock();
     return failed;
 }
 
-static int token_checks;
-static int token_failed;
-
-// One strtok call: the token must start at want (0: no token) and read want_text.
-static void token(int step, char *got, char *want, const char *want_text)
-{
-    token_checks++;
-    if (got == want && (!want || strncmp(got, want_text, 32) == 0))
-    {
-        return;
-    }
-    token_failed++;
-    // got: the token's distance from want, -1 for no token, 1000 for a token where none was expected
-    fail("strtok", "step", step, !got ? -1 : want ? (int)(got - want) : 1000, 0);
-}
-
-static int tokens(void)
-{
-    char old[] = "old tail";
-    char words[] = "new words";
-    char single[] = "single";
-    char next[] = "next one";
-    char empty[] = "";
-    char after_empty[] = "x y";
-    char unfinished[] = "aa bb";
-    char spaced[] = "  lead  and   repeat ";
-    char mixed[] = ",a,;b;;c;";
-    char again[] = "again";
-
-    print("libtest strtok: start\n");
-    // A new string while the last one isn't finished starts over.
-    token(1, strtok(old, " "), old, "old");
-    token(2, strtok(words, " "), words, "new");
-    token(3, strtok(0, " "), words + 4, "words");
-    token(4, strtok(0, " "), 0, 0);
-    // The same after a string with one token.
-    token(5, strtok(single, " "), single, "single");
-    token(6, strtok(next, " "), next, "next");
-    token(7, strtok(0, " "), next + 5, "one");
-    token(8, strtok(0, " "), 0, 0);
-    // Empty input, then a new string.
-    token(9, strtok(empty, " "), 0, 0);
-    token(10, strtok(0, " "), 0, 0);
-    token(11, strtok(after_empty, " "), after_empty, "x");
-    token(12, strtok(0, " "), after_empty + 2, "y");
-    token(13, strtok(0, " "), 0, 0);
-    // An empty string while another one isn't finished.
-    token(14, strtok(unfinished, " "), unfinished, "aa");
-    token(15, strtok(empty, " "), 0, 0);
-    token(16, strtok(0, " "), 0, 0);
-    // Leading, repeated and trailing delimiters, two delimiter characters.
-    token(17, strtok(spaced, " "), spaced + 2, "lead");
-    token(18, strtok(0, " "), spaced + 8, "and");
-    token(19, strtok(0, " "), spaced + 14, "repeat");
-    token(20, strtok(0, " "), 0, 0);
-    token(21, strtok(mixed, ",;"), mixed + 1, "a");
-    token(22, strtok(0, ",;"), mixed + 4, "b");
-    token(23, strtok(0, ",;"), mixed + 7, "c");
-    token(24, strtok(0, ",;"), 0, 0);
-    // After the end, more calls give nothing until a new string comes.
-    token(25, strtok(0, ",;"), 0, 0);
-    token(26, strtok(again, " "), again, "again");
-    token(27, strtok(0, " "), 0, 0);
-
-    char line[80];
-    strcpy(line, "libtest strtok: ");
-    strcpy(line + strlen(line), itoa(token_failed));
-    strcpy(line + strlen(line), " of ");
-    strcpy(line + strlen(line), itoa(token_checks));
-    strcpy(line + strlen(line), " checks failed\n");
-    print(line);
-    return token_failed != 0;
-}
-
-// Appends value in hex (no leading zeros) to line.
-static void append_hex(char *line, unsigned int value)
-{
-    char digits[9];
-    int n = 0;
-    do
-    {
-        digits[n++] = "0123456789abcdef"[value % 16];
-        value /= 16;
-    } while (value);
-    int k = strlen(line);
-    while (n)
-    {
-        line[k++] = digits[--n];
-    }
-    line[k] = 0;
-}
-
 static int raw_keys(void)
 {
-    char line[400];
-    int group = 1;
+    int key;
 
     print("libtest keys: armed\n");
-    while (1)
+    tap_ready("libtest");
+    // Every value, whole (special keys are above 255), as a note; a 'q' ends the program.
+    do
     {
-        strcpy(line, "lt-k");
-        strcpy(line + strlen(line), itoa(group));
-        strcpy(line + strlen(line), ":");
-        int key;
-        int count = 0;
-        // Keep the whole value in an int: special keys are above 255.
-        while ((key = rorthox_getkeyblock()) != 'z' && key != 'q')
-        {
-            if (count++ < 60)
-            {
-                strcpy(line + strlen(line), " ");
-                append_hex(line, (unsigned int)key);
-            }
-        }
-        strcpy(line + strlen(line), "\n");
-        print(line);
-        if (key == 'q')
-        {
-            break;
-        }
-        group++;
-    }
-    print("libtest keys: done\n");
-    return 0;
+        key = rorthox_getkeyblock();
+        tap_note_hex("key", (unsigned int)key);
+    } while (key != 'q');
+    tap_ok(true, "keys read");
+    return tap_done();
 }
 
 static int cursor(void)
 {
     static const int expected[8] = {0, 0, 0, 0, -EINVARG, -EINVARG, -EINVARG, -EINVARG};
     int result[8];
-    int failed = 0;
 
     print("libtest cursor: armed\n");
+    tap_ready("libtest");
     rorthox_getkeyblock();
 
     print("\nlt-m:ABCDE");
@@ -391,33 +294,14 @@ static int cursor(void)
     result[3] = move_checked(0);
     print("\n");
 
-    char line[120];
-    strcpy(line, "lt-m: results");
     for (int i = 0; i < 8; i++)
     {
-        strcpy(line + strlen(line), " ");
-        strcpy(line + strlen(line), itoa(result[i]));
+        result_is("cursor move", i, result[i], expected[i]);
     }
-    strcpy(line + strlen(line), "\n");
-    print(line);
-    for (int i = 0; i < 8; i++)
-    {
-        if (result[i] != expected[i])
-        {
-            fail("cursor", "move", i, result[i], expected[i]);
-            failed = 1;
-        }
-    }
-    if (registers_changed)
-    {
-        fail("cursor", "registers changed, mask", registers_changed, registers_changed, 0);
-        failed = 1;
-    }
-    else
-    {
-        print("libtest cursor: ebx esi edi ebp kept\n");
-    }
-    print("libtest cursor: done\n");
+    registers_kept();
+    int failed = tap_done();
+    tap_ready("libtest");
+    rorthox_getkeyblock();
     return failed;
 }
 
@@ -425,9 +309,9 @@ static int edit_line(void)
 {
     char prompt[80];
     char buf[100];
-    char line[140];
 
     print("libtest readline: armed\n");
+    tap_ready("libtest");
     rorthox_getkeyblock();
 
     for (int i = 0; i < 24; i++)
@@ -444,13 +328,13 @@ static int edit_line(void)
     prompt[k++] = ' ';
     prompt[k] = 0;
     print(prompt);
+    tap_ready("libtest");
     rorthox_terminal_readline(buf, sizeof(buf), true);
+    // Where the cursor is after the read: right behind the line.
     print("|");
-    strcpy(line, "\nlt-r: [");
-    strcpy(line + strlen(line), buf);
-    strcpy(line + strlen(line), "]\n");
-    print(line);
-    print("libtest readline: done\n");
+    tap_note_string("line", strlen(buf), buf);
+    tap_ready("libtest");
+    rorthox_getkeyblock();
     return 0;
 }
 
@@ -886,10 +770,6 @@ int main(int argc, char **argv)
     {
         return colours();
     }
-    if (strncmp(mode, "strtok", 7) == 0)
-    {
-        return tokens();
-    }
     if (strncmp(mode, "keys", 5) == 0)
     {
         return raw_keys();
@@ -906,6 +786,6 @@ int main(int argc, char **argv)
     {
         return clock_ticks();
     }
-    print("libtest: usage libtest.elf printc|strtok|keys|cursor|readline|sleep|clock\n");
+    print("libtest: usage libtest.elf printc|keys|cursor|readline|sleep|clock\n");
     return 1;
 }

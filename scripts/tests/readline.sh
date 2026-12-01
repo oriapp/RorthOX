@@ -11,14 +11,16 @@
 #    (integer keys: arrows, Home, End, Delete, Backspace in the middle, ignored special keys,
 #    bytes 0x80/0xff, echo off, the 1023-character echo limit, starts in columns 0/77/79 and on
 #    the bottom row where the screen scrolls) against a string model and an 80x25 screen model.
-# 2. QEMU: boot bin/os.bin (a copy), read the VGA page at the shell's key request after its
-#    prompt (scripts/tests/lib/guest-state.sh), press backspace three times, then type
-#    "blank.elf rl2", a backspace, "1" and Enter. blank.elf must run with the argument "rl1" and
-#    end; at the shell's next key request (the same shell, alone) the prompt row must read
-#    "> blank.elf rl1" with the prompt's cells unchanged, and nothing above it may have changed.
+# 2. QEMU: boot bin/os.bin (a copy) with programs/taptest added to the copy. At the shell's
+#    prompt (its "# ready shell" marker) the VGA page is read, then backspace is pressed three
+#    times and "taptest.elf args rl2", a backspace and "1" are typed. Before Enter the screen must
+#    show the typed command right behind the prompt, whose cells are unchanged (the echo didn't
+#    erase them), with nothing above that row changed. Then Enter runs the command, which must run
+#    with the arguments "args" and "rl1" (the line the shell read: no backspace stored, the typo
+#    erased).
 # bin/os.bin must not change.
 #
-# Needs python3. Env: HOST_CC=cc   OBJCOPY=objcopy   BOOT_TIMEOUT=60 (seconds to wait for the shell)
+# Env: HOST_CC=cc   OBJCOPY=objcopy   BOOT_TIMEOUT=60 (seconds to wait for the shell)
 #      RUN_TIMEOUT=30 (for each step)
 
 set -euo pipefail
@@ -28,7 +30,6 @@ OBJCOPY="${OBJCOPY:-objcopy}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-30}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/readline
 mkdir -p "$OUT"
@@ -60,14 +61,6 @@ echo "exit=$host_status" > "$OUT/host-status.txt"
 check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
 check "host check: every readline case passed"     "$OUT/host-check.log"  "readline host check: 0 of 33 cases failed" line
 
-# state <tag> [options]: the guest-state rendezvous at the shell's key request, the shell alone
-# with the keyboard; results in $OUT/state-<tag>.txt.
-state() {
-    local tag="$1"
-    shift
-    guest_state "$SOCK" "$OUT/state-$tag.txt" "$tag" timeout="$RUN_TIMEOUT" owner=first "$@"
-}
-
 # keys <key>...: press QEMU keys one after the other.
 keys() {
     local key
@@ -77,100 +70,52 @@ keys() {
     done
 }
 
+PROGRAM=programs/taptest/build/taptest.elf
+[ -f "$PROGRAM" ] || { echo "readline: $PROGRAM not found, run 'make all' first" >&2; exit 1; }
 IMG="$OUT/readline.bin"
 cp bin/os.bin "$IMG"
-guest_state_setup "$OUT"
-GDB_DIR=
-cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
-Q_CLEANUP=cleanup
-trap qemu_exit EXIT
-GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-SOCK="$GDB_DIR/gdb"
+mcopy -i "$IMG" "$PROGRAM" ::
 
-# The VGA page (characters and colours) is saved at the shell's key requests: its prompt is on
-# the screen and nothing else prints.
-echo "readline: backspaces at the prompt, then blank.elf rl1 with one typo"
-: > "$OUT/steps.txt"
-QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$IMG" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-    state boot save="$OUT/shell.txt" memory="b8000,fa0,$OUT/before.bin"; then
-    echo "prompt" >> "$OUT/steps.txt"
+echo "readline: backspaces at the prompt, then taptest.elf args rl1 with one typo"
+qemu_start "$IMG" "$OUT"
+ran=0 typed=0 args=
+command="taptest.elf args rl1"
+if wait_shell "$BOOT_TIMEOUT" && screen_dump "$OUT/before.bin"; then
+    # The prompt's row is the last one with text before the keys.
+    p=$(vga_to_text "$OUT/before.bin" | awk 'NF { r = NR - 1 } END { print r + 0 }')
+    track_program taptest.elf
     keys backspace backspace backspace
-    keys b l a n k dot e l f spc r l 2 backspace 1 ret
-    # blank.elf's argument row (the echoed command doesn't match), then the shell alone again.
-    if wait_screen_lines "$RUN_TIMEOUT" "prompt:rl1"; then ran=1; else ran=0; fi
-    # Also when the command didn't run, so the cells below show what the keys did.
-    if state end shell="$OUT/shell.txt" memory="b8000,fa0,$OUT/after.bin" && [ "$ran" = 1 ]; then
-        echo "ran" >> "$OUT/steps.txt"
-    fi
+    keys t a p t e s t dot e l f spc a r g s spc r l 2 backspace 1
+    # The screen is read before Enter, when the prompt row shows the whole command.
+    deadline=$((SECONDS + RUN_TIMEOUT))
+    while ((SECONDS < deadline)) && qemu_running; do
+        if screen_dump "$OUT/typed.bin"; then
+            text=$(vga_row "$OUT/typed.bin" "$p")
+            k=$((${#text} - ${#command}))
+            if [ "$k" -ge 1 ] && [ "${text:k}" = "$command" ]; then typed=1; break; fi
+        fi
+        sleep 0.3
+    done
+    keys ret
+    end_program "$RUN_TIMEOUT" && ran=1
+    args=$(grep -a '^# argv ' "$Q_RUN_LOG" | tr '\n' '|')
+    # The shell got the keyboard back.
+    run_program "blank.elf" "$RUN_TIMEOUT" || true
 fi
 qemu_stop || true
+check "no kernel panic (debug log)" "$Q_LOG" "$Q_PANIC" absent
+check_that "the command ran" test "$ran" = 1
+check_that "the shell still starts a program afterwards" test "${Q_STATUS:-}" = 0
 
-# Compare the prompt row and everything above it before and after.
-python3 -B - "$OUT" > "$OUT/cells.txt" 2>&1 << 'EOF' || true
-import os
-import sys
-
-out = sys.argv[1]
-
-
-def cells(name):
-    path = os.path.join(out, name)
-    if not os.path.exists(path):
-        return None
-    data = open(path, "rb").read()
-    return [(data[2 * i], data[2 * i + 1]) for i in range(2000)]
-
-
-def text(screen, r):
-    return "".join(chr(c) if 32 <= c < 127 else " " for c, _ in screen[r * 80:(r + 1) * 80])
-
-
-before, after = cells("before.bin"), cells("after.bin")
-if before is None or after is None:
-    print("no VGA dumps")
-    sys.exit(0)
-prompt_rows = [r for r in range(25) if text(before, r).rstrip() == ">"]
-print("prompt rows before the keys: %s" % prompt_rows)
-if len(prompt_rows) != 1:
-    sys.exit(0)
-p = prompt_rows[0]
-print("the shell's prompt is alone on row %d" % p)
-print("row %d after: %r" % (p, text(after, p).rstrip()))
-if text(after, p).rstrip() == "> blank.elf rl1":
-    print("the prompt row reads > blank.elf rl1")
-if after[p * 80] == before[p * 80] == (ord(">"), 0x0F) and after[p * 80 + 1] == before[p * 80 + 1] == (0x20, 0x0F):
-    print("the prompt cells are unchanged")
-changed = [i for i in range(p * 80) if before[i] != after[i]]
-for i in changed[:5]:
-    print("cell (%d,%d) changed: %r/0x%02x -> %r/0x%02x" % (i % 80, i // 80, chr(before[i][0]), before[i][1],
-                                                             chr(after[i][0]), after[i][1]))
-if not changed:
-    print("nothing above the prompt row changed")
-EOF
-sed 's/^/  /' "$OUT/cells.txt"
-
-check "kernel reached the end of init (debugcon)"  "$OUT/debugcon.log" "Thats cool"
-check "no kernel panic (debugcon)"                  "$OUT/debugcon.log" "PANIC" absent
-check "the shell's prompt was read before the keys" "$OUT/steps.txt"    "prompt" line
-check "the command ran and the shell came back"     "$OUT/steps.txt"    "ran" line
-check "blank.elf started"                           "$Q_OUT/screen.txt" "Blank loaded"
-check "blank.elf got the argument rl1"              "$Q_OUT/screen.txt" "rl1" line
-check "the prompt row reads > blank.elf rl1"        "$OUT/cells.txt"    "the prompt row reads > blank.elf rl1" line
-check "the prompt's cells are unchanged"            "$OUT/cells.txt"    "the prompt cells are unchanged" line
-check "nothing above the prompt row changed"        "$OUT/cells.txt"    "nothing above the prompt row changed" line
-check "kernel symbols for the rendezvous found"     "$OUT/symbols.txt"  "found" line
-# stop_checks <tag> <label>: every check of one rendezvous (lib/guest-state.sh).
-stop_checks() {
-    local f="$OUT/state-$1.txt"
-    check "$2: stopped at the shell's getkey"          "$f" "PASS $1_rendezvous" line
-    check "$2: task list and slots consistent"        "$f" "PASS $1_list_consistent" line
-    check "$2: the shell alone"                        "$f" "PASS $1_task_count" line
-    check "$2: the shell owns the keyboard"           "$f" "PASS $1_keyboard_owner" line
-    [ "$1" = boot ] || check "$2: the same shell task, process and id" "$f" "PASS $1_same_shell" line
-}
-stop_checks boot "boot"
-stop_checks end  "blank.elf ended"
+check_that "the shell read the line taptest.elf args rl1 (no backspace stored, the typo erased)" test \
+    "$args" = "# argv 0 taptest.elf|# argv 1 args|# argv 2 rl1|"
+check_that "before Enter the prompt row ends with the command, behind the prompt" test "$typed" = 1
+if [ "$typed" = 1 ]; then
+    check_that "the prompt's cells are unchanged" test \
+        "$(vga_cells "$OUT/typed.bin" "$p" 0 "$k")" = "$(vga_cells "$OUT/before.bin" "$p" 0 "$k")"
+    above=$(vga_changed "$OUT/before.bin" "$OUT/typed.bin" | awk -v p="$p" '$1 < p * 80' | head -n 3)
+    check_that "nothing above the prompt row changed" test -z "$above"
+fi
 
 [ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
 check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line

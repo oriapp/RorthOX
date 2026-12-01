@@ -31,6 +31,20 @@
 #                                 Q_STATUS (its "# exit" status; empty if it wrote none, e.g. after a fault, or if it
 #                                 never ended) and
 #                                 Q_RUN_LOG (the log lines written during the run). Call wait_shell first.
+#   start_program <command>       the first half of run_program, for a program that waits for keys: type <command>
+#                                 and note where its log lines start (track_program <name> only notes it, for
+#                                 a command typed key by key)
+#   end_program [secs]            the second half: wait for the "# end" of the program start_program started
+#   wait_ready <who> <n> [secs]   until <who> has written its n-th "# ready <who>" (it waits for keys from then on)
+#                                 and the shell has printed its prompt after start_program. Read the screen
+#                                 only after that: until then the prompt can land inside the program's output
+#                                 (and a kernel line follows a program's end, so a screen read needs a program
+#                                 that waits for a key after its last marker)
+#   screen_dump <file>            the VGA page as 4000 raw bytes (character, attribute) in <file>
+#   vga_row <dump> <row>          the characters of one row (trailing blanks cut)
+#   vga_cells <dump> <row> <col> <n>   n cells as "ccaa" hex pairs (character, attribute), blank separated
+#   vga_expect <attribute> <text> the cells <text> has in one attribute, in the same form (attribute: 2 hex digits)
+#   vga_changed <dump> <dump>     the numbers (row * 80 + column) of the cells that differ, one per line
 #   program_status <name> [file]  the last "# exit <status> <name>" in <file> (default the log): the only reader
 #                                 of that line
 #   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
@@ -255,20 +269,68 @@ program_status() {
 # (the first word, matched on the last component of the path in the line). Q_STATUS gets its exit status and
 # Q_RUN_LOG the log lines from the command on. The caller waited for wait_shell before.
 run_program() {
-    local cmd="$1" base ere ends start rc=0
-    base="${cmd%% *}"
-    base="${base##*/}"
-    ere="^# end ([^ ]*/)?${base//./[.]}\$"
-    ends=$(log_count "$ere")
+    start_program "$1"
+    end_program "${2:-60}"
+}
+
+# start_program <command line>: type the command at the shell; remember how many "# end" lines the program has
+# written, how many times the shell was ready and where the log stands (end_program, wait_shell and wait_ready
+# count from there).
+start_program() {
+    local base
+    base="${1%% *}"
+    track_program "${base##*/}"
+    type_line "$1"
+}
+
+# track_program <name>: the first half of start_program without typing, for a command typed key by key.
+track_program() {
+    Q_PROGRAM="$1"
+    Q_END_ERE="^# end ([^ ]*/)?${Q_PROGRAM//./[.]}\$"
+    Q_ENDS=$(log_count "$Q_END_ERE")
     Q_SHELLS=$(log_count '^# ready shell$')
-    start=$(wc -l < "$Q_LOG")
-    type_line "$cmd"
-    wait_log "$ere" "${2:-60}" $((ends + 1)) || rc=1
+    Q_START=$(wc -l < "$Q_LOG")
+}
+
+# end_program [seconds]: the program's next "# end" line. Q_STATUS gets its exit status and Q_RUN_LOG the log lines
+# since start_program.
+end_program() {
+    local rc=0
+    wait_log "$Q_END_ERE" "${1:-60}" $((Q_ENDS + 1)) || rc=1
     Q_RUN_LOG="$Q_OUT/run.log"
-    tail -n +$((start + 1)) "$Q_LOG" > "$Q_RUN_LOG"
+    tail -n +$((Q_START + 1)) "$Q_LOG" > "$Q_RUN_LOG"
     Q_STATUS=
-    if [ $rc -eq 0 ]; then Q_STATUS=$(program_status "$base" "$Q_RUN_LOG") || Q_STATUS=; fi
+    if [ $rc -eq 0 ]; then Q_STATUS=$(program_status "$Q_PROGRAM" "$Q_RUN_LOG") || Q_STATUS=; fi
     return $rc
+}
+
+# wait_ready <who> <n> [seconds]: <who>'s n-th "# ready <who>", and the shell's prompt after start_program.
+wait_ready() {
+    wait_log "^# ready $1\$" "${3:-30}" "$2" && wait_shell "${3:-30}"
+}
+
+# screen_dump <file>: the VGA page, 4000 raw bytes, character then attribute for each of the 80 x 25 cells.
+screen_dump() {
+    screen_snapshot
+    [ "$(wc -c < "$Q_OUT/vga.bin" 2> /dev/null)" = 4000 ] && cp "$Q_OUT/vga.bin" "$1"
+}
+
+vga_row() {
+    vga_to_text "$1" | sed -n "$(($2 + 1))p"
+}
+
+vga_cells() {
+    od -An -v -tx1 -w2 -j $((($2 * 80 + $3) * 2)) -N $(($4 * 2)) "$1" | awk '{ printf "%s%s ", $1, $2 } END { print "" }' | sed 's/ $//'
+}
+
+vga_expect() {
+    local text="$2" i out=
+    for ((i = 0; i < ${#text}; i++)); do out+=$(printf '%02x%s ' "'${text:i:1}" "$1"); done
+    echo "${out% }"
+}
+
+vga_changed() {
+    cmp -l "$1" "$2" | awk 'BEGIN { last = -1 } { c = int(($1 - 1) / 2); if (c != last) { print c; last = c } }' || true
 }
 
 # tap_verdict <file>: prints what is wrong with the TAP lines in <file> and returns 1, or returns 0. Results
