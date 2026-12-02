@@ -27,15 +27,21 @@
  *                          reads afterwards.
  *   filetest.elf child <h> the parent's handle number is not valid here; its own first open is
  *                          handle 1; writes CHILD.TXT.
- *   filetest.elf hold      opens 16 handles, prints "filetest: hold armed", waits for a key and
- *                          exits without closing them.
- *   filetest.elf crash     the same ("filetest: crash armed"), then raises #UD instead of exiting.
+ *   filetest.elf hold      opens 16 handles, prints "filetest: hold armed", writes "# ready filetest", waits
+ *                          for a key and exits without closing them.
+ *   filetest.elf crash     the same ("filetest: crash armed", its result and plan first), then raises #UD
+ *                          instead of exiting.
  *   filetest.elf verify    reads back what "write" left (after a reboot).
  *   filetest.elf oldread   the same files made on the host, with DATA.BIN read-only: stat, a
  *                          seek and read across byte 65536, a seek from the end, EOF, a WRITE
  *                          open refused with -ERDONLY, then everything "verify" reads.
  *
  * No large globals: big buffers come from malloc.
+ *
+ * Results also go to the debug log as TAP lines (tap.h): one result per mode (a failed check is a
+ * "not ok" that names it), a note with the byte or file count where a mode has one, and the plan.
+ * The child of "parent" writes none (its result is CHILD.TXT: it exists only if every check of the
+ * child passed), so the two programs' lines can't mix.
  */
 #include <stdint.h>
 #include "rorthox.h"
@@ -43,7 +49,7 @@
 #include "stdio.h"
 #include "string.h"
 #include "memory.h"
-
+#include "tap.h"
 int bad_stack(int command, unsigned int sp);
 
 #define DATA_SIZE 70000
@@ -52,6 +58,7 @@ int bad_stack(int command, unsigned int sp);
 
 static char *buf;
 static char *mode;
+static int quiet;   // the child of "parent": no TAP lines
 
 // Each line goes to the screen in one print call. printf writes one character per syscall, so
 // in parent/child mode the other program's output could land inside a line.
@@ -92,6 +99,16 @@ static int fail(const char *what, int value)
     add(itoa(value));
     add(")");
     put_line();
+    if (!quiet)
+    {
+        char reason[120];
+        strncpy(reason, what, 100);
+        reason[100] = 0;
+        strcpy(reason + strlen(reason), " (");
+        strcpy(reason + strlen(reason), itoa(value));
+        strcpy(reason + strlen(reason), ")");
+        tap_fail(mode, reason);
+    }
     return 1;
 }
 
@@ -261,6 +278,7 @@ static int write_mode(void)
     add(itoa(total));
     add(" bytes");
     put_line();
+    tap_note("write copied", total);
     return 0;
 }
 
@@ -512,6 +530,7 @@ static int nospace_mode(void)
     CHECK(fd == 1 && rorthox_write(fd, "+more", 5) == 5, "write into a cluster the file has", 0);
     CHECK(rorthox_close(fd) == 0, "close", 0);
     say("nospace bytes ", itoa(total));
+    tap_note("nospace bytes", total);
     return 0;
 }
 
@@ -538,6 +557,7 @@ static int fullroot_mode(void)
     CHECK(fd == 1 && rorthox_write(fd, "+root", 5) == 5, "write to a file in a full root", 0);
     CHECK(rorthox_close(fd) == 0, "close", 0);
     say("fullroot created ", itoa(created));
+    tap_note("fullroot created", created);
     return 0;
 }
 
@@ -550,15 +570,14 @@ static int parent_mode(void)
     char *digits = itoa(h);
     strcpy(command + 19, digits);
     rorthox_system_run(command);
-    // Sleep, holding the handle, until the child has written CHILD.TXT.
+    // Sleep, holding the handle, until the child has written CHILD.TXT (all of it: the file is
+    // there from its create, before its write).
     int seen = 0;
     for (int i = 0; i < 6000 && !seen; i++)
     {
-        int c = rorthox_open("0:/CHILD.TXT", RORTHOX_FILE_READ);
-        if (c > 0)
+        if (read_all("0:/CHILD.TXT", buf, 100) == 6 && same(buf, "child\n", 6))
         {
             seen = 1;
-            rorthox_close(c);
         }
         else
         {
@@ -594,6 +613,13 @@ static int hold_mode(int crash)
         CHECK(h == i, "hold open", h);
     }
     print(crash ? "filetest: crash armed\n" : "filetest: hold armed\n");
+    if (crash)
+    {
+        // The fault ends this program without a return to main: report first.
+        tap_ok(true, "crash: sixteen handles open");
+        tap_done();
+    }
+    tap_ready("filetest");
     rorthox_getkeyblock();
     if (crash)
     {
@@ -651,6 +677,7 @@ int main(int argc, char **argv)
         return 1;
     }
     mode = argv[1];
+    quiet = is(mode, "child");
     int res = 1;
     if (is(mode, "write")) res = write_mode();
     else if (is(mode, "errors")) res = errors_mode();
@@ -666,7 +693,10 @@ int main(int argc, char **argv)
     if (!res)
     {
         say(mode, " PASS");
+        if (!quiet) tap_ok(true, mode);
     }
     say("end ", mode);
-    return res;
+    if (quiet) return res;
+    int status = tap_done();
+    return res ? 1 : status;
 }

@@ -15,18 +15,19 @@
 # seeks, read back, truncate, copy BLANK.ELF to COPY.ELF, create in SUB), then copy.elf from the
 # shell (the loader finds and runs the new file), errors (bad handles, paths, pointers and stack
 # operands, wrong modes, 17th open, read-only file, directory), parent/child (a handle number is
-# only valid in the process that opened it; the parent stops waiting once the child has created
-# CHILD.TXT, so the child can still be printing after the parent ended: the test waits for each
-# one's last line and until the kernel's process slots hold only the shell), nospace (until
-# -ENOSPC), fullroot (until -ENOSPC), hold and crash (16 handles open at exit and at a #UD). The
-# kernel's global descriptor table (file_descriptors, from build/kernel.map) is read with the QEMU
-# monitor: 16 entries while a program holds its handles, none after it ended, by exit or by the
-# fault.
+# only valid in the process that opened it; the child leaves CHILD.TXT only if every one of its
+# checks passed, the parent waits for it and reports; both programs end), nospace (until
+# -ENOSPC), fullroot (until -ENOSPC), hold and crash (16 handles open at exit and at a #UD). Every
+# mode reports on the debug log (TAP lines, programs/stdlib/src/tap.h) and ends with exit status 0;
+# the shell starts the next one when the program's "# end" line is there. The kernel's global
+# descriptor table (file_descriptors, from build/kernel.map) is read with the QEMU monitor, the
+# only way to see it: 16 entries while a program holds its handles, none after it ended, by exit
+# or by the fault ("# fault 6").
 #
 # After boot 1: mdir/mtype show every file with the expected bytes, both FATs are the same, every
 # cluster up to the last usable one is taken and the partial cluster after it is not, the root is
 # full, the image size didn't change, and fsck.fat -n finds nothing on the image before and after
-# (scripts/tests/lib/fsck-fat.sh: exit 0, only the version and summary lines, 61,029 clusters).
+# (scripts/tests/lib/fsck-fat.sh: exit 0, only the version and summary lines).
 # Boot 2 (same image): filetest.elf verify reads it all back, and copy.elf still runs.
 # bin/os.bin must not change.
 #
@@ -40,17 +41,14 @@ export QEMU_TIMEOUT="${QEMU_TIMEOUT:-600}"
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/file-syscalls
 PROGRAM=programs/filetest/build/filetest.elf
 BLANK_ELF=programs/blank/build/blank.elf
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] && [ -f "$BLANK_ELF" ] && [ -f build/kernel.map ] ||
-    { echo "file-syscalls: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin file-syscalls "$PROGRAM" "$BLANK_ELF" build/kernel.map
 rm -rf "$OUT"/*
 
 IMG="$OUT/file-syscalls.bin"
 python3 -B scripts/tests/lib/legacy-fat-image.py labelled "$IMG" > "$OUT/legacy.txt"
+CLUSTERS=$(sed -n 's/^clusters=//p' "$OUT/legacy.txt")
 size_before=$(stat -c %s "$IMG")
 printf 'keep\n' > "$OUT/keep.txt"
 printf 'old file contents, longer than the new ones\n' > "$OUT/oldfile.txt"
@@ -65,7 +63,6 @@ deep=A dirs=(::A)
 for ((i = 1; i < 49; i++)); do deep="$deep/A"; dirs+=("::$deep"); done
 mmd -i "$IMG" "${dirs[@]}"
 mcopy -i "$IMG" "$OUT/keep.txt" "::$deep/TT.TXT"
-DEEP_PATH="0:/$deep/TT.TXT"
 
 # fat_info <image>: geometry, the last usable cluster and the FAT state, as shell assignments.
 fat_info() {
@@ -128,17 +125,6 @@ open_files() {
     wait_file "$Q_OUT/fd.bin" 2048 || { echo -1; return; }
     od -An -v -tx4 -w4 "$Q_OUT/fd.bin" | awk '$1 != "00000000" { n++ } END { print n + 0 }'
 }
-# The kernel's process slots (processes, static in process.c): how many are in use. A slot is
-# cleared while the program ends, before the kernel returns to ring 3, where keys are taken.
-. ./scripts/tests/lib/kernel-symbols.sh
-kernel_symbols_or_stop "$OUT" file-syscalls || exit 1
-process_slots() {
-    local size=$((0x$MAX_PROCESSES * 4))
-    rm -f "$Q_OUT/processes.bin"
-    qemu_cmd "pmemsave 0x$SYM_PROCESSES $size \"$Q_OUT/processes.bin\""
-    wait_file "$Q_OUT/processes.bin" "$size" || { echo -1; return; }
-    od -An -v -tx4 -w4 "$Q_OUT/processes.bin" | awk '$1 != "00000000" { n++ } END { print n + 0 }'
-}
 # wait_open <n> <seconds>: until the table holds n open files (it changes while a program ends).
 wait_open() {
     local deadline=$((SECONDS + $2)) n=-1
@@ -152,122 +138,81 @@ wait_open() {
     return 1
 }
 
-# wait_line <text> <seconds>: until a screen line is <text> once the shell's prompt is taken out
-# (has_row). The typed command line never matches.
-wait_line() {
-    local text="$1" deadline=$((SECONDS + $2))
-    while ((SECONDS < deadline)); do
-        qemu_running || { echo "  QEMU is not running, stopped waiting for \"$text\""; return 1; }
-        screen_snapshot
-        if has_row "$Q_OUT/screen.txt" "$text"; then
-            echo "  \"$text\" on screen after ${SECONDS} s"
-            return 0
-        fi
-        sleep 0.5
-    done
-    echo "  gave up waiting for \"$text\" after $2 s"
-    return 1
-}
-
-# step <command> <marker> <tag>: run a command from the shell, wait for its last line, keep the screen.
+# step <tag> <command> [<ends>]: run the command at the shell and wait for its "# end" line (the n-th, for a program
+# that starts another copy of itself). Its log lines go to <tag>.log, its exit status to <tag>.status. A step that
+# didn't end or reported a "not ok" stops the later ones (an old kernel fails the first one at once).
 alive=1
 step() {
-    local command="$1" marker="$2" tag="$3"
+    local tag="$1" command="$2" ends="${3:-1}"
     [ "$alive" = 1 ] || return 1
-    type_line "$command"
-    if wait_line "$marker" "$RUN_TIMEOUT"; then
-        cp "$Q_OUT/screen.txt" "$OUT/screen-$tag.txt"
-        return 0
+    wait_shell "$RUN_TIMEOUT" || { alive=0; return 1; }
+    start_program "$command"
+    end_program "$RUN_TIMEOUT" "$ends" || alive=0
+    cp "$Q_RUN_LOG" "$OUT/$tag.log"
+    echo "status=$Q_STATUS" > "$OUT/$tag.status"
+    ! grep -q '^not ok' "$OUT/$tag.log" || alive=0
+    [ "$alive" = 1 ]
+}
+# hold_step <tag> <mode>: filetest.elf <mode> opens 16 handles and waits for a key (it says so on the log): the table
+# holds them; after the key it ends (hold) or faults (crash) and the table is empty again.
+hold_step() {
+    local tag="$1" mode="$2" ready
+    [ "$alive" = 1 ] || return 1
+    wait_shell "$RUN_TIMEOUT" || { alive=0; return 1; }
+    ready=$(log_count '^# ready filetest$')
+    start_program "filetest.elf $mode"
+    if wait_ready filetest $((ready + 1)) "$RUN_TIMEOUT"; then
+        wait_open 16 10 || true
+        qemu_cmd "sendkey k"
     fi
-    cp "$Q_OUT/screen.txt" "$OUT/screen-$tag.txt" 2> /dev/null || true
-    alive=0
-    return 1
-}
-# ended <tag> <mode>...: until one screen shows, for each mode, the row "filetest: end <mode>"
-# (has_row), and then the kernel's process slots hold only the shell:
-# every one of those programs has printed its last line and ended, so the next keys go to the
-# shell. Its exit row isn't enough: the other program can print between a program's last line
-# and its exit. Keeps that screen as screen-<tag>.txt.
-ended() {
-    local tag="$1" deadline=$((SECONDS + RUN_TIMEOUT)) m all
-    shift
-    [ "$alive" = 1 ] || return 1
-    while ((SECONDS < deadline)); do
-        qemu_running || break
-        screen_snapshot
-        all=1
-        for m in "$@"; do
-            has_row "$Q_OUT/screen.txt" "filetest: end $m" || { all=0; break; }
-        done
-        if [ "$all" = 1 ] && [ "$(process_slots)" = 1 ]; then
-            echo "  filetest $* ended after ${SECONDS} s"
-            cp "$Q_OUT/screen.txt" "$OUT/screen-$tag.txt"
-            return 0
-        fi
-        sleep 0.5
-    done
-    echo "  gave up waiting for filetest $* to end"
-    cp "$Q_OUT/screen.txt" "$OUT/screen-$tag.txt" 2> /dev/null || true
-    alive=0
-    return 1
-}
-# The mode passed: stop the later steps if not (an old kernel fails the first one at once).
-passed() {
-    grep -qF "filetest: $1 PASS" "$OUT/screen-$1.txt" 2> /dev/null && return 0
-    echo "  filetest $1 did not pass:"; grep -F 'filetest:' "$OUT/screen-$1.txt" 2> /dev/null | sed 's/^/    /' || true
-    alive=0
-    return 1
+    end_program "$RUN_TIMEOUT" || alive=0
+    cp "$Q_RUN_LOG" "$OUT/$tag.log"
+    echo "status=$Q_STATUS" > "$OUT/$tag.status"
+    wait_open 0 10 || true
 }
 
 echo "file-syscalls: boot 1"
 : > "$OUT/open-files.txt"
 qemu_start "$IMG" "$OUT/boot1"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    echo "banner" > "$OUT/boot1-banner.txt"
+if wait_shell "$BOOT_TIMEOUT"; then
     wait_open 0 10 || alive=0
-    { step "filetest.elf write" "filetest: end write" write && passed write; } || true
-    step "copy.elf copied1" "copied1" copy || true
-    { step "filetest.elf errors" "filetest: end errors" errors && passed errors; } || true
-    { step "filetest.elf parent" "filetest: end parent" parent && ended parent child parent && passed parent; } || true
-    { step "filetest.elf nospace" "filetest: end nospace" nospace && passed nospace; } || true
-    { step "filetest.elf fullroot" "filetest: end fullroot" fullroot && passed fullroot; } || true
-    if step "filetest.elf hold" "filetest: hold armed" hold; then
-        wait_open 16 10 || true
-        qemu_cmd "sendkey k"
-        { wait_line "filetest: end hold" "$RUN_TIMEOUT" && wait_open 0 10; } || true
-    fi
-    if step "filetest.elf crash" "filetest: crash armed" crash; then
-        wait_open 16 10 || true
-        qemu_cmd "sendkey k"
-        { wait_line "filetest: raising #UD" "$RUN_TIMEOUT" && wait_open 0 10; } || true
-    fi
-    { [ "$alive" = 1 ] && step "blank.elf after1" "after1" after; } || true
+    step write "filetest.elf write" || true
+    step copy "copy.elf copied1" || true
+    step errors "filetest.elf errors" || true
+    step parent "filetest.elf parent" 2 || true
+    step nospace "filetest.elf nospace" || true
+    step fullroot "filetest.elf fullroot" || true
+    hold_step hold hold
+    hold_step crash crash
+    step after "blank.elf after1" || true
 fi
 qemu_stop || true
-cp "$Q_OUT/debugcon.log" "$OUT/debugcon-boot1.log" 2> /dev/null || true
-# Program lines are checked without the shell's prompt (rows_without_prompt).
-rows() { if [ -f "$1" ]; then rows_without_prompt "$1" > "$2"; else : > "$2"; fi; }
-rows "$OUT/screen-copy.txt" "$OUT/rows-copy.txt"
-rows "$OUT/boot1/screen.txt" "$OUT/rows-boot1.txt"
+for t in write copy errors parent nospace fullroot hold crash after; do
+    [ -f "$OUT/$t.log" ] || : > "$OUT/$t.log"
+    [ -f "$OUT/$t.status" ] || echo "status=none" > "$OUT/$t.status"
+done
 
-check "boot 1: shell started"                         "$OUT/boot1-banner.txt"   "banner" line
-check "write: create, write, append, seek, read, truncate, copy" "$OUT/screen-write.txt" "filetest: write PASS"
-check "copy.elf (written by filetest) runs"           "$OUT/rows-copy.txt"      "copied1" line
-check "errors: handles, paths, pointers, operands, 17th open" "$OUT/screen-errors.txt" "filetest: errors PASS"
-check "parent: handle not valid in the child"         "$OUT/screen-parent.txt"  "filetest: child PASS"
-check "parent: handle still valid in the parent"      "$OUT/screen-parent.txt"  "filetest: parent PASS"
-check "nospace: -ENOSPC at the last usable cluster"   "$OUT/screen-nospace.txt" "filetest: nospace PASS"
-check "fullroot: -ENOSPC in a full root"              "$OUT/screen-fullroot.txt" "filetest: fullroot PASS"
+check "no kernel panic (boot 1)"                      "$OUT/boot1/debugcon.log" "$Q_PANIC" absent
+tap_check "write: create, write, append, seek, read, truncate, copy" "$OUT/write.log"
+tap_check "errors: handles, paths, pointers, operands, 17th open" "$OUT/errors.log"
+tap_check "parent: its handle still valid, CHILD.TXT left by the child (the handle was not valid there)" "$OUT/parent.log"
+tap_check "nospace: -ENOSPC at the last usable cluster" "$OUT/nospace.log"
+tap_check "fullroot: -ENOSPC in a full root"          "$OUT/fullroot.log"
+tap_check "hold: 16 handles opened"                   "$OUT/hold.log"
+tap_check "crash: 16 handles opened"                  "$OUT/crash.log"
+for t in write copy errors nospace fullroot hold after; do
+    check "$t: exited with status 0" "$OUT/$t.status" "status=0" line
+done
+check_that "parent and child both exited with status 0" test "$(grep -c '^# exit 0 filetest.elf$' "$OUT/parent.log")" = 2
+check_that "crash: the #UD ended the program (# fault 6)" grep -q '^# fault 6 ' "$OUT/crash.log"
 check "kernel table empty at the idle shell"          "$OUT/open-files.txt"     "open=0" line
 grep -c '^open=16$' "$OUT/open-files.txt" > "$OUT/held.txt" || true
 grep -c '^open=0$' "$OUT/open-files.txt" > "$OUT/released.txt" || true
 check "16 open files while hold and crash run"        "$OUT/held.txt"           "2" line
 check "all released after exit and after #UD"         "$OUT/released.txt"       "3" line
-check "the shell still runs programs afterwards"      "$OUT/rows-boot1.txt"     "after1" line
-check "no kernel panic (boot 1)"                      "$OUT/boot1/debugcon.log" "PANIC" absent
 
 # From outside: mtools, the FAT, fsck.fat.
-nospace_bytes=$(grep -ohE 'filetest: nospace bytes [0-9]+' "$OUT/screen-nospace.txt" 2> /dev/null | awk '{ print $4 }' || true)
+nospace_bytes=$(awk '$1 == "#" && $2 == "nospace" && $3 == "bytes" { print $4 }' "$OUT/nospace.log" 2> /dev/null || true)
 fat_info "$IMG" > "$OUT/written-fat.txt"
 {
     . "$OUT/written-fat.txt"
@@ -308,24 +253,27 @@ check "the partial cluster after it never used"       "$OUT/outside.txt" "nothin
 check "root directory full"                           "$OUT/outside.txt" "root directory full" line
 check "image size unchanged by the writes"            "$OUT/outside.txt" "image size unchanged" line
 
-fsck_clean "fsck.fat: the fixture is clean"   "$OUT/fixture.bin" 61029 "$OUT/fsck-fixture.log"
-fsck_clean "fsck.fat: clean after the writes" "$IMG"              61029 "$OUT/fsck-written.log"
+fsck_clean "fsck.fat: the fixture is clean"   "$OUT/fixture.bin" "$CLUSTERS" "$OUT/fsck-fixture.log"
+fsck_clean "fsck.fat: clean after the writes" "$IMG"              "$CLUSTERS" "$OUT/fsck-written.log"
 
 echo "file-syscalls: boot 2 (same image)"
 alive=1
-if [ -f "$OUT/screen-write.txt" ] && grep -qF "filetest: write PASS" "$OUT/screen-write.txt"; then
+if tap_verdict "$OUT/write.log" > /dev/null; then
     qemu_start "$IMG" "$OUT/boot2"
-    if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-        { step "filetest.elf verify" "filetest: end verify" verify && passed verify; } || true
-        step "copy.elf copied2" "copied2" copy2 || true
+    if wait_shell "$BOOT_TIMEOUT"; then
+        step verify "filetest.elf verify" || true
+        step copy2 "copy.elf copied2" || true
     fi
     qemu_stop || true
 fi
-rows "$OUT/screen-copy2.txt" "$OUT/rows-copy2.txt"
-check "boot 2: everything reads back after a reboot"  "$OUT/screen-verify.txt" "filetest: verify PASS"
-check "boot 2: copy.elf still runs"                   "$OUT/rows-copy2.txt"    "copied2" line
-check "no kernel panic (boot 2)"                      "$OUT/boot2/debugcon.log" "PANIC" absent
+for t in verify copy2; do
+    [ -f "$OUT/$t.log" ] || : > "$OUT/$t.log"
+    [ -f "$OUT/$t.status" ] || echo "status=none" > "$OUT/$t.status"
+done
+tap_check "boot 2: everything reads back after a reboot" "$OUT/verify.log"
+check "boot 2: filetest verify exited with status 0"  "$OUT/verify.status" "status=0" line
+check "boot 2: copy.elf still runs (status 0)"        "$OUT/copy2.status"  "status=0" line
+check "no kernel panic (boot 2)"                      "$OUT/boot2/debugcon.log" "$Q_PANIC" absent
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
+check_image_unchanged
 finish file-syscalls

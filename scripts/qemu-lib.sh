@@ -476,6 +476,7 @@ type_line() {
             '.') key=dot ;;
             '/') key=slash ;;
             '-') key=minus ;;
+            ':') key=shift-semicolon ;;
             *)   key="$c" ;;
         esac
         qemu_cmd "sendkey $key"
@@ -575,7 +576,8 @@ finish() {
 #                                 compile $OUT/host-<name> (log host-<name>-build.log) with the flags every host
 #                                 check has (-O0 unless HOST_OPT) and the caller's; shows why it failed
 #   host_run <name> [<argument>...]
-#                                 run it (HOST_TIMEOUT seconds, default 600): output in host-<name>.log, exit status
+#                                 run it (HOST_TIMEOUT seconds, default 600; ASAN_OPTIONS from HOST_ASAN_OPTIONS, default
+#                                 detect_leaks=0): output in host-<name>.log, exit status
 #                                 in host-<name>-status.txt, both also in HOST_LOG and HOST_STATUS
 #   host_check <name> [<cc flag>...] -- <source>... [-- <argument>...]
 #                                 host_build, host_run and one check that it built and exited with status 0
@@ -624,7 +626,7 @@ host_run() {
     shift
     HOST_LOG="$OUT/host-$name.log"
     if [ -x "$OUT/host-$name" ]; then
-        if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
+        if ASAN_OPTIONS="${HOST_ASAN_OPTIONS:-detect_leaks=0}" UBSAN_OPTIONS=print_stacktrace=1 \
                 timeout "${HOST_TIMEOUT:-600}" "$OUT/host-$name" "$@" > "$HOST_LOG" 2>&1; then status=0; else status=$?; fi
         grep -v '^  ok ' "$HOST_LOG" | head -n 60 | sed 's/^/  /' || true
     fi

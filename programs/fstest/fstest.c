@@ -3,6 +3,15 @@
 #include "string.h"
 #include "stdlib.h"
 #include "memory.h"
+#include "tap.h"
+
+// The program's results go to the debug log as TAP lines (tap.h): one result per mode, a failed call
+// names itself. The screen lines stay.
+static int finish(int failed)
+{
+    int status = tap_done();
+    return failed ? 1 : status;
+}
 
 static int zero_tail(const char *s, int size)
 {
@@ -26,6 +35,8 @@ static void bad(const char *what, const char *path, uint32_t cursor, void *out, 
     if (res != -EINVARG || written)
     {
         printf("fstest: bad FAIL %s cursor %i result %i%s\n", what, cursor, res, written ? " wrote" : "");
+        tap_fail("bad", what);
+        tap_note("bad result", res);
         bad_failed++;
     }
 }
@@ -44,6 +55,7 @@ static int bad_mode(const char *dir)
     if (next != 0 || !end || !p || !q || !path || !small || n > 64)
     {
         printf("fstest: bad FAIL setup %i\n", next);
+        tap_fail("bad", "setup");
         return 1;
     }
     free(q);   // the page after p is no longer the program's
@@ -65,6 +77,7 @@ static int bad_mode(const char *dir)
     }
     if (bad_failed) return 1;
     printf("fstest: bad %i cases PASS\n", bad_cases);
+    tap_ok(bad_cases > 0, "bad: every bad pointer refused with -EINVARG and nothing written");
     return 0;
 }
 
@@ -78,11 +91,12 @@ static int open_long_test(void)
     char *span = 0;
     unsigned int *operands = 0;
     struct rorthox_file_stat stat;
-#define EXPECT(test, label) do { if (!(test)) { printf("fstest: open-long FAIL %s\n", label); goto out; } } while (0)
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: open-long FAIL %s\n", label); tap_fail("open-long", label); goto out; } } while (0)
     fd = rorthox_open_long("0:/Mixed.txt", RORTHOX_FILE_WRITE);
     if (fd < 1 || fd > RORTHOX_FILE_MAX_OPEN)
     {
         printf("fstest: open-long FAIL initial handle %i\n", fd);
+        tap_fail("open-long", "initial handle");
         goto out;
     }
     EXPECT(fd == 1, "first handle");
@@ -162,6 +176,7 @@ out:
     if (span) free(span);
     if (operands) free(operands);
     printf("fstest: open-long %s\n", failed ? "FAIL" : "PASS");
+    if (!failed) tap_ok(true, "open-long: every call gave what the contract says");
 #undef EXPECT
     return failed;
 }
@@ -177,7 +192,7 @@ static int unlink_test(void)
     int fd = 0, failed = 1, res;
     char unterminated[260], text[8] = {0};
     char *span = 0;
-#define EXPECT(test, label) do { if (!(test)) { printf("fstest: unlink FAIL %s\n", label); goto out; } } while (0)
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: unlink FAIL %s\n", label); tap_fail("unlink", label); goto out; } } while (0)
     res = rorthox_unlink("0:/ROOT.TXT");
     EXPECT(res == 0, "root file result");
     EXPECT(absent("0:/ROOT.TXT") && rorthox_open("0:/ROOT.TXT", RORTHOX_FILE_READ) < 0, "root file gone");
@@ -228,6 +243,7 @@ out:
     if (fd > 0) rorthox_close(fd);
     if (span) free(span);
     printf("fstest: unlink %s\n", failed ? "FAIL" : "PASS");
+    if (!failed) tap_ok(true, "unlink: every call gave what the contract says");
 #undef EXPECT
     return failed;
 }
@@ -258,7 +274,7 @@ static int mkdir_test(void)
     int fd = 0, failed = 1;
     char unterminated[260], text[8] = {0}, path[16];
     char *span = 0;
-#define EXPECT(test, label) do { if (!(test)) { printf("fstest: mkdir FAIL %s\n", label); goto out; } } while (0)
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: mkdir FAIL %s\n", label); tap_fail("mkdir", label); goto out; } } while (0)
     EXPECT(rorthox_mkdir("0:/A long directory name for mkdir") == 0, "long name result");
     EXPECT(empty_dir("0:/A long directory name for mkdir") && listed_dir("0:/", "A long directory name for mkdir"),
         "long name listed");
@@ -316,6 +332,7 @@ out:
     if (fd > 0) rorthox_close(fd);
     if (span) free(span);
     printf("fstest: mkdir %s\n", failed ? "FAIL" : "PASS");
+    if (!failed) tap_ok(true, "mkdir: every call gave what the contract says");
 #undef EXPECT
     return failed;
 }
@@ -325,7 +342,7 @@ static int rmdir_test(void)
     int fd = 0, failed = 1;
     char unterminated[260], text[8] = {0}, path[16];
     char *span = 0;
-#define EXPECT(test, label) do { if (!(test)) { printf("fstest: rmdir FAIL %s\n", label); goto out; } } while (0)
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: rmdir FAIL %s\n", label); tap_fail("rmdir", label); goto out; } } while (0)
     EXPECT(rorthox_rmdir("0:/EMPTY") == 0 && absent("0:/EMPTY") && !listed_dir("0:/", "EMPTY"), "short name");
     EXPECT(rorthox_rmdir("0:/EMPTY") == -ENOENT, "second rmdir");
     EXPECT(rorthox_rmdir("0:/An empty directory with a long name") == 0 &&
@@ -390,6 +407,7 @@ out:
     if (fd > 0) rorthox_close(fd);
     if (span) free(span);
     printf("fstest: rmdir %s\n", failed ? "FAIL" : "PASS");
+    if (!failed) tap_ok(true, "rmdir: every call gave what the contract says");
 #undef EXPECT
     return failed;
 }
@@ -425,7 +443,7 @@ static int rename_test(void)
     char unterminated[260];
     char *span = 0;
     unsigned int *operands = 0;
-#define EXPECT(test, label) do { if (!(test)) { printf("fstest: rename FAIL %s\n", label); goto out; } } while (0)
+#define EXPECT(test, label) do { if (!(test)) { printf("fstest: rename FAIL %s\n", label); tap_fail("rename", label); goto out; } } while (0)
     // The root has two free slots: a name of four slots doesn't fit, one of one slot does.
     EXPECT(rorthox_rename("0:/SHORT.TXT", "0:/A short file with a long name.txt") == -ENOSPC &&
         holds("0:/SHORT.TXT", "short\n", 6) && absent("0:/A short file with a long name.txt"), "full root");
@@ -510,20 +528,21 @@ out:
     if (span) free(span);
     if (operands) free(operands);
     printf("fstest: rename %s\n", failed ? "FAIL" : "PASS");
+    if (!failed) tap_ok(true, "rename: every call gave what the contract says");
 #undef EXPECT
     return failed;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strncmp(argv[1], "open-long", 10) == 0) return open_long_test();
-    if (argc == 2 && strncmp(argv[1], "unlink", 7) == 0) return unlink_test();
-    if (argc == 2 && strncmp(argv[1], "mkdir", 6) == 0) return mkdir_test();
-    if (argc == 2 && strncmp(argv[1], "rmdir", 6) == 0) return rmdir_test();
-    if (argc == 2 && strncmp(argv[1], "rename", 7) == 0) return rename_test();
+    if (argc == 2 && strncmp(argv[1], "open-long", 10) == 0) return finish(open_long_test());
+    if (argc == 2 && strncmp(argv[1], "unlink", 7) == 0) return finish(unlink_test());
+    if (argc == 2 && strncmp(argv[1], "mkdir", 6) == 0) return finish(mkdir_test());
+    if (argc == 2 && strncmp(argv[1], "rmdir", 6) == 0) return finish(rmdir_test());
+    if (argc == 2 && strncmp(argv[1], "rename", 7) == 0) return finish(rename_test());
     if (argc == 3 && strncmp(argv[1], "bad", 4) == 0)
     {
-        return bad_mode(argv[2]);
+        return finish(bad_mode(argv[2]));
     }
     if (argc != 4 || strncmp(argv[1], "list", 5) != 0)
     {
@@ -554,17 +573,30 @@ int main(int argc, char **argv)
             }
             if (next < 0 || count != expected) goto fail;
             printf("fstest: list %i PASS\n", count);
-            return 0;
+            tap_ok(true, "list: every entry well formed, the count as expected, nothing written at the end");
+            return finish(0);
         }
         if ((uint32_t)next <= cursor || next > 65536 || out.attributes > 255 ||
             ((out.attributes & 0x10) && out.filesize) ||
             !zero_tail(out.name, sizeof(out.name)) || !zero_tail(out.short_name, sizeof(out.short_name)) ||
             out.reserved[0] || out.reserved[1] || out.reserved[2]) goto fail;
         printf("entry %i %i %i %s | %s\n", next, out.filesize, out.attributes, out.name, out.short_name);
+        // The same entry on the debug log: "# entry <cursor> <size> <attributes> <name> | <short name>".
+        char fields[320];
+        strcpy(fields, itoa(out.filesize));
+        strcpy(fields + strlen(fields), " ");
+        strcpy(fields + strlen(fields), itoa(out.attributes));
+        strcpy(fields + strlen(fields), " ");
+        strcpy(fields + strlen(fields), out.name);
+        strcpy(fields + strlen(fields), " | ");
+        strcpy(fields + strlen(fields), out.short_name);
+        tap_note_string("entry", next, fields);
         cursor = next;
         count++;
     }
 fail:
     printf("fstest: list FAIL count %i expected %i\n", count, expected);
-    return 1;
+    tap_fail("list", "an entry, the count or the end of the listing is wrong");
+    tap_note("list count", count);
+    return finish(1);
 }

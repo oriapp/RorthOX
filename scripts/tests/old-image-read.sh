@@ -12,7 +12,8 @@
 # CHILD.TXT and SUB/NOTE.TXT. The kernel boots from that image and
 # loads the shell from it; "filetest.elf oldread" then reads every file through the 8.3 file
 # syscalls (open, read, seek, stat, close) and compares each byte with what was written; a WRITE
-# open of DATA.BIN must give -ERDONLY. The image must not change. bin/os.bin must not change.
+# open of DATA.BIN must give -ERDONLY. The program reports on the debug log (TAP lines,
+# programs/stdlib/src/tap.h) and exits with status 0. The image must not change. bin/os.bin must not change.
 #
 # Env: BOOT_TIMEOUT=60   RUN_TIMEOUT=120
 
@@ -67,35 +68,24 @@ check "fixture: DATA.BIN's 2 clusters on both sides of GAP.BIN" "$OUT/fixture.tx
 check "fixture: DATA.BIN reads back on the host"  "$OUT/fixture.txt" "DATA.BIN reads back on the host" line
 image_before=$(sha256sum "$IMG" | cut -d' ' -f1)
 
-# wait_line <text> <seconds>: until a screen line is <text>, or "> " and <text> (the shell's prompt
-# can land in front of a program's line). The typed command line never matches.
-wait_line() {
-    local text="$1" deadline=$((SECONDS + $2))
-    while ((SECONDS < deadline)); do
-        qemu_running || { echo "  QEMU is not running, stopped waiting for \"$text\""; return 1; }
-        screen_snapshot
-        if awk -v t="$text" '$0 == t || $0 == "> " t { found = 1 } END { exit !found }' "$Q_OUT/screen.txt"; then
-            echo "  \"$text\" on screen after ${SECONDS} s"
-            return 0
-        fi
-        sleep 0.5
-    done
-    echo "  gave up waiting for \"$text\" after $2 s"
-    return 1
-}
-
 echo "old-image-read: boot from the old-layout image"
 qemu_start "$IMG" "$OUT/boot"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "filetest.elf oldread"
-    wait_line "filetest: end oldread" "$RUN_TIMEOUT" || true
+if wait_shell "$BOOT_TIMEOUT"; then
+    echo up > "$OUT/shell.txt"
+    run_program "filetest.elf oldread" "$RUN_TIMEOUT" || true
+    echo "status=$Q_STATUS" > "$OUT/status.txt"
+    cp "$Q_RUN_LOG" "$OUT/oldread.log"
+    after=none
+    if wait_shell "$RUN_TIMEOUT" && run_program "blank.elf after" "$RUN_TIMEOUT"; then after=$Q_STATUS; fi
+    echo "status=$after" > "$OUT/after.status"
 fi
 qemu_stop || true
-grep -F 'filetest:' "$OUT/boot/screen.txt" 2> /dev/null | sed 's/^/  /' || true
 
-check "the shell loaded from the old image"       "$OUT/boot/screen.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "every file read back byte for byte"        "$OUT/boot/screen.txt" "filetest: oldread PASS"
-check "no kernel panic"                           "$OUT/boot/debugcon.log" "PANIC" absent
+check "the shell loaded from the old image and came up" "$OUT/shell.txt" "up" line
+tap_check "every file read back byte for byte"    "$OUT/oldread.log"
+check "filetest oldread exited with status 0"     "$OUT/status.txt" "status=0" line
+check "blank.elf runs afterwards from the old image"  "$OUT/after.status" "status=0" line
+check "no kernel panic"                           "$OUT/boot/debugcon.log" "$Q_PANIC" absent
 [ "$(sha256sum "$IMG" | cut -d' ' -f1)" = "$image_before" ] && echo unchanged > "$OUT/old-image.txt" || echo changed > "$OUT/old-image.txt"
 check "the old image not changed by the reads"    "$OUT/old-image.txt" "unchanged" line
 [ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"

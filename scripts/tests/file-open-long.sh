@@ -23,34 +23,28 @@
 #
 # QEMU: the shell runs fstest.elf open-long, which makes the same calls through the real ABI and
 # the real checked copies (fstest.elf is the same program for every kernel: on a kernel without
-# syscall 25 its first call returns 0 and it prints "FAIL initial handle 0"). A guest-state
-# rendezvous after the run: fstest has ended and the shell is alone. Then mtools finds what was
+# syscall 25 its first call returns 0 and it reports "not ok 1 open-long # initial handle"
+# (the results are TAP lines on the debug log, programs/stdlib/src/tap.h). Then mtools finds what was
 # created (right bytes), not what was refused, the read-only file and the label untouched, the full
 # directory grown from one cluster to two with the old records as they were, fsck.fat -n clean
 # (exit 0 and only the two normal lines).
 #
 # Needs python3, mtools, fsck.fat. Env: HOST_CC=cc   HOST_OPT=-O0 (the host check's optimization)
-# BOOT_TIMEOUT=60   RUN_TIMEOUT=120   STATE_TIMEOUT=20   FSCK_FAT=fsck.fat
+# BOOT_TIMEOUT=60   RUN_TIMEOUT=120   FSCK_FAT=fsck.fat
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-120}"
-STATE_TIMEOUT="${STATE_TIMEOUT:-20}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
 . ./scripts/tests/lib/fsck-fat.sh
+. ./scripts/tests/lib/fstest.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/file-open-long
 PROGRAM=programs/fstest/build/fstest.elf
+host_begin file-open-long "$PROGRAM"
 FIX="$OUT/fixtures"
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] || { echo "file-open-long: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -rf "$FIX" "$OUT/qemu"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log
+Q="$OUT/qemu"
+rm -rf "$FIX" "$Q"
 
 echo "file-open-long: fixtures"
 if python3 -B scripts/tests/lib/open-long-image.py make "$FIX" bin/os.bin "$PROGRAM" > "$OUT/fixtures.log" 2>&1; then
@@ -63,63 +57,18 @@ read -r image clusters < "$FIX/counts.txt" 2> /dev/null || { image=open-long.img
 fsck_clean "fsck.fat: the fixture image is clean" "$FIX/$image" "$clusters" "$OUT/fsck-fixture.log"
 
 echo "file-open-long: host check"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -ffunction-sections -fdata-sections \
-        -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/file-open-long.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/isr80h/fs.c kernel/task/process.c kernel/fs/file.c kernel/fs/pparser.c kernel/fs/fat/fat16.c \
-        kernel/fs/fat/vfat.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c \
-        -Wl,--gc-sections -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
-            "$OUT/host-check" "$FIX/before.img" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed -n '1,40s/^/  /p' "$OUT/host-check.log"
-    [ "$(wc -l < "$OUT/host-check.log")" -le 40 ] || tail -n 1 "$OUT/host-check.log" | sed 's/^/  .../'
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
-grep -E "^file-open-long host check: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > "$OUT/host-summary.txt" 2> /dev/null || true
+host_check check -ffunction-sections -fdata-sections $HOST_UBSAN -- \
+    scripts/tests/host/file-open-long.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/isr80h/fs.c kernel/task/process.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -Wl,--gc-sections -- \
+    "$FIX/before.img"
+grep -E "^file-open-long host check: [1-9][0-9]* checks, 0 failed$" "$HOST_LOG" > "$OUT/host-summary.txt" 2> /dev/null || true
 check "host check: every check passed" "$OUT/host-summary.txt" "checks, 0 failed"
 
 echo "file-open-long: QEMU"
-guest_state_setup "$OUT" || { check "kernel symbols for the rendezvous found" "$OUT/symbols.txt" "found" line; finish file-open-long; }
-GDB_DIR=
-cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
-Q_CLEANUP=cleanup
-trap qemu_exit EXIT
-GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-SOCK="$GDB_DIR/gdb"
-Q="$OUT/qemu"
 mkdir -p "$Q"
 cp "$FIX/$image" "$Q/open-long.img"
 cp "$FIX/before.img" "$Q/before.img"
-
-QEMU_FLAGS="${QEMU_FLAGS:-} -gdb unix:$SOCK,server=on,wait=off" qemu_start "$Q/open-long.img" "$Q"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" &&
-        guest_state "$SOCK" "$Q/state-boot.txt" boot timeout="$STATE_TIMEOUT" owner=first save="$Q/shell.txt" screen="$Q/screen-boot.txt"; then
-    type_line "fstest.elf open-long"
-    if wait_screen_lines "$RUN_TIMEOUT" "regex:(> )?fstest: open-long (PASS|FAIL.*)"; then
-        guest_state "$SOCK" "$Q/state-run.txt" run timeout="$STATE_TIMEOUT" owner=first shell="$Q/shell.txt" screen="$Q/screen-run.txt" || true
-    fi
-fi
-qemu_stop || true
-
-check "kernel symbols for the rendezvous found" "$OUT/symbols.txt" "found" line
-check "boot: kernel reached the end of init (debugcon)" "$Q/debugcon.log" "Thats cool"
-check "boot: no kernel panic (debugcon)" "$Q/debugcon.log" "PANIC" absent
-for tag in boot run; do
-    check "$tag: stopped at the shell's getkey"   "$Q/state-$tag.txt" "PASS ${tag}_rendezvous" line
-    check "$tag: the shell is the only task"      "$Q/state-$tag.txt" "PASS ${tag}_task_count" line
-    check "$tag: the shell owns the keyboard"     "$Q/state-$tag.txt" "PASS ${tag}_keyboard_owner" line
-done
-check "run: the same shell task" "$Q/state-run.txt" "PASS run_same_shell" line
-sed 's/^> //' "$Q/screen-run.txt" > "$Q/lines-run.txt" 2> /dev/null || true
-grep -E "fstest: open-long" "$Q/lines-run.txt" 2> /dev/null | sed 's/^/  /' || true
-check "QEMU: fstest open-long made every call as the contract says" "$Q/lines-run.txt" "fstest: open-long PASS" line
-check "QEMU: no open-long case failed" "$Q/screen-run.txt" "fstest: open-long FAIL" absent
+fstest_run "$Q/open-long.img" "$Q" open-long
 
 echo "file-open-long: the image, from outside"
 if python3 -B scripts/tests/lib/open-long-image.py inspect "$Q" > "$Q/inspect.log" 2>&1; then
@@ -132,6 +81,5 @@ check "mtools and raw reads: created, refused, unchanged and grown as expected" 
 check "inspection: no FAIL line" "$Q/inspect.log" "FAIL " absent
 fsck_clean "fsck.fat: the image the guest left is clean" "$Q/open-long.img" "$clusters" "$OUT/fsck-final.log"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
+check_image_unchanged
 finish file-open-long
