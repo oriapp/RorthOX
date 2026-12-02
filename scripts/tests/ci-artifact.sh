@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 'build/kernelfull.o', 'build/kernel.map',
                 'build/config/rorthox-config.h', 'build/config/rorthox-config.inc',
                 'build/config/rorthox-config.ld', 'build/config/rorthox-config.env',
-                'programs/stdlib/stdlib.elf')
+                'programs/stdlib/stdlib.elf', 'out/release/bin/os.bin',
+                'out/debug/bin/os.bin', 'out/debug/bin/kernel.bin')
     for name in required:
         p = repo / name
         p.parent.mkdir(parents=True, exist_ok=True)

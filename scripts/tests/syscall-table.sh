@@ -9,7 +9,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 
 run_gen() {
-    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/headers" > "$OUT/gen.log" 2>&1
+    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/headers" --profiles all,test > "$OUT/gen.log" 2>&1
 }
 valid() { run_gen; }
 refused() {
@@ -143,20 +143,30 @@ check_that 'C and NASM emit each pinned number and the count' python3 "$OUT/orac
 cp "$OUT/headers/rorthox-syscalls.h" "$OUT/expected.h"
 cp "$OUT/headers/rorthox-syscalls.inc" "$OUT/expected.inc"
 mutate reorder
-check_that 'row order does not change the emitted numbers' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && cmp "$1/expected.h" "$1/headers/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/headers/rorthox-syscalls.inc"' _ "$OUT"
+check_that 'row order does not change the emitted numbers' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test && cmp "$1/expected.h" "$1/headers/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/headers/rorthox-syscalls.inc"' _ "$OUT"
 mutate swap-numbers
-check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && ! python3 "$1/oracle.py" "$1/headers" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
+check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test && ! python3 "$1/oracle.py" "$1/headers" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
 printf '28  future_call  none -EINVARG - int (void)\n    appended entry\n' >> "$OUT/table.tbl"
-check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
+check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
 # Retired numbers remain in the ABI, but a retired user function must not be callable.
 printf '28  retired  none -EINVARG rorthox_retired int (void)\n    retired entry\n' > "$OUT/retired-row"
 cat include/rorthox/syscalls.tbl "$OUT/retired-row" > "$OUT/table.tbl"
 check_that 'a retired row has no user declaration or stub' bash -c '
-    python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" &&
+    python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test &&
     ! grep -q rorthox_retired "$1/headers/rorthox-syscalls-user.h" &&
     ! grep -q rorthox_retired "$1/headers/rorthox-syscalls.asm"' _ "$OUT"
-check_that 'an unused profile selector is refused' bash -c '! python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all > "$1/profiles.log" 2>&1' _ "$OUT"
+check_release_stubs() {
+    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/headers" --profiles all,test || return 1
+    sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/all-stubs.txt"
+    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/headers" --profiles all || return 1
+    sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/release-stubs.txt"
+    awk '$3 == "test" && $5 != "-" { print $5 }' "$OUT/table.tbl" | sort > "$OUT/test-stubs.txt"
+    [ -s "$OUT/all-stubs.txt" ] && [ -s "$OUT/test-stubs.txt" ] &&
+        diff -u "$OUT/test-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/release-stubs.txt") &&
+        diff -u "$OUT/release-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/test-stubs.txt")
+}
+check_that 'release profile omits exactly the test-only syscall stubs' check_release_stubs
 for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args six-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
     mutate "$case_name"
     check_that "invalid table refused: $case_name" refused
@@ -170,7 +180,7 @@ cp include/rorthox/syscalls.tbl "$OUT/probe.tbl"
 probe_nr=$(awk '/^[0-9]/ { n = $1 } END { print n + 1 }' "$OUT/probe.tbl")
 printf '%s  probe_call  all -EINVARG - int (int fd, void __user *buffer, unsigned int count)\n    test row\n' \
     "$probe_nr" >> "$OUT/probe.tbl"
-python3 scripts/gen-syscalls.py --table "$OUT/probe.tbl" --out "$OUT/kernel" > "$OUT/kernel.log" 2>&1
+python3 scripts/gen-syscalls.py --table "$OUT/probe.tbl" --out "$OUT/kernel" --profiles all,test > "$OUT/kernel.log" 2>&1
 handler_compiles() {
     printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/handler.c"
     i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/kernel" -I build/config -I kernel \
@@ -198,7 +208,7 @@ check_user_symbols() {
 }
 check_docs() {
     python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl \
-        --out "$OUT/headers" --docs "$OUT/expected.md" &&
+        --out "$OUT/headers" --profiles all,test --docs "$OUT/expected.md" &&
         cmp -s docs/syscalls.md "$OUT/expected.md"
 }
 check_that 'user library exports a function for each table user entry' check_user_symbols

@@ -72,3 +72,12 @@ QEMU_RAM_MIB = 128
 # First of the 4 I/O ports of QEMU's isa-debug-exit device (syscall 27 and the test harness).
 # 0 means no device: syscall 27 then never writes a port.
 DEBUG_EXIT_PORT = 0xf4
+
+# Profile switches: debug, test, release. Only these rows choose build features.
+PROFILES = debug test release
+CONFIG_DEBUGCON = y y n
+CONFIG_TEST_HOOKS = y y n
+CONFIG_SERIAL = y y y
+CONFIG_KLOG_DEBUG = y y n
+KLOG_CONSOLE_LEVEL = debug info info
+CONFIG_HEAP_CHECKS = y y n

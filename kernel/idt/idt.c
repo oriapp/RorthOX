@@ -1,3 +1,4 @@
+#include "include/kernel/kconfig.h"
 #include "idt.h"
 #include "config.h"
 #include "kernel.h"
@@ -121,11 +122,14 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
 
     // Leave the task's page directory before process_terminate frees it
     kernel_page();
-    dbg_puts("# fault ");
-    dbg_puts(itoa(interrupt));
-    dbg_puts(" ");
-    dbg_puts_printable(task->process->filename);
-    dbg_puts("\n");
+    if (IS_ENABLED(CONFIG_TEST_HOOKS))
+    {
+        dbg_puts("# fault ");
+        dbg_puts(itoa(interrupt));
+        dbg_puts(" ");
+        dbg_puts_printable(task->process->filename);
+        dbg_puts("\n");
+    }
     if (process_terminate(task->process) < 0)
     {
         exception_fatal_stop(interrupt, frame, cr2, "Failed to terminate faulting process");

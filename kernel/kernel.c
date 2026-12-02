@@ -21,6 +21,7 @@
 #include "task/tss.h"
 #include "gdt/gdt.h"
 #include "config.h"
+#include "include/kernel/kconfig.h"
 #include "status.h"
 #include "time/rtc/rtc.h"
 
@@ -76,9 +77,10 @@ void kernel_main()
     fpu_init();             // before the first task_switch, which process_load_switch below runs (FXRSTOR faults with CR0.EM or TS set); keeps PG/WP
     keyboard_init();        // IRQ1 callback; IRQ1 waits in the PIC until IF=1
 
-    dbg_puts("\33[31m");
-    dbg_puts("Thats cool");
-    dbg_puts("\033[0m\n");
+    if (IS_ENABLED(CONFIG_TEST_HOOKS))
+    {
+        dbg_puts("# profile " RORTHOX_PROFILE "\n");
+    }
 
     // Needs the heap, fs, disk and paging
     struct process *process = 0;

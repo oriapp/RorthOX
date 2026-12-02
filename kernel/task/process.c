@@ -1,3 +1,4 @@
+#include "include/kernel/kconfig.h"
 #include "process.h"
 #include "config.h"
 #include "status.h"
@@ -441,9 +442,12 @@ int process_terminate(struct process *process)
     // Unlink the process from the processes array
     process_unlink(process);
     // The process is gone: tell the debug log (exit and fault alike)
-    dbg_puts("# end ");
-    dbg_puts_printable(process->filename);
-    dbg_puts("\n");
+    if (IS_ENABLED(CONFIG_TEST_HOOKS))
+    {
+        dbg_puts("# end ");
+        dbg_puts_printable(process->filename);
+        dbg_puts("\n");
+    }
     kfree(process);
 
     print("Process was terminated\n"); // Replace with something. do something cool

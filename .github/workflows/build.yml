@@ -88,6 +88,8 @@ jobs:
         run: |
           ./ci/run.sh make all iso
           mkdir -p build/ci
+          ./ci/run.sh make PROFILE=release all
+          ./ci/run.sh make PROFILE=debug all
           ./ci/run.sh python3 -B scripts/ci-artifact.py create build/ci/production.tar.gz build/ci/production.sha256
           read -r manifest < build/ci/production.sha256
           cp build/ci/production.tar.gz "$RUNNER_TEMP/production.tar.gz"
@@ -108,6 +110,7 @@ jobs:
           name: build-failure
           path: |
             bin/
+            out/
             build/kernel.map
           if-no-files-found: ignore
 

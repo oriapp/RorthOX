@@ -54,10 +54,11 @@ def disassembly(obj):
 def main(objects):
     if not objects:
         raise ValueError("pass the complete kernel object list")
-    allowed = "build/arch/fpu.asm.o"
     violations = []
     for obj in objects:
-        in_fpu = obj.removeprefix("./") == allowed
+        normalized = obj.removeprefix("./")
+        in_fpu = (normalized == "build/arch/fpu.asm.o" or
+                  re.fullmatch(r"out/(?:debug|release)/build/arch/fpu\.asm\.o", normalized) is not None)
         for name, line, instruction in disassembly(obj):
             opcode = instruction.split()[0].lower()
             if fp_register.search(instruction) or fp_opcode.fullmatch(opcode):

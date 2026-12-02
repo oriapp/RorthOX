@@ -20,7 +20,8 @@ REQUIRED = {'bin/boot.bin', 'bin/kernel.bin', 'bin/os.bin', 'bin/rorthox.iso',
             'build/kernelfull.o', 'build/kernel.map',
             'build/config/rorthox-config.h', 'build/config/rorthox-config.inc',
             'build/config/rorthox-config.ld', 'build/config/rorthox-config.env',
-            'programs/stdlib/stdlib.elf'}
+            'programs/stdlib/stdlib.elf',
+            'out/release/bin/os.bin', 'out/debug/bin/os.bin', 'out/debug/bin/kernel.bin'}
 
 
 def allowed(name):
@@ -31,7 +32,12 @@ def allowed(name):
     return ((parts[0] == 'bin' and len(parts) == 2)
             or (parts[0] == 'build' and len(parts) >= 2)
             or (len(parts) >= 4 and parts[0] == 'programs' and parts[2] == 'build')
-            or name == 'programs/stdlib/stdlib.elf')
+            or name == 'programs/stdlib/stdlib.elf'
+            or (len(parts) >= 4 and parts[0] == 'out' and parts[1] in ('debug', 'release')
+                and ((parts[2] == 'build' and len(parts) >= 4) or
+                     (parts[2] == 'bin' and len(parts) == 4) or
+                     (parts[2] == 'programs' and len(parts) >= 5 and
+                      (parts[4] == 'build' or parts[3:5] == ['stdlib', 'stdlib.elf'])))))
 
 
 def digest(data):
@@ -49,6 +55,9 @@ def files_to_package():
                  if p.is_file() and (p.suffix in ('.o', '.d') or p.parent == ROOT / 'build/config'))
     files.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob('programs/*/build/**/*')
                  if p.is_file() and p.suffix in ('.o', '.d', '.elf'))
+    files.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob('out/**/*')
+                 if p.is_file() and (p.suffix in ('.o', '.d', '.elf', '.bin') or
+                                     p.parent.name == 'config'))
     # glob gives relative paths under cwd; do not include test output or the ISO staging directory.
     return sorted(files)
 

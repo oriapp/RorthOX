@@ -58,6 +58,7 @@
     "scripts/tests/raw-program.sh": 9.5,
     "scripts/tests/readline-edit.sh": 20.0,
     "scripts/tests/readline.sh": 5.0,
+    "scripts/tests/release-profile.sh": 2.0,
     "scripts/tests/rtc-helpers.sh": 1.0,
     "scripts/tests/runner.sh": 12.5,
     "scripts/tests/screen-waits.sh": 16.5,

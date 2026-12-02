@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the disk image bin/os.bin with the i686-elf cross compiler from ./configure.sh.
+# Build the selected disk image with the i686-elf cross compiler from ./configure.sh.
 # Extra arguments are passed to make (e.g. ./build.sh -j8).
 set -euo pipefail
 cd "$(dirname "$0")"

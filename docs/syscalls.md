@@ -3,7 +3,7 @@
 The user library calls `int 0x80` with the syscall number in `eax`.
 Arguments are 32-bit stack words in declaration order; returning calls leave the result in `eax`.
 Unless a row says otherwise, a negative result is an error (see `include/rorthox/status.h`).
-Calls with the `test` profile are for tests; every build includes them until the debug build switch exists.
+Calls with the `test` profile exist in debug and test builds; the release build answers them like an unknown number.
 
 | Number | Name | Profile | User function | Signature | Bad arguments |
 | ---: | --- | --- | --- | --- | --- |

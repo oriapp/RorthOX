@@ -3,7 +3,6 @@
 #include "rorthox-config.h"
 
 
-#define DEBUG true  // Debug Features
 #define IODBG false // System I/O Debug
 
 // 100MB heap size

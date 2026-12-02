@@ -18,6 +18,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh
+. build/config/rorthox-config.env
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/test-isolation
 rm -rf "$OUT"
@@ -68,7 +69,7 @@ pair scripts/tests/task-flags.sh
 
 # The kernel's own line in each smoke boot, and QEMU's complaint if two of them shared a disk.
 for d in "$roots"/smoke-a/runs/run.*/001-smoke "$roots"/smoke-a/runs/run.*/002-smoke "$roots"/smoke-b/runs/run.*/001-smoke; do
-    n=$(grep -a -c 'Thats cool' "$d/smoke/debugcon.log" 2> /dev/null || true)
+    n=$(grep -a -c "# profile ${RORTHOX_PROFILE}" "$d/smoke/debugcon.log" 2> /dev/null || true)
     echo "boot=${n:-0}"
 done > "$OUT/smoke-boots.txt"
 cat "$roots"/smoke-*/runs/run.*/*/smoke/monitor.log 2> /dev/null | grep -a -i 'lock' > "$OUT/smoke-locks.txt" || true

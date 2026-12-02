@@ -64,6 +64,15 @@ echo "config-values: command line, written files and the kernel's own range chec
 for key in ELF_FILE_LIMIT_BYTES PROCESS_HEAP_LIMIT_BYTES; do
     check_that "$key on the make command line is refused" config_refuse_override $key 4096
 done
+for key in CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS; do
+    check_that "$key cannot be overridden" config_refuse_override "$key" 0
+done
+check_that "PROFILES cannot be overridden" config_refuse_override PROFILES release
+check_that "PROFILE_INDEX cannot be overridden" config_refuse_override PROFILE_INDEX 3
+check_that "SYSCALL_PROFILES cannot be overridden" config_refuse_override SYSCALL_PROFILES all,test
+check_that "a known PROFILE is accepted in the same fixture" bash -c "cd \"$CFG\" && make -s PROFILE=debug -n out/debug/build/config/rorthox-config.h > profile.log 2>&1"
+check_that "make test refuses a release PROFILE in the environment" bash -c "cd \"$CFG\" && ! PROFILE=release make -s -n test > profile.log 2>&1 && grep -q 'require PROFILE=test' profile.log"
+check_that "an unknown PROFILE is refused" bash -c "cd \"$CFG\" && ! make -s PROFILE=unknown -n all > profile.log 2>&1 && grep -q 'unknown PROFILE' profile.log"
 # c_build <source> <NAME=value>...: the kernel's C built against the header make writes from those values (99 = no header).
 c_build() {
     local src="$1"

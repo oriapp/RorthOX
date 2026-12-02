@@ -438,6 +438,13 @@ Programs started through syscalls 6 and 7 are found with the same scanner, so on
 program name can resolve differently than with the older lookup, which could match LFN and label entries and
 counted a directory's entries without following its cluster chain.
 
+## Build profiles
+
+`make all` builds the test profile in `bin/` and `build/` (also the default for `make test`).
+`make PROFILE=debug all` and `make PROFILE=release all` put their outputs under
+`out/debug/` and `out/release/` respectively. `./qemu.sh` boots the debug image by default;
+`PROFILE=release ./qemu.sh` boots the release image. See [debugging](docs/debugging.md).
+
 ## Building
 
 You need Linux (or WSL on Windows), and an i686-elf cross compiler that `configure.sh` builds for you.
@@ -547,9 +554,9 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 113 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 114 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`113 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`114 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -614,7 +621,7 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 | Console and keyboard | `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; key handling; the user library's string, line and time helpers; the shell's commands |
 | Disk and FAT16 reading | `disk-read`, `fat-chain`, `fat-directory`, `fat-entry`, `fat-lookup`, `fat-fixtures`, `fat-cache`, `fat-cursor`, `fat-vfat-read`, `fs-path`, `file-descriptors`, `file-read`, `path-release`, `open-oom` | ATA errors, chains, directories, lookups, long names, path rules, sector reads per operation, open files |
 | Writing files | `fat-write`, `fat-write-cursor`, `fat-image-model`, `fat-vfat-name`, `fat-vfat-write`, `fat-directory-grow`, `fat-rename`, `fat-random`, `file-open-long`, `file-unlink`, `file-mkdir`, `file-rmdir`, `file-rename`, `file-readdir`, `file-syscalls` | creating, growing, truncating, removing and renaming files and directories, on the host against a disk model and from ring 3 through syscalls 20 to 25; both FATs stay equal and `fsck.fat` agrees |
-| Disk image and build | `image-refresh`, `image-layout`, `old-image-read`, `fat-size`, `symbol-setup` | `make` rebuilds the image exactly when it should; the layout; old images still read; the kernel is exactly the size the boot sector loads |
+| Disk image and build | `image-refresh`, `image-layout`, `old-image-read`, `fat-size`, `symbol-setup`, `release-profile` | `make` rebuilds the image exactly when it should; the layout; old images still read; the kernel is exactly the size the boot sector loads; the release build has no test-only syscalls and writes nothing to the debug port |
 | Test protocol and helpers | `test-protocol`, `screen-waits`, `debugger-step`, `kvm-debugger`, `accelerator`, `test-isolation` | the debug-log protocol, the wait and TAP helpers, the gdbstub helper under TCG and KVM, `RORTHOX_ACCEL`, tests not disturbing each other |
 | Runner, reports and CI | `runner`, `runner-startup`, `reports`, `select-tests`, `timing-refresh`, `ci-annotations`, `ci-artifact`, `ci-image`, `ci-image-job`, `ci-parity`, `ci-nightly`, `workflow` | the runner's exit statuses, limits and cleanup; its reports; the CI test selector; the build archive, image and workflow rules, without QEMU |
 

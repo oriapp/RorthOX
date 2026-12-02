@@ -72,7 +72,6 @@ void PANIC(const char *msg, const char *file, int line)
     }
     char num[12];
     snprintf(num, sizeof(num), "%d", line);
-#if DEBUG
     dbg_puts("\33[31m\n");
     dbg_puts("\033[1m[PANIC]: ");
     panic_debug_field(msg);
@@ -81,7 +80,6 @@ void PANIC(const char *msg, const char *file, int line)
     dbg_puts(":");
     dbg_puts(num);
     dbg_puts("\033[0m\n");
-#endif
     terminal_initialize(VGA_COLOR_RED);
     for (size_t i = 0; i < ARRAY_SIZE(whatToDo); i++)
     {

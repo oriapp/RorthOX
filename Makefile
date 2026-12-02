@@ -1,13 +1,36 @@
 include config.mk
 
-BUILD := build
-BIN := bin
+# Profile selection and derived paths must not be supplied as make overrides.
+$(foreach key,PROFILES PROFILE_INDEX SYSCALL_PROFILES BUILD BIN PROGRAM_OUT,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
+
+PROFILE ?= test
+ifneq ($(filter test smoke,$(MAKECMDGOALS)),)
+ifneq ($(PROFILE),test)
+$(error make test and make smoke require PROFILE=test)
+endif
+endif
+ifneq ($(words $(PROFILE)),1)
+$(error unknown PROFILE $(PROFILE); use debug, test or release)
+endif
+ifneq ($(filter $(PROFILE),$(PROFILES)),$(PROFILE))
+$(error unknown PROFILE $(PROFILE); use debug, test or release)
+endif
+BUILD := $(if $(filter test,$(PROFILE)),build,out/$(PROFILE)/build)
+BIN := $(if $(filter test,$(PROFILE)),bin,out/$(PROFILE)/bin)
+PROFILE_INDEX := $(if $(filter debug,$(PROFILE)),1,$(if $(filter test,$(PROFILE)),2,3))
+profile_value = $(word $(PROFILE_INDEX),$(strip $($(1))))
+profile_bool = $(if $(filter y,$(call profile_value,$(1))),1,0)
+PROFILE_SWITCHES := CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS
+PROFILE_LEVEL := $(call profile_value,KLOG_CONSOLE_LEVEL)
+LEVEL_NUMBER := $(if $(filter debug,$(PROFILE_LEVEL)),3,$(if $(filter info,$(PROFILE_LEVEL)),2,$(if $(filter warn,$(PROFILE_LEVEL)),1,0)))
+$(foreach key,$(PROFILE_SWITCHES),$(if $(filter-out y n,$(call profile_value,$(key))),$(error invalid $(key) for $(PROFILE))))
+
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT
-$(foreach key,$(CONFIG_KEYS),$(if $(filter command line,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
+CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
+$(foreach key,$(CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
-FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o
+FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 # -MMD -MP: let the compiler record header dependencies (*.d) so editing a header rebuilds what uses it.
 FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
@@ -21,23 +44,26 @@ FAT2_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + $(SECTORS_PER_FAT))))
 ROOT_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + 2 * $(SECTORS_PER_FAT))))
 
 # Files copied into the FAT16 filesystem of the disk image (with mtools, no root needed).
-IMAGE_FILES = ./programs/shell/build/shell.elf ./programs/blank/build/blank.elf
+IMAGE_FILES = $(if $(filter test,$(PROFILE)),./programs/shell/build/shell.elf ./programs/blank/build/blank.elf,out/$(PROFILE)/programs/shell/build/shell.elf out/$(PROFILE)/programs/blank/build/blank.elf)
 
+PROGRAM_OUT := $(if $(filter test,$(PROFILE)),.,out/$(PROFILE))
 CONFIG_DIR := $(abspath $(BUILD)/config)
+comma := ,
+SYSCALL_PROFILES := all$(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(comma)test)
 CONFIG_H := $(BUILD)/config/rorthox-config.h
 CONFIG_INC := $(BUILD)/config/rorthox-config.inc
 CONFIG_LD := $(BUILD)/config/rorthox-config.ld
 CONFIG_ENV := $(BUILD)/config/rorthox-config.env
 
 # Each rule writes one file in $(BUILD)/config, one value per line.
-$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py
+$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py config.mk Makefile
 	@mkdir -p $(BUILD)/config
-	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config
+	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config --profiles $(SYSCALL_PROFILES)
 	@touch $@
 
 .PHONY: syscall-docs
 syscall-docs: $(BUILD)/config/syscalls.stamp
-	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --docs docs/syscalls.md
+	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --profiles $(SYSCALL_PROFILES) --docs docs/syscalls.md
 
 $(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
 	@mkdir -p $(BUILD)/config
@@ -61,6 +87,9 @@ $(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'#define RORTHOX_PIC_SLAVE_VECTOR_BASE $(PIC_SLAVE_VECTOR_BASE)' \
 		'#define RORTHOX_TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' \
 		'#define RORTHOX_DEBUG_EXIT_PORT $(DEBUG_EXIT_PORT)' \
+		'#define RORTHOX_PROFILE "$(PROFILE)"' \
+		$(foreach key,$(PROFILE_SWITCHES),'#define $(key) $(call profile_bool,$(key))') \
+		'#define KLOG_CONSOLE_LEVEL $(LEVEL_NUMBER)' \
 		$(foreach key,$(KEY_CONFIG_KEYS),'#define RORTHOX_$(key) $(strip $($(key)))') \
 		'#define RORTHOX_COMMAND_ARGUMENT_SIZE $(COMMAND_ARGUMENT_SIZE)' \
 		'#define RORTHOX_MAX_COMMAND_ARGUMENTS $(strip $(MAX_COMMAND_ARGUMENTS))' \
@@ -91,7 +120,10 @@ $(CONFIG_INC): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'%include "rorthox-syscalls.inc"' \
 		'%define PIC_MASTER_VECTOR_BASE $(PIC_MASTER_VECTOR_BASE)' \
 		'%define PIC_SLAVE_VECTOR_BASE $(PIC_SLAVE_VECTOR_BASE)' \
-		'%define TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' > $@.tmp
+		'%define TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' \
+		$(foreach key,$(PROFILE_SWITCHES),'%define $(key) $(call profile_bool,$(key))') \
+		'%define RORTHOX_PROFILE "$(PROFILE)"' \
+		'%define KLOG_CONSOLE_LEVEL $(LEVEL_NUMBER)' > $@.tmp
 	@mv $@.tmp $@
 
 $(CONFIG_LD): config.mk Makefile
@@ -108,13 +140,16 @@ $(CONFIG_ENV): config.mk Makefile
 		'RORTHOX_VERSION="$(RORTHOX_VERSION)"' \
 		'QEMU_RAM_MIB=$(QEMU_RAM_MIB)' \
 		'DEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT)' \
+		'RORTHOX_PROFILE=$(PROFILE)' \
+		'KLOG_CONSOLE_LEVEL=$(LEVEL_NUMBER)' \
+		$(foreach key,$(PROFILE_SWITCHES),'$(key)=$(call profile_bool,$(key))') \
 		'PROCESS_HEAP_LIMIT_BYTES=$(strip $(PROCESS_HEAP_LIMIT_BYTES))' \
 		'ELF_FILE_LIMIT_BYTES=$(strip $(ELF_FILE_LIMIT_BYTES))' \
 		'PIC_MASTER_VECTOR_BASE=$(PIC_MASTER_VECTOR_BASE)' \
 		'PIC_SLAVE_VECTOR_BASE=$(PIC_SLAVE_VECTOR_BASE)' > $@.tmp
 	@mv $@.tmp $@
 
-NUMERIC_CONFIG_KEYS := $(filter-out RORTHOX_NAME RORTHOX_VERSION PROGRAM_SEARCH_PATHS,$(CONFIG_KEYS))
+NUMERIC_CONFIG_KEYS := $(filter-out RORTHOX_NAME RORTHOX_VERSION PROGRAM_SEARCH_PATHS $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL,$(CONFIG_KEYS))
 KEY_CONFIG_KEYS := KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN
 
 # Quote each token before the shell sees it, including an invalid apostrophe.
@@ -250,9 +285,19 @@ ifneq ($(shell printf '%s\n' '$(RORTHOX_NAME)' '$(RORTHOX_VERSION)' | LC_ALL=C g
 $(error RORTHOX_NAME and RORTHOX_VERSION must use ASCII letters, digits, dots, underscores or hyphens)
 endif
 
+ifneq ($(filter $(call profile_value,KLOG_CONSOLE_LEVEL),debug info warn err),$(call profile_value,KLOG_CONSOLE_LEVEL))
+$(error invalid KLOG_CONSOLE_LEVEL for $(PROFILE))
+endif
+
 $(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
 
 all: $(BIN)/os.bin
+
+$(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string:
+	@mkdir -p $@
+
+$(FILES) $(BIN)/boot.bin: | $(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string
+$(BIN)/kernel.bin: | $(BIN)
 
 # Keep the ATA disk image and GRUB ISO in sync; the raw build needs no GRUB tools.
 iso: all $(BIN)/rorthox.iso
@@ -358,6 +403,9 @@ $(BUILD)/isr80h/heap.o: ./kernel/isr80h/heap.c
 $(BUILD)/isr80h/fs.o: ./kernel/isr80h/fs.c
 	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/fs.c -o $(BUILD)/isr80h/fs.o
 
+$(BUILD)/isr80h/debug.o: ./kernel/isr80h/debug.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c $< -o $@
+
 $(BUILD)/isr80h/misc.o: ./kernel/isr80h/misc.c
 	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/misc.c -o $(BUILD)/isr80h/misc.o
 
@@ -433,11 +481,12 @@ $(BUILD)/fs/pparser.o: ./kernel/fs/pparser.c
 $(BUILD)/string/string.o: ./kernel/string/string.c
 	i686-elf-gcc $(INCLUDES) -I ./kernel/string $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/string/string.c -o $(BUILD)/string/string.o
 
-# Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
+# Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf, profprobe.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
 user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
-	cd ./programs/stdlib && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath programs/stdlib/build)" OUT="$(abspath programs/stdlib/stdlib.elf)" all
-	cd ./programs/blank && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath programs/blank/build)" all
-	cd ./programs/shell && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath programs/shell/build)" all
+	cd ./programs/stdlib && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/stdlib/build)" OUT="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
+	cd ./programs/blank && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/blank/build)" STDLIB="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
+	cd ./programs/shell && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/shell/build)" STDLIB="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
+ifeq ($(PROFILE),test)
 	cd ./programs/heaptest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/syscheck && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/heapfree && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
@@ -459,11 +508,14 @@ user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
 	cd ./programs/budget && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/fputest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/taptest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
+	cd ./programs/profprobe && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
+endif
 
 user_programs_clean:
 	cd ./programs/stdlib && $(MAKE) clean
 	cd ./programs/blank && $(MAKE) clean
 	cd ./programs/shell && $(MAKE) clean
+ifeq ($(PROFILE),test)
 	cd ./programs/heaptest && $(MAKE) clean
 	cd ./programs/syscheck && $(MAKE) clean
 	cd ./programs/heapfree && $(MAKE) clean
@@ -485,7 +537,11 @@ user_programs_clean:
 	cd ./programs/budget && $(MAKE) clean
 	cd ./programs/fputest && $(MAKE) clean
 	cd ./programs/taptest && $(MAKE) clean
+	cd ./programs/profprobe && $(MAKE) clean
+endif
 
+# clean intentionally removes all profiles, not just the selected one; always use
+# PROFILE=test (the default) to also clean the shared test program build paths.
 # Boot the image headless in QEMU, type a command into the shell and check the output.
 smoke: all
 	./scripts/smoke.sh
@@ -495,10 +551,13 @@ smoke: all
 # tools are installed: the tests only read bin/ and build/, they never build anything.
 TEST_JOBS ?= $(shell nproc 2> /dev/null || echo 1)
 test: all
+	$(MAKE) PROFILE=release all
+	$(MAKE) PROFILE=debug all
 	@if ./scripts/check-iso-tools.sh > /dev/null 2>&1; then $(MAKE) --no-print-directory iso; fi
 	./scripts/run-tests.sh -j $(TEST_JOBS)
 
 clean: user_programs_clean
+	rm -rf out
 	rm -rf $(BIN)/boot.bin
 	rm -rf $(BIN)/kernel.bin
 	rm -rf $(BIN)/os.bin $(BIN)/rorthox.iso $(BIN)/rorthox.iso.tmp $(BUILD)/iso

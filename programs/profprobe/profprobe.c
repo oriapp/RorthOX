@@ -1,0 +1,64 @@
+/*
+ * Test program for scripts/tests/release-profile.sh (only copied into test images). The release
+ * build has no stubs for the test-only syscalls 26 and 27, so it calls them with a raw int 0x80,
+ * with arguments that a real handler refuses: an unowned pointer for 26, the code 200 for 27. It
+ * also calls a number nothing implements. It writes the four results to 0:/RESULT.TXT (one
+ * line, then "end"), then calls 27 with a valid code (3) and exits. The debug log may be off, so
+ * the file is the only report. A test image ends QEMU at that 27; the release build must not.
+ */
+#include <stdint.h>
+#include "rorthox.h"
+#include "stdlib.h"
+#include "string.h"
+
+#define UNUSED_SYSCALL 250
+
+static int raw_syscall(int number, uint32_t argument)
+{
+    int result;
+    __asm__ volatile("pushl %2\n\t"
+                     "int $0x80\n\t"
+                     "addl $4, %%esp"
+                     : "=a"(result)
+                     : "0"(number), "r"(argument)
+                     : "memory", "cc");
+    return result;
+}
+
+static char report[128];
+static int length;
+
+static void add(const char *text)
+{
+    while (*text && length < (int)sizeof(report) - 1)
+    {
+        report[length++] = *text++;
+    }
+}
+
+static void add_result(const char *name, int value)
+{
+    add(name);
+    add("=");
+    add(itoa(value));
+    add(" ");
+}
+
+int main(int argc, char **argv)
+{
+    add_result("unused", raw_syscall(UNUSED_SYSCALL, 0));
+    add_result("write_bad", raw_syscall(26, 0x10));
+    add_result("write_ok", raw_syscall(26, (uint32_t)"profprobe line"));
+    add_result("exit_bad", raw_syscall(27, 200));
+    add("end\n");
+
+    int fd = rorthox_open("0:/RESULT.TXT", RORTHOX_FILE_WRITE);
+    if (fd < 0)
+    {
+        return 1;
+    }
+    rorthox_write(fd, report, length);
+    rorthox_close(fd);
+    raw_syscall(27, 3);
+    return 0;
+}

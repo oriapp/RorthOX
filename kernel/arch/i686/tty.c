@@ -4,6 +4,7 @@
 #include <stdarg.h>
 
 #include "config.h"
+#include "include/kernel/kconfig.h"
 
 #include "string/string.h"
 #include "kernel.h"
@@ -450,6 +451,7 @@ int vprintf(const char *format, va_list args)
 
 void dbg_putc(char c)
 {
+    if (!IS_ENABLED(CONFIG_DEBUGCON)) return;
     outb(0xE9, c);
 }
 
@@ -478,7 +480,7 @@ void dbg_puts_printable(const char *str)
 // write goes nowhere and the caller carries on.
 void dbg_exit(uint8_t code)
 {
-    if (RORTHOX_DEBUG_EXIT_PORT)
+    if (IS_ENABLED(CONFIG_TEST_HOOKS) && RORTHOX_DEBUG_EXIT_PORT)
     {
         outb(RORTHOX_DEBUG_EXIT_PORT, code);
     }

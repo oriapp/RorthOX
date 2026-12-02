@@ -15,3 +15,5 @@
 /sysroot/
 /isodir/
 *.iso
+
+/out/

@@ -109,10 +109,10 @@ def parse(table):
     return sorted(rows, key=lambda row: row['nr'])
 
 
-def kernel_header(rows):
+def kernel_header(rows, profiles):
     """The kernel's view: the handler list, argument counts, bad-args values and prototypes."""
     # Rows with profile none have no handler: their slots stay empty.
-    built = [row for row in rows if row['profile'] != 'none']
+    built = [row for row in rows if row['profile'] in profiles]
     lines = [
         '// Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
         '// Included by kernel/isr80h/syscall.h, which defines the types used here.',
@@ -143,9 +143,9 @@ def kernel_header(rows):
     return '\n'.join(lines) + '\n'
 
 
-def user_header(rows):
+def user_header(rows, profiles):
     structs = sorted({kind.split('struct ', 1)[1].split(' ', 1)[0]
-                      for row in rows if row['profile'] != 'none' and row['function'] != '-'
+                      for row in rows if row['profile'] in profiles and row['function'] != '-'
                       for kind, _ in row['params'] if 'struct ' in kind})
     lines = ['// Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
              '#ifndef RORTHOX_SYSCALL_USER_H', '#define RORTHOX_SYSCALL_USER_H',
@@ -153,7 +153,7 @@ def user_header(rows):
     lines += [f'struct {name};' for name in structs]
     lines.append('')
     for row in rows:
-        if row['profile'] == 'none' or row['function'] == '-':
+        if row['profile'] not in profiles or row['function'] == '-':
             continue
         args = ', '.join(f"{kind.replace('__user ', '')}{name}" if kind.endswith('*')
                          else f'{kind} {name}' for kind, name in row['params']) or 'void'
@@ -161,11 +161,11 @@ def user_header(rows):
     return '\n'.join(lines + ['', '#endif', ''])
 
 
-def user_asm(rows):
+def user_asm(rows, profiles):
     lines = ['; Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
              '%include "rorthox-config.inc"', '[BITS 32]', '', 'section .asm', '']
     for row in rows:
-        if row['profile'] == 'none' or row['function'] == '-':
+        if row['profile'] not in profiles or row['function'] == '-':
             continue
         name, count = row['function'], len(row['params'])
         lines += [f'global {name}:function', f'{name}:', '    push ebp', '    mov ebp, esp']
@@ -182,7 +182,7 @@ def docs(rows):
     lines = ['# Syscalls', '', 'The user library calls `int 0x80` with the syscall number in `eax`.',
              'Arguments are 32-bit stack words in declaration order; returning calls leave the result in `eax`.',
              'Unless a row says otherwise, a negative result is an error (see `include/rorthox/status.h`).',
-             'Calls with the `test` profile are for tests; every build includes them until the debug build switch exists.', '',
+             'Calls with the `test` profile exist in debug and test builds; the release build answers them like an unknown number.', '',
              '| Number | Name | Profile | User function | Signature | Bad arguments |',
              '| ---: | --- | --- | --- | --- | --- |']
     for row in rows:
@@ -209,11 +209,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--table', type=pathlib.Path, required=True)
     parser.add_argument('--out', type=pathlib.Path, required=True)
-    parser.add_argument('--profiles')
+    parser.add_argument('--profiles', required=True)
     parser.add_argument('--docs', type=pathlib.Path)
     args = parser.parse_args()
-    if args.profiles is not None:
-        parser.error('--profiles is not emitted until the profile slice')
+    profiles_list = args.profiles.split(',')
+    profiles = set(profiles_list)
+    if 'all' not in profiles or not profiles <= {'all', 'test'} or len(profiles) != len(profiles_list):
+        parser.error('--profiles must be all or all,test')
     try:
         rows = parse(args.table)
     except (OSError, ValueError) as error:
@@ -224,9 +226,9 @@ def main():
         lines = [f"{prefix} SYSCALL_{row['name'].upper()} {row['nr']}" for row in rows]
         lines.append(f'{prefix} SYSCALL_COUNT {len(rows)}')
         write_if_changed(args.out / f'rorthox-syscalls.{ext}', '\n'.join(lines) + '\n')
-    write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows))
-    write_if_changed(args.out / 'rorthox-syscalls-user.h', user_header(rows))
-    write_if_changed(args.out / 'rorthox-syscalls.asm', user_asm(rows))
+    write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows, profiles))
+    write_if_changed(args.out / 'rorthox-syscalls-user.h', user_header(rows, profiles))
+    write_if_changed(args.out / 'rorthox-syscalls.asm', user_asm(rows, profiles))
     if args.docs:
         args.docs.parent.mkdir(parents=True, exist_ok=True)
         write_if_changed(args.docs, docs(rows))
