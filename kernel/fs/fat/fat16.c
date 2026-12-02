@@ -9,6 +9,7 @@
 #include "memory/memory.h"
 #include "status.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <limits.h>
@@ -893,7 +894,7 @@ struct fat_item *fat16_new_fat_item_for_directory_item(struct disk *disk, struct
 
 struct fat_item *fat16_find_item_in_directory(struct disk *disk, struct fat_directory *directory, const char *name)
 {
-    struct fat_item *f_item = ERROR(-ENOENT);
+    struct fat_item *f_item = ERR_PTR(-ENOENT);
     char tmp_filename[RORTHOX_MAX_PATH];
     for (int i = 0; i < directory->total; i++)
     {
@@ -919,12 +920,12 @@ struct fat_item *fat16_find_item_in_directory(struct disk *disk, struct fat_dire
                 int cluster = fat16_get_cluster_for_offset(disk, directory->first_cluster, i * 32);
                 if (cluster < 0)
                 {
-                    return ERROR(cluster);
+                    return ERR_PTR(cluster);
                 }
                 uint64_t location = (uint64_t) fat16_cluster_to_sector(private, cluster) * disk->sector_size + (i * 32) % bytes;
                 if (location > INT_MAX - 32)
                 {
-                    return ERROR(-EIO);
+                    return ERR_PTR(-EIO);
                 }
                 pos = location;
             }
@@ -937,7 +938,7 @@ struct fat_item *fat16_find_item_in_directory(struct disk *disk, struct fat_dire
             {
                 f_item->entry_pos = pos;
             }
-            return f_item ? f_item : ERROR(-EIO);
+            return f_item ? f_item : ERR_PTR(-EIO);
         }
     }
 
@@ -951,7 +952,7 @@ struct fat_item *fat16_get_directory_entry(struct disk *disk, struct path_part *
     struct fat_item *root_item = fat16_find_item_in_directory(disk, &fat_private->root_directory, path->part);
     // 0:/test.txt -> test.txt will be the path part, and will return fat_item for test.txt
     // 0:/abc/test.txt -> fat_item would be root "abc"
-    if (ISERR(root_item))
+    if (IS_ERR(root_item))
     {
         current_item = root_item;
         goto out;
@@ -964,14 +965,14 @@ struct fat_item *fat16_get_directory_entry(struct disk *disk, struct path_part *
         if (current_item->type != FAT_ITEM_TYPE_DIRECTORY)
         {
             fat16_fat_item_free(current_item);
-            current_item = ERROR(-EIO);
+            current_item = ERR_PTR(-EIO);
             break;
         }
 
         struct fat_item *tmp_item = fat16_find_item_in_directory(disk, current_item->directory, next_part->part);
         fat16_fat_item_free(current_item);
         current_item = tmp_item;
-        if (ISERR(current_item))
+        if (IS_ERR(current_item))
         {
             break;
         }
@@ -1400,28 +1401,28 @@ static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_p
     int res = fat16_lookup_extended(disk, path, &parent, &record);
     if (res < 0)
     {
-        return ERROR(res);
+        return ERR_PTR(res);
     }
     if (record.entry.attribute & FAT_FILE_SUBDIRECTORY)
     {
-        return ERROR(-EINVARG);
+        return ERR_PTR(-EINVARG);
     }
     if (writing)
     {
         if (record.lfn_present && !record.lfn_valid)
         {
-            return ERROR(-EIO);
+            return ERR_PTR(-EIO);
         }
         res = fat16_alias_slots(disk, parent);
         if (res < 0)
         {
-            return ERROR(res);
+            return ERR_PTR(res);
         }
     }
     struct fat_item *item = fat16_new_fat_item_for_directory_item(disk, &record.entry);
     if (!item)
     {
-        return ERROR(-ENOMEM);
+        return ERR_PTR(-ENOMEM);
     }
     item->entry_pos = record.pos;
     return item;
@@ -1436,13 +1437,13 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
 {
     if (policy > FILE_OPEN_EXTENDED)
     {
-        return ERROR(-EINVARG);
+        return ERR_PTR(-EINVARG);
     }
     struct fat_file_descriptor *descriptor = 0;
     int err_code = 0;
     if (mode > FILE_MODE_APPEND)
     {
-        return ERROR(-EINVARG);
+        return ERR_PTR(-EINVARG);
     }
     if (mode != FILE_MODE_READ && policy == FILE_OPEN_LEGACY)
     {
@@ -1462,11 +1463,11 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
 
     descriptor->item = policy == FILE_OPEN_EXTENDED ? fat16_get_extended_file(disk, path, mode != FILE_MODE_READ) :
         fat16_get_directory_entry(disk, path);
-    if (descriptor->item == ERROR(-ENOENT) && mode != FILE_MODE_READ)
+    if (descriptor->item == ERR_PTR(-ENOENT) && mode != FILE_MODE_READ)
     {
         descriptor->item = policy == FILE_OPEN_EXTENDED ? fat16_create_extended(disk, path) : fat16_create(disk, path);
     }
-    else if (!ISERR(descriptor->item) && mode != FILE_MODE_READ)
+    else if (!IS_ERR(descriptor->item) && mode != FILE_MODE_READ)
     {
         if (descriptor->item->type != FAT_ITEM_TYPE_FILE)
         {
@@ -1493,9 +1494,9 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
             goto err_out;
         }
     }
-    if (ISERR(descriptor->item))
+    if (IS_ERR(descriptor->item))
     {
-        err_code = ERROR_I(descriptor->item);
+        err_code = PTR_ERR(descriptor->item);
         goto err_out;
     }
 
@@ -1513,13 +1514,13 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
 err_out:
     if (descriptor)
     {
-        if (descriptor->item && !ISERR(descriptor->item))
+        if (descriptor->item && !IS_ERR(descriptor->item))
         {
             fat16_fat_item_free(descriptor->item);
         }
         kfree(descriptor);
     }
-    return ERROR(err_code);
+    return ERR_PTR(err_code);
 }
 
 static void fat16_free_file_descriptor(struct fat_file_descriptor *desc)
@@ -2001,9 +2002,9 @@ static struct fat_item *fat16_create(struct disk *disk, struct path_part *path)
             fat16_fat_item_free(parent);
             parent = 0;
         }
-        if (ISERR(next))
+        if (IS_ERR(next))
         {
-            res = ERROR_I(next);
+            res = PTR_ERR(next);
             goto out;
         }
         parent = next;
@@ -2111,7 +2112,7 @@ out:
         {
             fat16_fat_item_free(result);
         }
-        return ERROR(res);
+        return ERR_PTR(res);
     }
     return result;
 }
@@ -2467,11 +2468,11 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
     int res = fat16_lookup_extended_core(disk, path, &parent, &parent_entry, 0, 1, 0);
     if (res < 0)
     {
-        return ERROR(res);
+        return ERR_PTR(res);
     }
     if (parent && (parent_entry.entry.attribute & FAT_FILE_READ_ONLY))
     {
-        return ERROR(-ERDONLY);
+        return ERR_PTR(-ERDONLY);
     }
     while (path->next)
     {
@@ -2483,7 +2484,7 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
     res = fat16_choose_alias(disk, parent, path->part, (uint8_t *)&entry, &count);
     if (res < 0)
     {
-        return ERROR(res);
+        return ERR_PTR(res);
     }
     uint8_t records[20][32];
     if (count)
@@ -2491,7 +2492,7 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
         res = vfat_lfn_encode(path->part, (uint8_t *)&entry, (uint8_t *)records, sizeof(records));
         if (res < 0)
         {
-            return ERROR(res);
+            return ERR_PTR(res);
         }
     }
     entry.creation_date = 0x0021;
@@ -2499,7 +2500,7 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
     struct fat_item *item = fat16_new_fat_item_for_directory_item(disk, &entry);
     if (!item)
     {
-        return ERROR(-ENOMEM);
+        return ERR_PTR(-ENOMEM);
     }
     struct fat_slot_reservation slots;
     res = fat16_reserve_slots(disk, parent, count + 1, &slots);
@@ -2523,7 +2524,7 @@ out:
     if (res < 0)
     {
         fat16_fat_item_free(item);
-        return ERROR(res);
+        return ERR_PTR(res);
     }
     return item;
 }

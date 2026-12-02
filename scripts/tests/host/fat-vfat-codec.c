@@ -284,7 +284,7 @@ static void listing(const char *image, const char *parent, const char *tag, int 
         struct fat_record record;
         struct path_root *root = pathparser_parse_extended(parent, 0);
         int parent_cluster = -1;
-        CHECK(!ISERR(root) && fat16_lookup_extended(disk, root->first, &parent_cluster, &record) == 0,
+        CHECK(!IS_ERR(root) && fat16_lookup_extended(disk, root->first, &parent_cluster, &record) == 0,
               "%s: no %s", image, parent);
         pathparser_free_extended(root);
         cluster = fat16_get_first_cluster(&record.entry);
@@ -328,8 +328,8 @@ static void case_lookup(void)
     fimg_open(path);
     CHECK(fimg_mount() == 0, "foreign.img does not mount");
     struct path_root *root = pathparser_parse_extended("0:/split DIRECTORY/crosses A CLUSTER EDGE.TXT", 0);
-    CHECK(!ISERR(root), "path refused");
-    if (ISERR(root))
+    CHECK(!IS_ERR(root), "path refused");
+    if (IS_ERR(root))
     {
         return;
     }
@@ -346,7 +346,7 @@ static void case_lookup(void)
     root->first->next = NULL;
     int live = kalloc_live();
     struct fat_item *item = fat16_get_extended_file(disk_get(0), root->first, 0);
-    CHECK(item == ERROR(-EINVARG), "the directory gave %p", (void *)item);
+    CHECK(item == ERR_PTR(-EINVARG), "the directory gave %p", (void *)item);
     CHECK(kalloc_live() == live, "%d allocations left", kalloc_live() - live);
     root->first->next = NULL;
     pathparser_free_extended(root);

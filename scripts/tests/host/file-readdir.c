@@ -210,7 +210,7 @@ static int call(uint32_t path, uint32_t cursor, uint32_t out)
     walks = validations = validated_whole_first = copies = 0;
     memcpy(before, umem, sizeof(umem));
     dirty_stack();
-    int res = ERROR_I(syscall_entry_readdir());
+    int res = (int)syscall_entry_readdir();
     changed = memcmp(before, umem, sizeof(umem)) != 0;
     return res;
 }

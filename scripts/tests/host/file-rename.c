@@ -57,7 +57,7 @@ static int call(const char *from, const char *to)
     input[0] = from;
     input[1] = to;
     copies = 0;
-    return ERROR_I(syscall_entry_rename());
+    return (int)syscall_entry_rename();
 }
 
 static int ss, spc, res_, spf, roots, root_off, data_off;

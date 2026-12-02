@@ -44,6 +44,7 @@
 #include "fs/pparser.h"
 #include "disk/disk.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
@@ -430,7 +431,7 @@ static int list_dir(int dir)
     }
     if (strlen(path) >= 260) return 0;   // too long for any path the file calls accept: out of reach
     struct path_root *root = pathparser_parse_extended(path, 1);
-    if (ISERR(root)) FAIL("listing %s: path refused %d", path, ERROR_I(root));
+    if (IS_ERR(root)) FAIL("listing %s: path refused %d", path, PTR_ERR(root));
     static struct rorthox_dirent ent;
     static char seen[MAXN];
     memset(seen, 0, sizeof(seen));

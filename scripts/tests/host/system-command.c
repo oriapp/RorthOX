@@ -21,6 +21,7 @@
 #include "process-host.h"
 #include "config.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
@@ -265,7 +266,7 @@ static int syscall_case(int is_elf, int fault, int n)
         say("%s: the new process was started\n", what);
         return 1;
     }
-    if (!ISERR(ret))
+    if (!IS_ERR(ret))
     {
         say("%s: returned %d, expected an error\n", what, (int)(long)ret);
         return 1;

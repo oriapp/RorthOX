@@ -3,6 +3,7 @@
 #include "task/task.h"
 #include "task/process.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "../../include/rorthox/file.h"
 
@@ -16,9 +17,9 @@ SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct
         return res;
     }
     struct path_root *root = pathparser_parse_extended(path, 1);
-    if (ISERR(root))
+    if (IS_ERR(root))
     {
-        return ERROR_I(root);
+        return PTR_ERR(root);
     }
     struct rorthox_dirent out;
     // IF=0 and kernel CR3: validate the whole output before any directory traversal, even at EOF.

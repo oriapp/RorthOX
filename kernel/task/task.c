@@ -1,5 +1,6 @@
 #include "task.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "process.h"
 #include "memory/heap/kheap.h"
@@ -64,14 +65,14 @@ struct task *task_new(struct process *process)
     task->remainingTime = burstTime;
 
 out:
-    if (ISERR(res))
+    if (res < 0)
     {
         // Initialization failed before the task was linked.
         if (task)
         {
             kfree(task);
         }
-        return ERROR(res);
+        return ERR_PTR(res);
     }
 
     return task;

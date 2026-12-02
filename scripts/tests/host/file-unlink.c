@@ -49,7 +49,7 @@ static int call(const char *path)
     input = path;
     arg = 0x1234;
     copies = 0;
-    return ERROR_I(syscall_entry_unlink());
+    return (int)syscall_entry_unlink();
 }
 
 // Geometry and raw lookups on a view (an array of sector pointers).

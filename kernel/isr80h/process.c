@@ -1,4 +1,5 @@
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include <stdint.h>
 #include "syscall.h"
 #include "task/task.h"
@@ -82,13 +83,13 @@ static struct command_argument *isr80h_copy_command_arguments(struct task *task,
 {
     if (user_ptr_is_null(address))
     {
-        return ERROR(-EINVARG);
+        return ERR_PTR(-EINVARG);
     }
 
     struct command_argument *arguments = kzalloc(RORTHOX_MAX_COMMAND_ARGUMENTS * sizeof(struct command_argument));
     if (!arguments)
     {
-        return ERROR(-ENOMEM);
+        return ERR_PTR(-ENOMEM);
     }
 
     int res = 0;
@@ -127,16 +128,16 @@ static struct command_argument *isr80h_copy_command_arguments(struct task *task,
 
 out:
     kfree(arguments);
-    return ERROR(res);
+    return ERR_PTR(res);
 }
 
 SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
 {
     struct task *task = task_current();
     struct command_argument *arguments = isr80h_copy_command_arguments(task, root);
-    if (ISERR(arguments))
+    if (IS_ERR(arguments))
     {
-        return ERROR_I(arguments);
+        return PTR_ERR(arguments);
     }
 
     const char *program_name = arguments->argument;

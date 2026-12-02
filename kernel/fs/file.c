@@ -7,6 +7,7 @@
 #include "fat/fat16.h"
 #include "status.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 
 // Filesystem functionality
 
@@ -150,9 +151,9 @@ static int file_open_status_policy(const char *filename, FILE_MODE mode, FILE_OP
     struct file_descriptor *desc = 0;
     struct path_root *root_path = policy == FILE_OPEN_LEGACY ? pathparser_parse(filename, NULL) :
         pathparser_parse_extended(filename, 0);
-    if (ISERR(root_path))
+    if (IS_ERR(root_path))
     {
-        return ERROR_I(root_path);
+        return PTR_ERR(root_path);
     }
     if (!root_path)
     {
@@ -204,11 +205,11 @@ static int file_open_status_policy(const char *filename, FILE_MODE mode, FILE_OP
     else
     {
         descriptor_private_data = disk->filesystem->open_policy ?
-            disk->filesystem->open_policy(disk, root_path->first, mode, policy) : ERROR(-EUNIMP);
+            disk->filesystem->open_policy(disk, root_path->first, mode, policy) : ERR_PTR(-EUNIMP);
     }
-    if (ISERR(descriptor_private_data))
+    if (IS_ERR(descriptor_private_data))
     {
-        res = ERROR_I(descriptor_private_data);
+        res = PTR_ERR(descriptor_private_data);
         goto out;
     }
 
@@ -343,9 +344,9 @@ int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent 
 int file_unlink(const char *filename)
 {
     struct path_root *root = pathparser_parse_extended(filename, 0);
-    if (ISERR(root))
+    if (IS_ERR(root))
     {
-        return ERROR_I(root);
+        return PTR_ERR(root);
     }
     int res = -EIO;
     struct disk *disk = disk_get(root->drive_no);
@@ -360,9 +361,9 @@ int file_unlink(const char *filename)
 int file_mkdir(const char *filename)
 {
     struct path_root *root = pathparser_parse_extended(filename, 0);
-    if (ISERR(root))
+    if (IS_ERR(root))
     {
-        return ERROR_I(root);
+        return PTR_ERR(root);
     }
     int res = -EIO;
     struct disk *disk = disk_get(root->drive_no);
@@ -377,9 +378,9 @@ int file_mkdir(const char *filename)
 int file_rmdir(const char *filename)
 {
     struct path_root *root = pathparser_parse_extended(filename, 0);
-    if (ISERR(root))
+    if (IS_ERR(root))
     {
-        return ERROR_I(root);
+        return PTR_ERR(root);
     }
     int res = -EIO;
     struct disk *disk = disk_get(root->drive_no);
@@ -394,15 +395,15 @@ int file_rmdir(const char *filename)
 int file_rename(const char *oldpath, const char *newpath)
 {
     struct path_root *source = pathparser_parse_extended(oldpath, 0);
-    if (ISERR(source))
+    if (IS_ERR(source))
     {
-        return ERROR_I(source);
+        return PTR_ERR(source);
     }
     struct path_root *destination = pathparser_parse_extended(newpath, 0);
-    if (ISERR(destination))
+    if (IS_ERR(destination))
     {
         pathparser_free_extended(source);
-        return ERROR_I(destination);
+        return PTR_ERR(destination);
     }
     // No move between volumes.
     int res = -EINVARG;

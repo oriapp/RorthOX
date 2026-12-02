@@ -1,5 +1,6 @@
 #include "pparser.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "string/string.h"
 #include "memory/heap/kheap.h"
 #include "memory/memory.h"
@@ -53,7 +54,7 @@ static const char *pathparser_get_path_part(const char **path)
     char *result_path_part = kzalloc(RORTHOX_MAX_PATH);
     if (!result_path_part)
     {
-        return ERROR(-ENOMEM);
+        return ERR_PTR(-ENOMEM);
     }
     int i = 0;
     while(**path != '/' && **path != 0x00)
@@ -61,7 +62,7 @@ static const char *pathparser_get_path_part(const char **path)
         if (i >= RORTHOX_MAX_PATH - 1)
         {
             kfree(result_path_part);
-            return ERROR(-EBADPATH);
+            return ERR_PTR(-EBADPATH);
         }
         result_path_part[i] = **path;
         *path += 1;
@@ -80,9 +81,9 @@ static const char *pathparser_get_path_part(const char **path)
 struct path_part *pathparser_parse_path_part(struct path_part *last_part, const char **path)
 {
     const char *path_part_str = pathparser_get_path_part(path);
-    if (ISERR(path_part_str))
+    if (IS_ERR(path_part_str))
     {
-        return ERROR(ERROR_I(path_part_str));
+        return ERR_PTR(PTR_ERR(path_part_str));
     }
     if (!path_part_str)
     {
@@ -93,7 +94,7 @@ struct path_part *pathparser_parse_path_part(struct path_part *last_part, const 
     if (!part)
     {
         kfree((void*) path_part_str);
-        return ERROR(-ENOMEM);
+        return ERR_PTR(-ENOMEM);
     }
     part->part = path_part_str;
     part->next = 0x00;
@@ -151,7 +152,7 @@ struct path_root *pathparser_parse(const char *path, const char *current_directo
 
     struct path_part *first_part = pathparser_parse_path_part(NULL, &tmp_path);
 
-    if (ISERR(first_part))
+    if (IS_ERR(first_part))
     {
         goto out_free;
     }
@@ -165,7 +166,7 @@ struct path_root *pathparser_parse(const char *path, const char *current_directo
 
     while(part)
     {
-        if (ISERR(part))
+        if (IS_ERR(part))
         {
             goto out_free;
         }
@@ -184,13 +185,13 @@ struct path_root *pathparser_parse_extended(const char *path, int allow_root)
 {
     if (!path)
     {
-        return ERROR(-EINVARG);
+        return ERR_PTR(-EINVARG);
     }
     int len = strnlen(path, RORTHOX_FS_PATH_MAX);
     if (len < 3 || len >= RORTHOX_FS_PATH_MAX || memcmp((void *)path, "0:/", 3) != 0 ||
         (len == 3 && !allow_root))
     {
-        return ERROR(-EINVARG);
+        return ERR_PTR(-EINVARG);
     }
 
     int count = 0;
@@ -200,14 +201,14 @@ struct path_root *pathparser_parse_extended(const char *path, int allow_root)
         unsigned char c = path[i];
         if (c < 0x20 || c > 0x7E)
         {
-            return ERROR(-EINVARG);
+            return ERR_PTR(-EINVARG);
         }
         const char *bad = "\"*:<>?\\|";
         for (int j = 0; bad[j]; j++)
         {
             if (c == bad[j])
             {
-                return ERROR(-EINVARG);
+                return ERR_PTR(-EINVARG);
             }
         }
         if (c == '/' || i == len - 1)
@@ -217,12 +218,12 @@ struct path_root *pathparser_parse_extended(const char *path, int allow_root)
             if (size < 1 || size > RORTHOX_FS_COMPONENT_MAX || path[start] == ' ' ||
                 path[end - 1] == ' ' || path[end - 1] == '.' || (c == '/' && i == len - 1))
             {
-                return ERROR(-EINVARG);
+                return ERR_PTR(-EINVARG);
             }
             // Defence in depth: 129 components already exceed the path byte limit.
             if (++count > RORTHOX_FS_COMPONENTS_MAX)
             {
-                return ERROR(-EINVARG);
+                return ERR_PTR(-EINVARG);
             }
             start = i + 1;
         }
@@ -231,7 +232,7 @@ struct path_root *pathparser_parse_extended(const char *path, int allow_root)
     struct path_root *root = kzalloc(sizeof(*root) + count * sizeof(struct path_part) + len + 1);
     if (!root)
     {
-        return ERROR(-ENOMEM);
+        return ERR_PTR(-ENOMEM);
     }
     struct path_part *parts = (struct path_part *)(root + 1);
     char *copy = (char *)(parts + count);

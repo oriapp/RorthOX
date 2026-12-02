@@ -39,6 +39,7 @@
 
 #include "kalloc.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "task/task.h"
 #include "task/process.h"
 
@@ -117,7 +118,7 @@ static struct task *new_task(void)
 {
     process.filetype = PROCESS_FILETYPE_BINARY;
     struct task *task = task_new(&process);
-    if (ISERR(task) || !task)
+    if (IS_ERR(task) || !task)
     {
         say("task_new failed\n");
         exit(1);

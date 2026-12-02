@@ -2,7 +2,7 @@
  * Host stand-in for the kernel heap, used by the host checks in scripts/tests/host/.
  *
  * kzalloc/kmalloc/kfree hand out memory from one area below 2 GiB, so a pointer survives the
- * kernel's (int) casts in ISERR()/ERROR_I() on a 64-bit host. Freed memory is never reused: it is
+ * kernel's 32-bit casts on a 64-bit host. Freed memory is never reused: it is
  * filled with KALLOC_POISON, and kalloc_poison_errors() finds later writes to it. Every call is
  * counted, and kalloc_fail_at(n) makes the n-th allocation call return NULL.
  */

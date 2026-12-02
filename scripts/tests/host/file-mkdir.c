@@ -50,7 +50,7 @@ static int call(const char *path)
     input = path;
     arg = 0x1234;
     copies = 0;
-    return ERROR_I(syscall_entry_mkdir());
+    return (int)syscall_entry_mkdir();
 }
 
 static int ss, spc, res_, spf, roots, root_off, data_off, total_clusters;

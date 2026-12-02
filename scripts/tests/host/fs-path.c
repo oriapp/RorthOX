@@ -39,6 +39,7 @@
 #include "kalloc.h"
 #include "config.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "string/string.h"
 #include "fs/file.h"
@@ -77,8 +78,8 @@ static void accepted(const char *path, int allow_root, int n, const char *const 
     memcpy(before, path, len + 1);
     int calls = kalloc_calls(), live = kalloc_live(), bad_frees = kalloc_bad_frees();
     struct path_root *r = pathparser_parse_extended(path, allow_root);
-    CHECK(!ISERR(r) && r, "%.40s... (%d bytes) refused (%d)", path, len, ISERR(r) ? ERROR_I(r) : 0);
-    if (ISERR(r) || !r)
+    CHECK(!IS_ERR(r) && r, "%.40s... (%d bytes) refused (%d)", path, len, IS_ERR(r) ? PTR_ERR(r) : 0);
+    if (IS_ERR(r) || !r)
     {
         return;
     }
@@ -115,9 +116,9 @@ static void refused(const char *path, int allow_root, const char *why)
 {
     int calls = kalloc_calls();
     struct path_root *r = pathparser_parse_extended(path, allow_root);
-    CHECK(ISERR(r) && ERROR_I(r) == -EINVARG, "%s: %d, want -EINVARG", why, ERROR_I(r));
+    CHECK(IS_ERR(r) && PTR_ERR(r) == -EINVARG, "%s: %d, want -EINVARG", why, PTR_ERR(r));
     CHECK(kalloc_calls() == calls, "%s: allocated before refusing", why);
-    if (!ISERR(r) && r)
+    if (!IS_ERR(r) && r)
     {
         pathparser_free_extended(r);
     }
@@ -369,8 +370,8 @@ static void c_allocation(void)
         kalloc_init();
         kalloc_fail_at(1);
         struct path_root *r = pathparser_parse_extended(paths[i], i == 2);
-        CHECK(ISERR(r) && ERROR_I(r) == -ENOMEM && kalloc_failed() && !kalloc_live(),
-              "%.20s with its allocation failing: %d, want -ENOMEM", paths[i], ERROR_I(r));
+        CHECK(IS_ERR(r) && PTR_ERR(r) == -ENOMEM && kalloc_failed() && !kalloc_live(),
+              "%.20s with its allocation failing: %d, want -ENOMEM", paths[i], PTR_ERR(r));
     }
 
     // An extended open in each mode, each allocation failing in turn: refused, nothing left, no
@@ -421,8 +422,8 @@ static void c_fail_closed(void)
     int live = kalloc_live();
     fimg_reset_counts();
     struct path_part part = {"blank.elf", 0};
-    CHECK(ERROR_I(d->filesystem->open_policy(d, &part, FILE_MODE_READ, 2)) == -EINVARG, "FAT open_policy, policy 2");
-    CHECK(ERROR_I(d->filesystem->open_policy(0, &part, FILE_MODE_READ, -1)) == -EINVARG, "FAT open_policy, policy -1");
+    CHECK(PTR_ERR(d->filesystem->open_policy(d, &part, FILE_MODE_READ, 2)) == -EINVARG, "FAT open_policy, policy 2");
+    CHECK(PTR_ERR(d->filesystem->open_policy(0, &part, FILE_MODE_READ, -1)) == -EINVARG, "FAT open_policy, policy -1");
 
     // Refused before the filesystem: bad paths, modes and policies.
     static char long_path[300];

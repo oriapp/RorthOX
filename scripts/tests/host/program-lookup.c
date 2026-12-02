@@ -31,6 +31,7 @@
 #include "kalloc.h"
 #include "config.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "task/task.h"
 #include "task/process.h"
@@ -335,7 +336,7 @@ static int bare_paths(const char *name, char out[][RORTHOX_MAX_PATH + 1])
 // Syscall 6 failed (returned 0, nothing started) and syscall 7 returned <error>.
 static int failed_with(const char *what, int number, int error)
 {
-    void *want = number == 6 ? 0 : ERROR(error);
+    void *want = number == 6 ? 0 : ERR_PTR(error);
     if (started)
     {
         printf("  FAIL %s: syscall %d started a program\n", what, number);
@@ -343,7 +344,7 @@ static int failed_with(const char *what, int number, int error)
     }
     if (result != want)
     {
-        printf("  FAIL %s: syscall %d returned %d, expected %d\n", what, number, ERROR_I(result), ERROR_I(want));
+        printf("  FAIL %s: syscall %d returned %d, expected %d\n", what, number, PTR_ERR(result), PTR_ERR(want));
         return 0;
     }
     if (kalloc_live() != live_before)
@@ -383,7 +384,7 @@ static void hit_case(void)
             if (!attempts_were("hit", want, k + 1))
                 FAIL("hit: syscall %d, found in %s", number, dirs[k]);
             if (!started)
-                FAIL("hit: syscall %d, found in %s, did not start it (returned %d)", number, dirs[k], ERROR_I(result));
+                FAIL("hit: syscall %d, found in %s, did not start it (returned %d)", number, dirs[k], PTR_ERR(result));
             if (!switched_before_start)
                 FAIL("hit: syscall %d, found in %s, did not make it the current process before starting it",
                      number, dirs[k]);
@@ -453,9 +454,9 @@ static void length_case(void)
             if (!attempts_were("length", want, count))
                 FAIL("length: syscall %d, %d characters", number, real);
             // Syscall 6 refuses a long name with -EINVARG too (its only failure that isn't 0).
-            if (real > LONGEST && (result != ERROR(-EINVARG) || started))
+            if (real > LONGEST && (result != ERR_PTR(-EINVARG) || started))
                 FAIL("length: syscall %d, %d characters: returned %d, expected %d", number, real,
-                     ERROR_I(result), -EINVARG);
+                     PTR_ERR(result), -EINVARG);
             if (real <= LONGEST && !failed_with("length", number, -EIO))
                 FAIL("length: syscall %d, %d characters", number, real);
         }

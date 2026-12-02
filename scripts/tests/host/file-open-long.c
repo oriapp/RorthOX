@@ -20,6 +20,7 @@
 #include "fs/file.h"
 #include "disk/disk.h"
 #include "kernel.h"
+#include "include/kernel/err.h"
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
@@ -58,7 +59,7 @@ static void *hook(struct disk *disk, struct path_part *path, FILE_MODE mode, FIL
 {
     opens++;
     CHECK(policy == FILE_OPEN_EXTENDED && path && mode == args[1]);
-    if (forced) return ERROR(forced);
+    if (forced) return ERR_PTR(forced);
     return original(disk, path, mode, policy);
 }
 static void hook_on(void)
@@ -78,7 +79,7 @@ static int call(const char *path, int mode)
     args[0] = 0x1234;
     args[1] = (uint32_t)mode;
     copies = opens = 0;
-    return ERROR_I(syscall_entry_open_long());
+    return (int)syscall_entry_open_long();
 }
 static int slots_free(void)
 {
