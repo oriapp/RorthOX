@@ -19,28 +19,9 @@ struct process_arguments
     char **argv;
 };
 
-void print(const char *message);
-void printc(const char* str, size_t color);
-// Returns 0 when no key is waiting, a byte (1-255) for an ordinary key, or a RORTHOX_KEY_* value
-// (above 255) for the arrows, Home, End, Insert, Delete, Page Up and Page Down. Keep it in an int.
-int rorthox_getkey();
-void rorthox_putchar(char c);
-// Moves the screen cursor by delta cells (negative = back), across rows, without changing the
-// text. The screen is shared by every program. Returns 0, or a negative error (cursor unchanged)
-// if the new place is off the visible 80x25 page: it never scrolls.
-int rorthox_terminal_move_cursor(int delta);
-// Milliseconds, not seconds. Blocks only this program for at least that long, counted in 100 Hz
-// timer ticks (rounded up, plus 2), while other programs run, then returns 0. It can wake later
-// than that. 0 returns 0 at once; a negative value returns a negative error without sleeping.
-// Keys typed meanwhile don't end the sleep; if this program has the keyboard they wait for it.
-int sleep(int milliseconds);
-// Delivered timer ticks since boot, nominally 100 Hz. Wraps modulo 2^32; use unsigned subtraction.
-// Every uint32_t value is valid, including values with the high bit set.
-uint32_t rorthox_get_ticks(void);
+#include "rorthox-syscalls-user.h"
 
-void *rorthox_malloc(size_t size);
-void *rorthox_free(void *ptr);
-
+/* Other user-library functions are implemented in C. */
 // Blocks until a byte or special key is available; keep the result in an int.
 int rorthox_getkeyblock();
 // Counts ASCII-space-separated words, stopping at RORTHOX_MAX_COMMAND_ARGUMENTS + 1.
@@ -59,21 +40,6 @@ void rorthox_free_command(struct command_argument *command);
 void rorthox_terminal_readline(char *out, int max, bool output_while_typing);
 
 
-void rorthox_process_load_start(const char *filename);
-
-int rorthox_system(struct command_argument *arguments);
 int rorthox_system_run(const char *command);
-
-void rorthox_process_get_arguments(struct process_arguments *arguments);
-
-void rorthox_exit();
-
-// Writes one line to the debug log (QEMU's debugcon). The line is at most 255 printable ASCII
-// characters without a newline; the kernel adds it. Returns 0, or a negative error and writes
-// nothing (too long, other bytes, a bad pointer, or a line that starts like the kernel's own).
-int rorthox_debug_write(const char *line);
-// Ends QEMU through its isa-debug-exit device with status (code << 1) | 1. code is 0..127.
-// Returns a negative error if it returns at all (no device, or a code out of range).
-int rorthox_debug_exit(int code);
 
 #endif // !RORTHOX_RORTHOX_H

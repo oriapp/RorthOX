@@ -20,6 +20,17 @@ handler whose argument count or types differ from the table doesn't compile, and
 past the table, or a row without a handler, returns 0. This is the scheme of Linux's
 `SYSCALL_DEFINEn` (`include/linux/syscalls.h`) and its table-built `sys_call_table`.
 
+## User syscall wrappers
+
+The syscall table also generates the user declarations and NASM entry wrappers.
+Each wrapper pushes its arguments last-to-first so the first argument is the first
+stack word read by the handler. For calls without arguments the wrapper keeps the
+same six instructions as the original hand-written code. The table descriptions
+also generate the [syscall reference](syscalls.md), checked against the committed
+copy by `syscall-table`. This follows glibc, which builds its syscall stubs from a list
+(`make-syscalls.sh`); here the same table row also supplies the declaration
+and the reference.
+
 ## Typed user pointers
 
 A syscall argument that holds an address in the program's memory is a

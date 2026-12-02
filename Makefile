@@ -32,6 +32,10 @@ build/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.p
 	@python3 scripts/gen-syscalls.py --table $< --out build/config
 	@touch $@
 
+.PHONY: syscall-docs
+syscall-docs: build/config/syscalls.stamp
+	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out build/config --docs docs/syscalls.md
+
 $(CONFIG_H): config.mk Makefile build/config/syscalls.stamp
 	@mkdir -p build/config
 	@printf '%s\n' \

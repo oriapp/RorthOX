@@ -149,6 +149,13 @@ check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'pytho
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
 printf '28  future_call  none -EINVARG - int (void)\n    appended entry\n' >> "$OUT/table.tbl"
 check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
+# Retired numbers remain in the ABI, but a retired user function must not be callable.
+printf '28  retired  none -EINVARG rorthox_retired int (void)\n    retired entry\n' > "$OUT/retired-row"
+cat include/rorthox/syscalls.tbl "$OUT/retired-row" > "$OUT/table.tbl"
+check_that 'a retired row has no user declaration or stub' bash -c '
+    python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" &&
+    ! grep -q rorthox_retired "$1/headers/rorthox-syscalls-user.h" &&
+    ! grep -q rorthox_retired "$1/headers/rorthox-syscalls.asm"' _ "$OUT"
 check_that 'an unused profile selector is refused' bash -c '! python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all > "$1/profiles.log" 2>&1' _ "$OUT"
 for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args six-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
     mutate "$case_name"
@@ -176,4 +183,27 @@ check_that 'a handler with one argument fewer than its row is refused' handler_r
     'SYSCALL_DEFINE2(probe_call, int, fd, struct user_ptr, buffer) { return 0; }'
 check_that 'a handler that takes a user pointer as a plain word is refused' handler_refused \
     'SYSCALL_DEFINE3(probe_call, int, fd, uint32_t, buffer, unsigned int, count) { return 0; }'
+# Check the linked library's exported function symbols, not implementation text.
+check_user_symbols() {
+    i686-elf-nm -P -g --defined-only programs/stdlib/stdlib.elf > "$OUT/symbols"
+    i686-elf-readelf -Ws programs/stdlib/stdlib.elf > "$OUT/symbol-types"
+    awk '$1 ~ /^[0-9]+$/ && $3 != "none" && $5 != "-" { print $5 }' "${1:-include/rorthox/syscalls.tbl}" > "$OUT/user-functions"
+    [ -s "$OUT/user-functions" ] || return 1
+    while IFS= read -r function; do
+        awk -v name="$function" '$1 == name && $2 ~ /^[TR]$/ { found=1 } END { exit !found }' \
+            "$OUT/symbols" &&
+        awk -v name="$function" '$4 == "FUNC" && $5 == "GLOBAL" && $8 == name { found=1 } END { exit !found }' \
+            "$OUT/symbol-types" || return 1
+    done < "$OUT/user-functions"
+}
+check_docs() {
+    python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl \
+        --out "$OUT/headers" --docs "$OUT/expected.md" &&
+        cmp -s docs/syscalls.md "$OUT/expected.md"
+}
+check_that 'user library exports a function for each table user entry' check_user_symbols
+printf '0 sum all -EINVARG - int (void)\n' > "$OUT/no-user-functions.tbl"
+no_user_symbols() { ! check_user_symbols "$OUT/no-user-functions.tbl"; }
+check_that 'symbol check refuses a table without user functions' no_user_symbols
+check_that 'committed syscall reference matches the table' check_docs
 tap_end syscall-table

@@ -209,40 +209,11 @@ Building a new image does not convert an old image or alter the kernel's BPB-bas
 
 ### Syscalls
 
-A program puts the number in `eax`, pushes the arguments and runs `int 0x80`; the result comes back in `eax`. A
-syscall leaves the program's x87, MMX and SSE registers as they were. The
-numbers are in `include/rorthox/syscalls.tbl`, the handlers in `kernel/isr80h/`, the wrappers in `programs/stdlib/src/rorthox.asm`.
-
-| # | User function | What it does |
-|---|---|---|
-| 0 | (no wrapper) | returns the sum of two integers |
-| 1 | `print(str)` | prints a string (copied through a 1 KiB kernel buffer) |
-| 2 | `rorthox_getkey()` | next key from the process's keyboard queue: a byte (1-255) or a special key code (0x100-0x109), 0 if there is none |
-| 3 | `rorthox_putchar(c)` | prints one character |
-| 4 | `rorthox_malloc(size)` | allocates zeroed kernel heap memory and maps it into the process; charges the size rounded up to 4 KiB against its 8 MiB budget, returning NULL on refusal |
-| 5 | `rorthox_free(ptr)` | frees an allocation of the process |
-| 6 | `rorthox_process_load_start(name)` | finds the program (see program lookup above), loads it and switches to it |
-| 7 | `rorthox_system(args)` | runs a command from a list of arguments; the first word is looked up the same way (at most 32 words, program name included) |
-| 8 | `rorthox_process_get_arguments(out)` | writes `argc`/`argv` into a writable struct the process owns |
-| 9 | `rorthox_exit()` | ends the process |
-| 10 | `printc(str, colour)` | prints a string in one of the 16 VGA colours |
-| 11 | `rorthox_terminal_move_cursor(delta)` | moves the screen cursor by `delta` cells (negative = back, across rows) without changing the text; a move off the 80x25 page returns an error and changes nothing, it never scrolls |
-| 12 | `sleep(milliseconds)` | blocks the calling program for at least that many milliseconds while other tasks run, then returns 0; 0 returns 0 at once, a negative value returns `-EINVARG` (-2) without sleeping |
-| 13 | `rorthox_open(path, mode)` | opens a file and returns a handle (1-16) |
-| 14 | `rorthox_read(fd, buffer, count)` | reads up to `count` bytes, at most 4096 per call; returns the number read, 0 at the end of the file |
-| 15 | `rorthox_write(fd, buffer, count)` | writes up to `count` bytes, at most 4096 per call; returns the number written |
-| 16 | `rorthox_seek(fd, offset, whence)` | moves the position (`RORTHOX_SEEK_SET`/`CUR`/`END`, signed offset) and returns it |
-| 17 | `rorthox_stat(fd, out)` | writes the file's size and flags (bit 0: read-only) into a `struct rorthox_file_stat` |
-| 18 | `rorthox_close(fd)` | closes a handle |
-| 19 | `rorthox_get_ticks()` | returns delivered timer ticks since boot as a `uint32_t`, with no arguments |
-| 20 | `rorthox_unlink(path)` | removes a file by its short or ASCII long name and frees its clusters; returns 0 |
-| 21 | `rorthox_rename(oldpath, newpath)` | renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Not atomic: see [Writing files](#writing-files) |
-| 22 | `rorthox_mkdir(path)` | creates one empty directory with a short or ASCII long name in an existing directory; returns 0 |
-| 23 | `rorthox_rmdir(path)` | removes an empty directory by its short or ASCII long name and frees its clusters; returns 0 |
-| 24 | `rorthox_readdir(path, cursor, out)` | returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success |
-| 25 | `rorthox_open_long(path, mode)` | opens an ASCII long name, returning a normal handle (1-16); creation may grow a subdirectory |
-| 26 | `rorthox_debug_write(line)` | writes one line of at most 255 printable ASCII characters to the debug log (port 0xE9), the kernel adds the newline; returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line that starts like the kernel's own `# end `, `# fault ` or `# debug-exit `). The kernel's panic line starts with ESC, so no program can write one |
-| 27 | `rorthox_debug_exit(code)` | logs `# debug-exit <code> <path>`, then ends QEMU through its `isa-debug-exit` device with status `(code << 1) \| 1`; `code` is 0-127, else `-EINVARG`. Returns `-EIO` when there is no such device: `qemu.sh` doesn't add it, the tests do |
+The syscall numbers, user functions and results are in [the syscall reference](docs/syscalls.md).
+The user library wraps `int 0x80`; calls preserve the program's x87, MMX and SSE registers.
+To add a syscall, append one row to `include/rorthox/syscalls.tbl`, implement its
+`SYSCALL_DEFINEn` handler and add a behavioural test. Run `make syscall-docs` to
+refresh the reference.
 
 `sleep` takes milliseconds, not seconds like POSIX `sleep`. The kernel turns them into timer ticks:
 `ceil(ms / 10) + 2` at 100 Hz. The two extra ticks cover a tick that may already be pending when the sleep starts
@@ -255,7 +226,7 @@ valid, including values with the high bit set: this call does not return errors.
 
 ### Files
 
-The file syscalls are declared in `include/rorthox/file.h` (programs get it through `rorthox.h`), the error codes
+The file types and constants are declared in `include/rorthox/file.h` (programs get it through `rorthox.h`), the error codes
 in `include/rorthox/status.h`. Errors come back as negative numbers.
 
 - **Open paths (syscall 13)** are absolute and start with `0:/` (`0:/NOTES.TXT`, `0:/DIR/A.TXT`), up to 107 characters. Every part is
@@ -724,7 +695,7 @@ while publication is queued may replace an older pending publication job.
 ```
 kernel/            the kernel (boot sector, entry, drivers, memory, filesystems, loader, tasks, syscalls)
 kernel/boot/grub.cfg.in   the GRUB menu for the ISO
-include/rorthox/   shared headers (file syscalls, error codes) and the syscall table (syscalls.tbl)
+include/rorthox/   shared headers (file types, error codes) and the syscall table (syscalls.tbl)
 programs/stdlib/   user-space runtime and syscall wrappers
 programs/shell/    the shell
 programs/blank/    a small program that prints its arguments

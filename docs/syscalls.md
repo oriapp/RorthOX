@@ -1,0 +1,151 @@
+# Syscalls
+
+The user library calls `int 0x80` with the syscall number in `eax`.
+Arguments are 32-bit stack words in declaration order; returning calls leave the result in `eax`.
+Unless a row says otherwise, a negative result is an error (see `include/rorthox/status.h`).
+Calls with the `test` profile are for tests; every build includes them until the debug build switch exists.
+
+| Number | Name | Profile | User function | Signature | Bad arguments |
+| ---: | --- | --- | --- | --- | --- |
+| 0 | `sum` | `all` | `-` | `int (int a, int b)` | `-EINVARG` |
+| 1 | `print` | `all` | `print` | `void (const char *message)` | `-EINVARG` |
+| 2 | `getkey` | `all` | `rorthox_getkey` | `int (void)` | `-EINVARG` |
+| 3 | `putchar` | `all` | `rorthox_putchar` | `void (char c)` | `-EINVARG` |
+| 4 | `malloc` | `all` | `rorthox_malloc` | `void * (size_t size)` | `0` |
+| 5 | `free` | `all` | `rorthox_free` | `void * (void *ptr)` | `-EINVARG` |
+| 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (const char *filename)` | `0` |
+| 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (struct command_argument *arguments)` | `-EINVARG` |
+| 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (struct process_arguments *arguments)` | `-EINVARG` |
+| 9 | `exit` | `all` | `rorthox_exit` | `void (void)` | `-EINVARG` |
+| 10 | `printc` | `all` | `printc` | `void (const char *str, size_t color)` | `-EINVARG` |
+| 11 | `terminal_move_cursor` | `all` | `rorthox_terminal_move_cursor` | `int (int delta)` | `-EINVARG` |
+| 12 | `sleep` | `all` | `sleep` | `int (int milliseconds)` | `-EINVARG` |
+| 13 | `file_open` | `all` | `rorthox_open` | `int (const char *path, int mode)` | `-EINVARG` |
+| 14 | `file_read` | `all` | `rorthox_read` | `int (int fd, void *buffer, unsigned int count)` | `-EINVARG` |
+| 15 | `file_write` | `all` | `rorthox_write` | `int (int fd, const void *buffer, unsigned int count)` | `-EINVARG` |
+| 16 | `file_seek` | `all` | `rorthox_seek` | `int (int fd, int offset, int whence)` | `-EINVARG` |
+| 17 | `file_stat` | `all` | `rorthox_stat` | `int (int fd, struct rorthox_file_stat *out)` | `-EINVARG` |
+| 18 | `file_close` | `all` | `rorthox_close` | `int (int fd)` | `-EINVARG` |
+| 19 | `get_ticks` | `all` | `rorthox_get_ticks` | `uint32_t (void)` | `-EINVARG` |
+| 20 | `unlink` | `all` | `rorthox_unlink` | `int (const char *path)` | `-EINVARG` |
+| 21 | `rename` | `all` | `rorthox_rename` | `int (const char *oldpath, const char *newpath)` | `-EINVARG` |
+| 22 | `mkdir` | `all` | `rorthox_mkdir` | `int (const char *path)` | `-EINVARG` |
+| 23 | `rmdir` | `all` | `rorthox_rmdir` | `int (const char *path)` | `-EINVARG` |
+| 24 | `readdir` | `all` | `rorthox_readdir` | `int (const char *path, uint32_t cursor, struct rorthox_dirent *out)` | `-EINVARG` |
+| 25 | `open_long` | `all` | `rorthox_open_long` | `int (const char *path, int mode)` | `-EINVARG` |
+| 26 | `debug_write` | `test` | `rorthox_debug_write` | `int (const char *line)` | `-EINVARG` |
+| 27 | `debug_exit` | `test` | `rorthox_debug_exit` | `int (int code)` | `-EINVARG` |
+
+## Details
+
+### 0 sum
+
+returns the sum of two integers
+
+### 1 print
+
+prints a string (copied through a 1 KiB kernel buffer)
+
+### 2 getkey
+
+next key from the process's keyboard queue: a byte (1-255) or a special key code (0x100-0x109), 0 if none; keep the result in an int. rorthox_getkeyblock waits until one is available
+
+### 3 putchar
+
+prints one character
+
+### 4 malloc
+
+allocates zeroed kernel heap memory and maps it into the process; charges the size rounded up to 4 KiB against its 8 MiB budget, returning NULL on refusal
+
+### 5 free
+
+frees an allocation of the process; if the argument cannot be read, returns -EINVARG as a pointer (0xFFFFFFFE)
+
+### 6 process_load_start
+
+finds the program using [PROGRAM_SEARCH_PATHS](../README.md), loads it and switches to it; a name cut by the 108-byte path returns -EINVARG, other failures return 0. On success the caller resumes with the value 6 (the function is void)
+
+### 7 invoke_system_command
+
+runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](../README.md). On success the caller resumes and the call returns 7; on failure a negative error
+
+### 8 get_program_arguments
+
+writes `argc`/`argv` into a writable struct the process owns
+
+### 9 exit
+
+ends the process
+
+### 10 printc
+
+prints a string in one of the 16 VGA colours
+
+### 11 terminal_move_cursor
+
+moves the shared screen cursor by `delta` cells (negative = back, across rows) without changing text; returns 0 on success; a move off the 80x25 page returns an error and changes nothing, it never scrolls
+
+### 12 sleep
+
+blocks only this program for at least the requested milliseconds (rounded up to 100 Hz ticks, plus 2); other programs run and keys queue meanwhile. May wake later; 0 returns 0 at once, a negative value returns -EINVARG (-2) without sleeping
+
+### 13 file_open
+
+opens an absolute 0:/ short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF
+
+### 14 file_read
+
+reads up to `count` bytes, at most 4096 per call; returns the number read (possibly short), 0 at end of file; loop to finish larger requests
+
+### 15 file_write
+
+writes up to `count` bytes, at most 4096 per call; returns the number written (possibly short); loop to finish larger requests
+
+### 16 file_seek
+
+moves the position (RORTHOX_SEEK_SET/CUR/END, signed offset) within 0..filesize and returns the new position
+
+### 17 file_stat
+
+writes the file's size and flags (bit 0: read-only) into a `struct rorthox_file_stat`
+
+### 18 file_close
+
+closes a handle
+
+### 19 get_ticks
+
+returns delivered timer ticks since boot (nominally 100 Hz) as a uint32_t, wrapping modulo 2^32; every value is valid, including high-bit values. Use unsigned subtraction for elapsed ticks
+
+### 20 unlink
+
+removes a file (not a directory) by its short or ASCII long name and frees its clusters; refuses open files; returns 0
+
+### 21 rename
+
+renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Not atomic: see [Writing files](../README.md#writing-files)
+
+### 22 mkdir
+
+creates one empty directory with a short or ASCII long name in an existing directory (no missing parents); returns 0
+
+### 23 rmdir
+
+removes an empty directory (only . and .. remain, never the root) by its short or ASCII long name and frees its clusters; returns 0
+
+### 24 readdir
+
+start at cursor 0; returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success. Errors and EOF leave out unchanged; restart at 0 after changing the directory
+
+### 25 open_long
+
+opens an absolute 0:/ ASCII long name (path up to 259 characters), returning a normal handle (1-16); creation may grow a subdirectory. Modes are the same as file_open
+
+### 26 debug_write
+
+writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line starting with `# end `, `# fault `, or `# debug-exit `). The kernel's panic line starts with ESC, so no program can write one
+
+### 27 debug_exit
+
+logs `# debug-exit <code> <path>`, then ends QEMU through its isa-debug-exit device with status `(code << 1) | 1`; code is 0-127, else -EINVARG. Returns -EIO without the device (`qemu.sh` does not add it; tests do)
