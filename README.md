@@ -144,8 +144,8 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x113B8F | kernel image (`kernel.bin`, 80,784 bytes; the disk reserves 101,888) |
-| 0x114000-0x11666B | kernel `.bss` |
+| 0x100000-0x114B0B | kernel image (`kernel.bin`, 84,748 bytes; the disk reserves 101,888) |
+| 0x115000-0x11664B | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
@@ -461,9 +461,9 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (80,784 bytes right now) |
+| `bin/kernel.bin` | the kernel (84,748 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
-| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,195,776 bytes) |
+| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,208,064 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
 
