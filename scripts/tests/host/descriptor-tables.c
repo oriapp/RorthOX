@@ -31,6 +31,12 @@ void PANIC(const char *msg, const char *file, int line)
     _exit(3);
 }
 
+// gdt.c also holds gdt_init, which the host check never calls: it only needs these to link.
+struct tss tss;
+void gdt_load(struct gdt *gdt, int limit)
+{
+}
+
 static void report(const char *name, int ok, const char *detail, const uint8_t *got)
 {
     total++;

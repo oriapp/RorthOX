@@ -41,90 +41,46 @@ void kernel_page()
     paging_switch(kernel_chunk);
 }
 
-struct tss tss;
-struct gdt gdt_real[RORTHOX_TOTAL_GDT_SEGMENTS];
-struct gdt_structured gdt_structured[RORTHOX_TOTAL_GDT_SEGMENTS] = {
-    {.base = 0x00, .limit = 0x00, .type = 0x00},                    // NULL Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0x9A},              // Kernel Code Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0x92},              // Kernel Data Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0xF8},              // User Code Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0xF2},              // User Data Segment
-    {.base = (uint32_t)&tss, .limit = sizeof(tss) - 1, .type = 0x89},   // TSS Segment (DPL 0: only the CPU uses it)
-};
-
-_Static_assert(KERNEL_CODE_SELECTOR == 1 * 8, "kernel code selector must match GDT slot 1");
-_Static_assert(KERNEL_DATA_SELECTOR == 2 * 8, "kernel data selector must match GDT slot 2");
-_Static_assert(USER_CODE_SEGMENT == (3 * 8 | 3), "user code selector must match GDT slot 3");
-_Static_assert(USER_DATA_SEGMENT == (4 * 8 | 3), "user data selector must match GDT slot 4");
-_Static_assert(RORTHOX_TSS_SELECTOR == 5 * 8, "TSS selector must match GDT slot 5");
-
 void cas()
 {
     kernel_main();
 }
 
+// Both boot paths (the boot sector and GRUB) reach this from _start in kernel.asm.
+// Runs with IF=0. No step may enable interrupts: the first IRQ arrives at the iret into the shell.
 void kernel_main()
 {
-    terminal_initialize(KERNEL_BACKGROUND_COLOR);
+    terminal_initialize(KERNEL_BACKGROUND_COLOR); // first: panic() and every later step print through it
     // print("Hello World!\n");
     // video_mem[0] = 0x0341;  // This is reversed because endianness
     // video_mem[0] = terminal_make_char('B', 15);
     // Read mote about endianness: https://en.wikipedia.org/wiki/Endianness
 
-    memset(gdt_real, 0x00, sizeof(gdt_real));
-    gdt_structured_to_gdt(gdt_real, gdt_structured, RORTHOX_TOTAL_GDT_SEGMENTS);
+    gdt_init();             // kernel GDT with the TSS slot; tss_init's ltr needs it (#GP past the GDT limit)
+    kheap_init();           // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
+    fs_init();              // registers FAT16; disk_search_and_init resolves the disk's filesystem through it
+    disk_search_and_init(); // needs the heap and fs_init (the FAT16 resolve allocates and reads sectors)
+    idt_init();             // needs nothing; a fault before this line resets the machine instead of panicking
+    pit_init();             // IRQ0 callback and PIT rate; IRQ0 waits in the PIC until IF=1
+    tss_init();             // needs gdt_init; ring-3 interrupts load SS0:ESP0 from it, so before the first task
 
-    // Load the gdt
-    gdt_load(gdt_real, sizeof(gdt_real) - 1);
-
-    // Initialize the heap
-    kheap_init();
-
-    // Initialize filesystems
-    fs_init();
-
-    // Search and initialize the disks
-    disk_search_and_init();
-    // disk_search_and_init();
-
-    // Initialize the interrupt descriptor table
-    idt_init();
-    pit_init();
-
-    // Setup the TSS
-    memset(&tss, 0x00, sizeof(tss)); // memse the whole tss to 0
-    tss.esp0 = RORTHOX_KERNEL_TSS_STACK_TOP; // Where the kernel stack located
-    tss.ss0 = KERNEL_DATA_SELECTOR;
-    // No I/O permission bitmap: the map base is past the TSS limit, so ring 3 port I/O faults
-    tss.iomap_base = sizeof(tss);
-
-    // Load the TSS
-    tss_load(RORTHOX_TSS_SELECTOR); // GDT real offset
-
-    // Setup paging
+    // Needs the heap; kernel_chunk must be set before the first interrupt from ring 3 (kernel_page)
     kernel_chunk = paging_new_4gb(PAGING_IS_WRITEABLE | PAGING_IS_PRESENT);
     if (!kernel_chunk)
     {
         panic("Failed to set up kernel paging");
     }
-
-    // Swtich to kernel paging chunk
     paging_switch(kernel_chunk);
-
-    // Enable paging
     enable_paging();
 
-    // x87/SSE: refuse a CPU without FXSAVE and SSE, set CR0/CR4 and load the clean state
-    // before the first task exists. Both boot paths come through here.
-    fpu_init();
-    
-    // Initialize all the system keyboards
-    keyboard_init();
+    fpu_init();             // before the first task_switch, which process_load_switch below runs (FXRSTOR faults with CR0.EM or TS set); keeps PG/WP
+    keyboard_init();        // IRQ1 callback; IRQ1 waits in the PIC until IF=1
 
     dbg_puts("\33[31m");
     dbg_puts("Thats cool");
     dbg_puts("\033[0m\n");
 
+    // Needs the heap, fs, disk and paging
     struct process *process = 0;
     int res = process_load_switch("0:/shell.elf", &process);
     if (res != RORTHOX_ALL_OK)
@@ -151,7 +107,7 @@ void kernel_main()
 
     // print(gettime());
 
-    task_run_first_ever_task();
+    task_run_first_ever_task(); // last: the iret into the shell sets IF=1; never returns
 }
 
 
