@@ -180,7 +180,7 @@ annotate() {
     if [ "$overflow" = overflow ]; then
         cp "$log" "$details"
     else
-        grep -a 'FAIL' "$log" | grep -av '^  ok ' > "$details" || true
+        grep -aE 'FAIL|^not ok ' "$log" | grep -avE '^( {2}ok |ok [0-9])' > "$details" || true
     fi
     if [ ! -s "$details" ] && [ "$overflow" != overflow ]; then
         tail -n 20 "$log" > "$details"

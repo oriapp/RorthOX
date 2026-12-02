@@ -84,8 +84,4 @@ rejected inject      "0:/';echo\$\${IFS}valid;exit;'/"
 echo "program-lookup-config: command line"
 check_that "PROGRAM_SEARCH_PATHS on the make command line is refused" config_refuse_override PROGRAM_SEARCH_PATHS 0:/
 
-if [ "$failures" -ne 0 ]; then
-    echo "program-lookup-config: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "program-lookup-config: all checks passed"
+tap_end program-lookup-config

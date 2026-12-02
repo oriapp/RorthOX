@@ -103,8 +103,7 @@ if wait_shell "$BOOT_TIMEOUT"; then
         # The parent runs on after it started the child: its note.
         wait_log '^# parent ran on after starting the child 1$' "$RUN_TIMEOUT" || true
     else
-        echo "  budget child did not end"
-        failures=$((failures + 1))
+        check_failed "the budget child ended"
     fi
 fi
 qemu_stop || true

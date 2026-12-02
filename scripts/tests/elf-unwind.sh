@@ -19,41 +19,18 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/elf-unwind
+. ./scripts/qemu-lib.sh
 BLANK_ELF=programs/blank/build/blank.elf
-mkdir -p "$OUT"
-host_failed=0
 
 echo "elf-unwind: host check of elf_load()"
-[ -f "$BLANK_ELF" ] || { echo "elf-unwind: $BLANK_ELF not found, run 'make all' first" >&2; exit 1; }
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/elf-load.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
-        kernel/task/task.c kernel/loader/formats/elfloader.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$BLANK_ELF" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    sed 's/^/  /' "$OUT/host-build.log" | head -n 10 || true
-fi
-if [ "$host_status" = 0 ]; then
-    echo "  ok   host check built and exited with status 0"
-else
-    echo "  FAIL host check built and exited with status 0 (got: $host_status)"
-    host_failed=1
-fi
-if grep -qF "elf-load host check: 0 of" "$OUT/host-check.log" 2> /dev/null; then
-    echo "  ok   host check: every elf_load case passed"
-else
-    echo "  FAIL host check: every elf_load case passed"
-    host_failed=1
-fi
+host_begin elf-unwind "$BLANK_ELF"
+host_check elf-unwind -rdynamic -- \
+    scripts/tests/host/elf-load.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
+    kernel/task/task.c kernel/loader/formats/elfloader.c kernel/string/string.c kernel/memory/memory.c \
+    -- "$BLANK_ELF"
+check "host check: every elf_load case passed" "$HOST_LOG" "elf-load host check: 0 of"
+# The host results are complete here; heap-oom.sh writes its own list below.
+echo "1..$Q_CHECKS"
 
 if OOM_SUITE=elf-unwind OOM_CASES=elfdata bash scripts/tests/heap-oom.sh; then
     qemu_rc=0
@@ -61,8 +38,8 @@ else
     qemu_rc=$?
 fi
 
-if [ "$host_failed" -ne 0 ]; then
-    echo "elf-unwind: the host check failed" >&2
+if [ "$failures" -ne 0 ]; then
+    echo "# elf-unwind: the host check failed" >&2
     exit 1
 fi
 exit "$qemu_rc"

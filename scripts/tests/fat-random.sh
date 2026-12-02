@@ -112,8 +112,7 @@ run_volume() {
         if [ -f "$OUT/run-$run.img" ]; then
             fsck_clean "$run: fsck.fat finds the final image clean" "$OUT/run-$run.img" "$clusters" "$OUT/fsck-$run.log"
         else
-            echo "  FAIL $run: fsck.fat finds the final image clean (no image)"
-            failures=$((failures + 1))
+            check_failed "$run: fsck.fat finds the final image clean (no image)"
         fi
     done
 }

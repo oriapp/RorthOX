@@ -35,54 +35,27 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-. ./scripts/qemu-lib.sh   # only for check()
+. ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/formatting
-rm -rf "$OUT"
-mkdir -p "$OUT"
-[ -f build/config/rorthox-config.h ] || { echo "formatting: run 'make all' first" >&2; exit 1; }
-
-CASES="api empty truncate pad limits char string unsupported trailing int_max itoa_hex itoa_base
-       print_hex printf_hex printf_trailing printf_others"
-RENAME="-Dsnprintf=kernel_snprintf -Dvsnprintf=kernel_vsnprintf -Ditoa_hex=kernel_itoa_hex"
-
-echo "formatting: host check"
-status="not built"
-# shellcheck disable=SC2086
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
-        -fsanitize=signed-integer-overflow -fno-sanitize-recover=all $RENAME \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/formatting.c kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then status=0; else status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-    # The formatter under test is the kernel's.
-    nm "$OUT/host-check" | grep -E ' T kernel_(vsnprintf|snprintf|itoa_hex)$' | wc -l |
-        sed 's/^ */kernel functions=/' > "$OUT/symbols.txt"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 20 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$status" > "$OUT/host-status.txt"
+host_begin formatting build/kernel.map
+host_check formatting -fsanitize=signed-integer-overflow -fno-sanitize-recover=all \
+    -Dsnprintf=kernel_snprintf -Dvsnprintf=kernel_vsnprintf -Ditoa_hex=kernel_itoa_hex -- \
+    scripts/tests/host/formatting.c kernel/string/string.c kernel/memory/memory.c
+# The formatter under test is the kernel's: the three functions are in the host binary under their kernel_ names.
+echo "kernel functions=$(nm "$OUT/host-formatting" 2> /dev/null | grep -cE ' T kernel_(vsnprintf|snprintf|itoa_hex)$' || true)" > "$OUT/symbols.txt"
 # The kernel itself: the bounded formatters are linked, the unbounded ones are gone.
-[ -f build/kernel.map ] || { echo "formatting: build/kernel.map not found, run 'make all' first" >&2; exit 1; }
 map_count() { grep -cE "^ +0x[0-9a-f]+ +($1)\$" build/kernel.map || true; }
 {
     echo "bounded=$(map_count 'snprintf|vsnprintf')"
     echo "unbounded=$(map_count 'sprintf|vsprintf')"
 } > "$OUT/kernel-map.txt"
 
-check "host check built and exited with status 0"        "$OUT/host-status.txt" "exit=0" line
 check "the kernel's three formatting functions are linked" "$OUT/symbols.txt" "kernel functions=3" line
 check "the kernel has snprintf and vsnprintf"            "$OUT/kernel-map.txt" "bounded=2" line
 check "the kernel has no sprintf or vsprintf"            "$OUT/kernel-map.txt" "unbounded=0" line
-for c in $CASES; do
-    check "$c" "$OUT/host-check.log" "PASS $c" line
+for c in api empty truncate pad limits char string unsupported trailing int_max itoa_hex itoa_base \
+         print_hex printf_hex printf_trailing printf_others; do
+    check "$c" "$HOST_LOG" "PASS $c" line
 done
-check "every case ran and passed" "$OUT/host-check.log" "formatting host check: 0 of 16 cases failed" line
-if [ "$failures" -ne 0 ]; then
-    echo "formatting: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "formatting: all checks passed"
+check "every case ran and passed" "$HOST_LOG" "formatting host check: 0 of 16 cases failed" line
+host_end

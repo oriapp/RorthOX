@@ -27,29 +27,15 @@ RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/user-pages
 PROGRAM=programs/pagetest/build/pagetest.elf
-mkdir -p "$OUT"
-
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log"
-host_failed=0
-if "${HOST_CC:-cc}" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-    -I kernel -I build/config -I scripts/tests/host \
+host_begin user-pages programs/blank/build/blank.elf
+host_check user-pages -rdynamic -Wl,--wrap=kzalloc -- \
     scripts/tests/host/user-pages.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
     kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
-    kernel/string/string.c kernel/memory/memory.c -Wl,--wrap=kzalloc \
-    -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" programs/blank/build/blank.elf > "$OUT/host-check.log" 2>&1; then :; else host_failed=1; fi
-    cat "$OUT/host-check.log"
-else
-    cat "$OUT/host-build.log"
-    host_failed=1
-fi
-[ "${HOST_ONLY:-0}" = 0 ] || exit "$host_failed"
+    kernel/string/string.c kernel/memory/memory.c -- programs/blank/build/blank.elf
+[ "${HOST_ONLY:-0}" = 0 ] || { host_end; exit 0; }
 
 [ -f "$PROGRAM" ] || { echo "user-pages: $PROGRAM not found, run 'make all' first" >&2; exit 1; }
-image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
-hash_before=$(image_hash)
 cp bin/os.bin "$OUT/user-pages.bin"
 mcopy -i "$OUT/user-pages.bin" "$PROGRAM" ::
 
@@ -68,14 +54,11 @@ if wait_shell "$BOOT_TIMEOUT"; then
         run_program "blank.elf" "$RUN_TIMEOUT" || true
         check_that "the shell still starts a program afterwards" test "${Q_STATUS:-}" = 0
     else
-        echo "  pagetest did not complete"
-        failures=$((failures + 1))
+        check_failed "pagetest ran to its end"
     fi
 fi
 qemu_stop || true
 
-[ "$hash_before" = "$(image_hash)" ] && echo "unchanged" > "$OUT/image.txt" || echo "changed" > "$OUT/image.txt"
 check "no kernel panic (debug log)"                "$Q_LOG"            "$Q_PANIC" absent
-check "bin/os.bin not changed by the test"         "$OUT/image.txt"    "unchanged" line
-failures=$((failures + host_failed))
+check_image_unchanged
 finish user-pages

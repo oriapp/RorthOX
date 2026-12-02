@@ -26,35 +26,17 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-90}"
-HOST_CC="${HOST_CC:-cc}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/clock
 PROGRAM=programs/libtest/build/libtest.elf
-mkdir -p "$OUT"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.bin
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] && [ -f build/config/rorthox-config.h ] ||
-    { echo "clock: run 'make all' first" >&2; exit 1; }
+host_begin clock "$PROGRAM"
 
 echo "clock: host check of the syscall handler (AddressSanitizer, UndefinedBehaviorSanitizer)"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address,undefined \
-        -fno-sanitize-recover=all -fno-omit-frame-pointer \
-        -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/clock.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log" | head -n 20
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
-check "no sanitizer report"                       "$OUT/host-check.log" "runtime error" absent
-check "no AddressSanitizer report"                "$OUT/host-check.log" "AddressSanitizer" absent
-check "host check: every handler case passed"     "$OUT/host-check.log" "clock host check: 0 of 6 cases failed" line
-
+host_check clock $HOST_UBSAN -fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -Wl,--unresolved-symbols=ignore-all -- scripts/tests/host/clock.c
+check "no sanitizer report"                       "$HOST_LOG" "runtime error" absent
+check "no AddressSanitizer report"                "$HOST_LOG" "AddressSanitizer" absent
+check "host check: every handler case passed"     "$HOST_LOG" "clock host check: 0 of 6 cases failed" line
 echo "clock: the stdlib wrapper"
 number=$(awk '$1 == "#define" && $2 == "SYSCALL_GET_TICKS" { print $3 }' build/config/rorthox-config.h)
 vector=$(awk '$1 == "#define" && $2 == "RORTHOX_SYSCALL_VECTOR" { print $3 }' build/config/rorthox-config.h)
@@ -77,7 +59,6 @@ fi
 check "wrapper: eax = SYSCALL_GET_TICKS ($number) right before the int" "$OUT/wrapper-check.txt" "number" line
 check "wrapper: exactly the six expected instructions"      "$OUT/wrapper-check.txt" "exact" line
 
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
 cp bin/os.bin "$OUT/clock.bin"
 mcopy -i "$OUT/clock.bin" "$PROGRAM" ::libtest.elf
 
@@ -92,11 +73,8 @@ if wait_shell "$BOOT_TIMEOUT"; then
     run_program "blank.elf" "$STEP_TIMEOUT" || true
 fi
 qemu_stop || true
-[ "$hash_before" = "$(sha256sum bin/os.bin | cut -d' ' -f1)" ] && echo "unchanged" > "$OUT/image.txt" ||
-    echo "changed" > "$OUT/image.txt"
 
 check "no kernel panic (debug log)"                       "$Q_LOG" "$Q_PANIC" absent
 check_that "libtest ended with status 0"                  test "${status:-}" = 0
 check_that "blank.elf started from the shell afterwards"  test "${Q_STATUS:-}" = 0
-check "bin/os.bin not changed by the test"                "$OUT/image.txt" "unchanged" line
-finish clock
+host_end

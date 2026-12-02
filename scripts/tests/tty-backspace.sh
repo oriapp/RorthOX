@@ -23,34 +23,17 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-30}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/tty-backspace
 PROGRAM=programs/ttytest/build/ttytest.elf
-mkdir -p "$OUT"
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.bin "$OUT"/screen.ppm "$OUT"/debugcon.log "$OUT"/monitor.log
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] || { echo "tty-backspace: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin tty-backspace "$PROGRAM"
+rm -f "$OUT"/*.bin
 
 echo "tty-backspace: host check of the terminal backspace"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" backspace > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"   "$OUT/host-status.txt" "exit=0" line
-check "host check: every backspace case passed"     "$OUT/host-check.log"  "tty-screen backspace host check: 0 of 9 cases failed" line
+host_check tty-backspace -- scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c -- backspace
+check "host check: every backspace case passed"     "$HOST_LOG"  "tty-screen backspace host check: 0 of 9 cases failed" line
 
 # The helper the screen checks below rely on reports a change in the very first cell, and one report per cell.
 head -c 4000 /dev/zero > "$OUT/zero.bin"

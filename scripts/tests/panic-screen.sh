@@ -31,22 +31,15 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-. ./scripts/qemu-lib.sh   # only for check()
+. ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/panic-screen
-rm -rf "$OUT"
-mkdir -p "$OUT"
-[ -f build/config/rorthox-config.h ] || { echo "panic-screen: run 'make all' first" >&2; exit 1; }
-
-CASES="basic newline empty format control lines fit long null debug_overflow"
+host_begin panic-screen
 CFLAGS=(-std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address -fno-omit-frame-pointer
         -Dsnprintf=kernel_snprintf -Dsprintf=kernel_sprintf -Dvsnprintf=kernel_vsnprintf
         -Dvsprintf=kernel_vsprintf -Ditoa_hex=kernel_itoa_hex
         -I kernel -I build/config -I scripts/tests/host)
 
-echo "panic-screen: host check of PANIC (AddressSanitizer)"
-status="not built"
+# Several objects with their own defines, so it can't go through host_check.
 build() {
     "$HOST_CC" "${CFLAGS[@]}" -Ditoa=panic_itoa -Dstrcat=panic_strcat -c kernel/arch/i686/sys.c -o "$OUT/sys.o" &&
     # tty.c has its own printf and vprintf: renamed, so the check keeps the C library's printf.
@@ -55,25 +48,14 @@ build() {
     "$HOST_CC" "${CFLAGS[@]}" -c kernel/memory/memory.c -o "$OUT/memory.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c scripts/tests/host/panic-screen.c -o "$OUT/panic-screen.o" &&
     "$HOST_CC" "${CFLAGS[@]}" "$OUT/panic-screen.o" "$OUT/sys.o" "$OUT/tty.o" "$OUT/string.o" "$OUT/memory.o" \
-        -o "$OUT/host-check"
+        -o "$OUT/host-panic-screen"
 }
-if build > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then status=0; else status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log" | head -n 80
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 20 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$status" > "$OUT/host-status.txt"
-
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "no AddressSanitizer report"                 "$OUT/host-check.log" "AddressSanitizer" absent
-for c in $CASES; do
-    check "$c" "$OUT/host-check.log" "PASS $c" line
+build > "$OUT/host-panic-screen-build.log" 2>&1 || { echo "  host build failed, see $OUT/host-panic-screen-build.log"; head -n 20 "$OUT/host-panic-screen-build.log"; }
+host_run panic-screen
+check "host panic-screen built and exited with status 0" "$OUT/host-panic-screen-status.txt" "exit=0" line
+check "no AddressSanitizer report" "$HOST_LOG" "AddressSanitizer" absent
+for c in basic newline empty format control lines fit long null debug_overflow; do
+    check "$c" "$HOST_LOG" "PASS $c" line
 done
-check "every case ran and passed" "$OUT/host-check.log" "panic-screen host check: 0 of 10 cases failed" line
-if [ "$failures" -ne 0 ]; then
-    echo "panic-screen: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "panic-screen: all checks passed"
+check "every case ran and passed" "$HOST_LOG" "panic-screen host check: 0 of 10 cases failed" line
+host_end

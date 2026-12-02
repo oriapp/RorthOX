@@ -75,8 +75,4 @@ check "no AddressSanitizer report"                        "$h" "AddressSanitizer
 check "callback array has 256 entries"                    "$h" "PASS count" line
 check "callbacks for vectors 0 to 255 are stored"         "$h" "PASS accept" line
 check "callbacks for -1, 256 ... INT_MAX are rejected"    "$h" "PASS reject" line
-if [ "$failures" -ne 0 ]; then
-    echo "interrupt-count: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "interrupt-count: all checks passed"
+tap_end interrupt-count

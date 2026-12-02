@@ -70,8 +70,8 @@ extern int host_task_return_armed;
 extern jmp_buf host_task_return_jump;
 extern struct registers *host_task_return_regs;
 
-// Lines printed with print() that contain "terminated".
-extern int host_terminated_prints;
+// How many times print() was called (a message on the screen).
+extern int host_prints;
 
 // Clear the counters and failure choices (not the file content).
 void host_reset(void);

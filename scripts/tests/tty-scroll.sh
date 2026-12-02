@@ -26,34 +26,17 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-30}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/tty-scroll
 PROGRAM=programs/ttytest/build/ttytest.elf
-mkdir -p "$OUT"
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.bin "$OUT"/screen.ppm "$OUT"/debugcon.log "$OUT"/monitor.log
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] || { echo "tty-scroll: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin tty-scroll "$PROGRAM"
+rm -f "$OUT"/*.bin
 
 echo "tty-scroll: host check of terminal scrolling"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" scroll > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"   "$OUT/host-status.txt" "exit=0" line
-check "host check: every scroll case passed"        "$OUT/host-check.log"  "tty-screen scroll host check: 0 of 9 cases failed" line
+host_check tty-scroll -- scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c -- scroll
+check "host check: every scroll case passed"        "$HOST_LOG"  "tty-screen scroll host check: 0 of 9 cases failed" line
 
 # The video memory after the visible page (0xB8FA0) up to 0xBC000: nothing may be written there.
 ABOVE_BYTES=$((0xbc000 - 0xb8fa0))

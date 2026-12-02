@@ -153,7 +153,7 @@ exit "${STUB_EXIT:-0}"
 EOF
 chmod +x "$OUT/stub-fsck"
 # refused <tag> <reason> [VAR=value...] <helper call>: in a subshell with those variables, the
-# call reports FAIL and its log's verdict starts with <reason>. The call logs to $OUT/refused-<tag>.log.
+# call reports a failed check and its log's verdict starts with <reason>. The call logs to $OUT/refused-<tag>.log.
 refused() {
     local tag="$1" reason="$2"
     shift 2
@@ -162,7 +162,7 @@ refused() {
         while [[ "$1" == *=* ]]; do export "${1?}"; shift; done
         "$@"
     ) > "$OUT/refused-$tag.txt" 2>&1 || true
-    { grep -q '^  FAIL ' "$OUT/refused-$tag.txt" && grep -q "^verdict: $reason" "$OUT/refused-$tag.log" && echo refused; } \
+    { grep -q '^not ok ' "$OUT/refused-$tag.txt" && grep -q "^verdict: $reason" "$OUT/refused-$tag.log" && echo refused; } \
         > "$OUT/refused-$tag.result" 2>&1 || true
     check "helper refuses $tag ($reason)" "$OUT/refused-$tag.result" "refused" line
 }
@@ -264,8 +264,4 @@ check "TERM: the script did not go on"                      "$OUT/term-trap.txt"
 
 [ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
 check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-fixtures: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-fixtures: all checks passed"
+tap_end fat-fixtures

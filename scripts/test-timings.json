@@ -60,7 +60,7 @@
     "scripts/tests/readline.sh": 5.0,
     "scripts/tests/rtc-helpers.sh": 1.0,
     "scripts/tests/runner.sh": 12.5,
-    "scripts/tests/screen-waits.sh": 8.2,
+    "scripts/tests/screen-waits.sh": 16.5,
     "scripts/tests/shell-command.sh": 23.0,
     "scripts/tests/sleep-idle.sh": 11.0,
     "scripts/tests/sleep.sh": 7.5,

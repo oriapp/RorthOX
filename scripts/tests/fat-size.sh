@@ -84,7 +84,7 @@ for t in fat-write fat-cache fat-cursor fat-write-cursor fs-path fat-chain fat-e
         record "$t passed"
     else
         echo "  $t failed, see $H/$t.log"
-        grep -E '^  FAIL|failed' "$H/$t.log" | head -n 8 | sed 's/^/  /' || true
+        grep -E '^not ok|failed' "$H/$t.log" | head -n 8 | sed 's/^/  /' || true
     fi
     # Every compile unit of the host binaries says -Os, none -O0.
     producers=$(for b in "$H/$t"/*; do
@@ -97,8 +97,4 @@ done
 
 [ "$(sha256sum bin/os.bin bin/kernel.bin | sha256sum)" = "$hash_before" ] && record "build unchanged"
 check "bin/os.bin and bin/kernel.bin not changed by the test"    "$RESULTS" "build unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-size: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-size: all checks passed"
+tap_end fat-size

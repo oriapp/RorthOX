@@ -13,7 +13,7 @@ cd "$(dirname "$0")/../.."
 . scripts/tests/lib/syscheck.sh
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/user-pointers
 mkdir -p "$OUT"
-base_sum=$(sha256sum bin/os.bin)
+hash_before=$(sha256sum bin/os.bin | cut -d" " -f1)
 IMAGE="$OUT/os.bin"
 cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
@@ -33,5 +33,5 @@ check_that "ptr: status 0" test "${Q_STATUS:-}" = 0
 check "long string cut after 1023 bytes" "$OUT/ptr-screen.txt" 'TRUN|'
 check "nothing past the cut printed" "$OUT/ptr-screen.txt" 'TRUNX' absent
 syscheck_finish
-[ "$base_sum" = "$(sha256sum bin/os.bin)" ] || { echo 'FAIL shipped image changed'; failures=$((failures+1)); }
+check_image_unchanged
 finish user-pointers

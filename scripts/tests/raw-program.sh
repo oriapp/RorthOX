@@ -4,24 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . scripts/qemu-lib.sh
 . scripts/tests/lib/syscheck.sh
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/raw-program
-mkdir -p "$OUT"
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log"
-host_failed=0
-if "${HOST_CC:-cc}" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-    -I kernel -I build/config -I scripts/tests/host \
+host_begin raw-program programs/blank/build/blank.elf
+host_check raw-program -rdynamic -Wl,--wrap=kzalloc -- \
     scripts/tests/host/raw-program.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
     kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
-    kernel/string/string.c kernel/memory/memory.c -Wl,--wrap=kzalloc \
-    -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    "$OUT/host-check" programs/blank/build/blank.elf > "$OUT/host-check.log" 2>&1 || host_failed=1
-    cat "$OUT/host-check.log"
-else
-    cat "$OUT/host-build.log"
-    host_failed=1
-fi
-[ "${HOST_ONLY:-0}" = 0 ] || exit "$host_failed"
-base_sum=$(sha256sum bin/os.bin)
+    kernel/string/string.c kernel/memory/memory.c -- programs/blank/build/blank.elf
+[ "${HOST_ONLY:-0}" = 0 ] || { host_end; exit 0; }
 IMAGE="$OUT/os.bin"
 cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
@@ -70,6 +58,5 @@ for f in ${RAW_CASES:-empty big full}; do
     if [ "$f" = full ]; then want=1; else want=0; fi
     check_that "$f.bin ran $want time(s)" test "$(log_count "$(syscheck_end_ere "$f.bin")")" = "$want"
 done
-[ "$base_sum" = "$(sha256sum bin/os.bin)" ] || { echo 'FAIL shipped image changed'; failures=$((failures+1)); }
-failures=$((failures+host_failed))
+check_image_unchanged
 finish raw-program

@@ -27,36 +27,19 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-30}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/printc
 PROGRAM=programs/libtest/build/libtest.elf
-mkdir -p "$OUT"
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.bin "$OUT"/screen.ppm "$OUT"/debugcon.log "$OUT"/monitor.log
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] || { echo "printc: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin printc "$PROGRAM"
+rm -f "$OUT"/*.bin
 
 echo "printc: host check of the printc syscall handler"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/printc.c kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log" | head -n 40
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: getkey cases ran"               "$OUT/host-check.log"  "getkey: every key value comes back whole" line
-check "host check: cursor move cases ran"          "$OUT/host-check.log"  "cursor move: item 0 passed once as a signed int, an unreadable item calls nothing" line
-check "host check: every handler case passed"      "$OUT/host-check.log"  "printc host check: 0 of 50 cases failed" line
+host_check printc -- scripts/tests/host/printc.c kernel/string/string.c kernel/memory/memory.c
+check "host check: getkey cases ran"               "$HOST_LOG"  "getkey: every key value comes back whole" line
+check "host check: cursor move cases ran"          "$HOST_LOG"  "cursor move: item 0 passed once as a signed int, an unreadable item calls nothing" line
+check "host check: every handler case passed"      "$HOST_LOG"  "printc host check: 0 of 50 cases failed" line
 
 IMG="$OUT/printc.bin"
 cp bin/os.bin "$IMG"

@@ -18,10 +18,8 @@ HOST_CC="${HOST_CC:-cc}"
 OBJCOPY="${OBJCOPY:-objcopy}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/strtok
-mkdir -p "$OUT"
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT"/host-* "$OUT"/*.o "$OUT"/*.txt
+host_begin strtok programs/stdlib/src/string.c
+rm -f "$OUT"/*.o
 
 echo "strtok: host check of the user library's strtok"
 host_status="not built"
@@ -43,8 +41,4 @@ check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=
 check_that "host check: the fixed steps ran"       grep -qE '^fixed steps: [1-9][0-9]* checks$' "$OUT/host-check.log"
 check_that "host check: the random calls ran"      grep -qE '^random calls: [1-9][0-9]* calls, [1-9][0-9]* checks$' "$OUT/host-check.log"
 check_that "host check: no check failed"           grep -qE '^strtok host check: 0 of [1-9][0-9]* checks failed$' "$OUT/host-check.log"
-if [ "$failures" -ne 0 ]; then
-    echo "strtok: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "strtok: all checks passed"
+tap_end strtok

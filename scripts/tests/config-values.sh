@@ -132,8 +132,4 @@ for key in SYSCALL_SLEEP SYSCALL_GET_TICKS; do
     check_that "$key = one past the command table is refused by the kernel's C" refused_by_c $'#include "isr80h/isr80h.h"\nint range_fixture;' "$key=$commands"
 done
 
-if [ "$failures" -ne 0 ]; then
-    echo "config-values: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "config-values: all checks passed"
+tap_end config-values

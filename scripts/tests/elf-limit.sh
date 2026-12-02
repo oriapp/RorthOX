@@ -21,41 +21,21 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . scripts/qemu-lib.sh
 . scripts/tests/lib/syscheck.sh
-HOST_CC="${HOST_CC:-cc}"
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/elf-limit
 BLANK_ELF=programs/blank/build/blank.elf
-mkdir -p "$OUT"
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log" "$OUT/host-status.txt"
-[ -f "$BLANK_ELF" ] || { echo "elf-limit: $BLANK_ELF not found, run 'make all' first" >&2; exit 1; }
+host_begin elf-limit "$BLANK_ELF"
 
 echo "elf-limit: host check"
-status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/elf-limit.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
-        kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -Wl,--wrap=kzalloc -Wl,--wrap=kmalloc -Wl,--wrap=fread \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$BLANK_ELF" > "$OUT/host-check.log" 2>&1; then status=0; else status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 20 "$OUT/host-build.log" | sed 's/^/  /' || true
-    : > "$OUT/host-check.log"
-fi
-echo "exit=$status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
+host_check elf-limit -rdynamic -Wl,--wrap=kzalloc -Wl,--wrap=kmalloc -Wl,--wrap=fread -- \
+    scripts/tests/host/elf-limit.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
+    kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
+    kernel/string/string.c kernel/memory/memory.c -- "$BLANK_ELF"
 for c in elf_load-at-limit elf_load-limit+1 elf_load-limit+page elf_load-2GiB elf_load-4GiB-1 \
         process_load-at-limit process_load-limit+1 process_load-4GiB-1 raw-limit+1; do
-    check "host $c" "$OUT/host-check.log" "PASS $c" line
+    check "host $c" "$HOST_LOG" "PASS $c" line
 done
-check "host: every case ran and passed" "$OUT/host-check.log" "elf-limit host check: 0 of 9 cases failed" line
-if [ "${HOST_ONLY:-0}" != 0 ]; then
-    exit $((failures != 0))
-fi
+check "host: every case ran and passed" "$HOST_LOG" "elf-limit host check: 0 of 9 cases failed" line
+if [ "${HOST_ONLY:-0}" != 0 ]; then host_end; exit 0; fi
 
-base_sum=$(sha256sum bin/os.bin)
 IMAGE="$OUT/os.bin"
 cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
@@ -71,5 +51,5 @@ syscheck_run big.elf 'big.elf -3' || true
 check_that "big.elf: status 0" test "${Q_STATUS:-}" = 0
 syscheck_finish
 check_that "big.elf did not start" test "$(log_count "$(syscheck_end_ere big.elf)")" = 0
-[ "$base_sum" = "$(sha256sum bin/os.bin)" ] || { echo 'FAIL shipped image changed'; failures=$((failures+1)); }
+check_image_unchanged
 finish elf-limit

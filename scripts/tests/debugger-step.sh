@@ -62,8 +62,4 @@ check "IF set: a step that ends in another CS fails"            "$RESULTS" "PASS
 check "IF set: a failed step off puts IF back"                  "$RESULTS" "PASS if_restored_after_failure" line
 check "IF set: step off the last mapped byte"                   "$RESULTS" "PASS if_last_byte_steps" line
 check "IF clear: a pushf is stepped off as usual"                "$RESULTS" "PASS if_clear_steps" line
-if [ "$failures" -ne 0 ]; then
-    echo "debugger-step: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "debugger-step: all checks passed"
+tap_end debugger-step

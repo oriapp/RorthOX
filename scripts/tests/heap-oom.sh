@@ -160,8 +160,7 @@ run_case() {
         fi
     fi
     if [ "$returned" = 0 ]; then
-        echo "  $SUITE: $name did not return; possible allocation-path crash or hang"
-        failures=$((failures + 1))
+        check_failed "$SUITE: $name returned (an allocation-path crash or hang otherwise)"
     fi
     qemu_stop || true
     heap_snapshot_wait "$dir"

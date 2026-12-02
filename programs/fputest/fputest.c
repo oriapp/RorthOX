@@ -43,13 +43,16 @@
  *     100 ms steps until a key comes (the kernel idles meanwhile, no other task exists), checks,
  *     starts "shell.elf fresh idle" with its state loaded, sleeps, checks again, then sleeps for ever.
  *
- * Results: "<who>: <failed> of <checks> checks failed" (the first failed check of each is also
- * printed, "<who>: FAIL <check>"). One print call per line: other programs run alongside.
+ * Results go to the debug log (tap.h), one line per call: "ok <n> <who>" or "not ok <n> <who> # <the first failed
+ * check>", "# switched <k> <who>" (how many windows another task ran in), "# ready <who>" where a program waits
+ * for a key. Programs run alongside each other, so their result lines interleave and their numbers repeat: the
+ * test reads them by name. Nothing is printed on the screen.
  */
 #include "rorthox.h"
 #include "stdlib.h"
 #include "string.h"
 #include "memory.h"
+#include "tap.h"
 
 struct pattern
 {
@@ -97,6 +100,7 @@ static const int32_t zero_divisor = 0;
 struct tally
 {
     char who[48];
+    const char *first;
     int checks;
     int failed;
 };
@@ -107,21 +111,11 @@ static char *add(char *line, const char *text)
     return line;
 }
 
-static char *add_number(char *line, int n)
-{
-    return add(line, itoa(n));
-}
-
-static void say(const char *who, const char *text)
-{
-    char line[160] = "";
-    print(add(add(add(add(line, who), ": "), text), "\n"));
-}
-
 static void begin(struct tally *t, const char *who, const char *what)
 {
     t->who[0] = 0;
     add(add(add(t->who, who), " "), what);
+    t->first = 0;
     t->checks = 0;
     t->failed = 0;
 }
@@ -131,17 +125,28 @@ static void check(struct tally *t, int ok, const char *text)
     t->checks++;
     if (!ok && ++t->failed == 1)
     {
-        char line[160] = "";
-        print(add(add(add(add(line, t->who), ": FAIL "), text), "\n"));
+        t->first = text;
     }
 }
 
-// "<who>: <failed> of <checks> checks failed<more>"
-static void summary(struct tally *t, const char *more)
+// One result for the whole tally: ok if no check failed, else the first one that did.
+static void summary(struct tally *t)
 {
-    char line[160] = "";
-    add(add_number(add(add_number(add(add(line, t->who), ": "), t->failed), " of "), t->checks), " checks failed");
-    print(add(add(line, more), "\n"));
+    if (t->failed)
+    {
+        tap_fail(t->who, t->first);
+    }
+    else
+    {
+        tap_ok(true, t->who);
+    }
+}
+
+// "<who> <what>" as one result: a condition the program judges itself.
+static void result(const char *who, const char *what, int ok)
+{
+    char name[96] = "";
+    tap_ok(ok, add(add(add(name, who), " "), what));
 }
 
 static int same(const void *a, const void *b, int size)
@@ -323,9 +328,9 @@ static void spin_windows(const struct pattern *p, int sse)
         }
         verify(&t, p, &e, sse);
     }
-    char more[64] = ", ";
-    add(add(add_number(add(add_number(more, switched), " of "), WINDOWS), " switched away"), "");
-    summary(&t, more);
+    summary(&t);
+    // Half of the windows at least ran another task: the state was loaded while it did.
+    result(t.who, "switched away", switched * 2 >= WINDOWS);
 }
 
 static void syscall_windows(const struct pattern *p)
@@ -346,7 +351,7 @@ static void syscall_windows(const struct pattern *p)
         }
         verify(&t, p, &e, 1);
     }
-    summary(&t, "");
+    summary(&t);
 }
 
 // Starts a child with its own state loaded, lets it run, then checks its state again. The x87
@@ -366,7 +371,7 @@ static void with_child(const struct pattern *p, const char *command, const char 
     check(&t, (now.ip == 0 || now.ip == own.ip) && (now.dp == 0 || now.dp == own.dp),
           "x87 pointers are another program's");
     verify(&t, p, &e, sse);
-    summary(&t, "");
+    summary(&t);
 }
 
 static int worker(const struct pattern *p, int driver)
@@ -383,7 +388,7 @@ static int worker(const struct pattern *p, int driver)
     }
     spin_windows(p, 1);
     syscall_windows(p);
-    return 0;
+    return tap_done();
 }
 
 static int fresh(const char *tag, int wait)
@@ -427,15 +432,15 @@ static int fresh(const char *tag, int wait)
     __asm__ volatile("stmxcsr %0" : "=m"(mxcsr));
     check(&t, quotient[0] == 0x3EAAAAABU && quotient[3] == 0x3EAAAAABU, "divps 1/3 is not rounded to nearest");
     check(&t, mxcsr == 0x1FA0, "MXCSR after divps is not 0x1FA0");
-    summary(&t, "");
+    summary(&t);
     // No x87 error pending (the status word above is 0), so this FWAIT must not end the program.
     __asm__ volatile("fwait");
     if (wait)
     {
-        say(t.who, "waiting for a key");
+        tap_ready(t.who);
         rorthox_getkeyblock();
     }
-    return 0;
+    return tap_done();
 }
 
 // Loads I, waits for a key, then loads a last XMM7 ("EXIT FINAL STATE" or "FAULT FINAL STAT") and
@@ -448,12 +453,12 @@ static int dirty(const char *who, int fault)
     static const char fault_state[16] = "FAULT FINAL STAT";
     struct expected e;
     load(&pattern_i, &e, 1);
-    say(who, "loaded, waiting for a key");
+    tap_ready(who);
     rorthox_getkeyblock();
     if (fault)
     {
         __asm__ volatile("movups (%0), %%xmm7\n\tmovl $1, 0" : : "r"(fault_state) : "memory");
-        say(who, "FAIL no page fault");
+        tap_fail(who, "no page fault");
     }
     __asm__ volatile("movups (%0), %%xmm7\n\tmov %1, %%eax\n\tint %2"
                      : : "r"(exit_state), "i"(SYSCALL_EXIT), "i"(RORTHOX_SYSCALL_VECTOR) : "eax", "memory");
@@ -466,10 +471,10 @@ static int x87_error(void)
     uint16_t sw = 0;
     __asm__ volatile("fninit\n\tfldcw %1\n\tfld1\n\tfidivl %2\n\tfnstsw %0" : "=m"(sw) : "m"(cw), "m"(zero_divisor));
     // ZE and ES: the error is pending, and only a waiting instruction reports it.
-    say("fputest mf", (sw & 0x84) == 0x84 ? "error pending" : "FAIL no pending error");
+    tap_ok((sw & 0x84) == 0x84, "fputest mf error pending");
     __asm__ volatile("fwait");
-    say("fputest mf", "FAIL no exception at fwait");
-    return 0;
+    tap_fail("fputest mf", "no exception at fwait");
+    return 1;
 }
 
 // An unmasked x87 zero divide, left pending (ZE and ES set): only a waiting instruction reports
@@ -504,7 +509,7 @@ static int pending(const char *how)
     struct expected e;
     char command[48] = "fputest.elf survivor ";
     begin(&t, "fputest P", how);
-    say(t.who, "waiting for a key");
+    tap_ready(t.who);
     rorthox_getkeyblock();
     rorthox_system_run(add(command, how));
     sleep(100);
@@ -533,10 +538,10 @@ static int pending(const char *how)
     verify_sse(&t, &pattern_a, &e);
     uint32_t ticks = rorthox_get_ticks() - before;
     check(&t, ticks >= 2 || strncmp(how, "syscall", 8) == 0, "not switched away (under 2 ticks)");
-    summary(&t, ", error pending");
+    summary(&t);
     __asm__ volatile("fwait");
-    say(t.who, "FAIL no exception at fwait");
-    return 0;
+    tap_fail(t.who, "no exception at fwait");
+    return 1;
 }
 
 // "fputest.elf survivor <how>" (W): loads B's state, then until a key comes spins until the kernel
@@ -546,7 +551,7 @@ static int survivor(const char *how)
 {
     struct tally t;
     struct expected e;
-    int windows = 0, switched = 0, key = 0;
+    int switched = 0, key = 0;
     begin(&t, "fputest W", how);
     load(&pattern_b, &e, 1);
     while (1)
@@ -566,13 +571,11 @@ static int survivor(const char *how)
         {
             switched++;
         }
-        windows++;
         key = rorthox_getkey();
     }
-    char more[64] = ", ";
-    add(add(add_number(add(add_number(more, switched), " of "), windows), " switched away"), "");
-    summary(&t, more);
-    return 0;
+    summary(&t);
+    result(t.who, "switched away", switched >= 1);
+    return tap_done();
 }
 
 // "fputest.elf pendexit" / "fputest.elf pendfault": starts "fputest.elf survivor exit|fault" after
@@ -582,20 +585,20 @@ static int pending_end(int fault)
 {
     struct tally t;
     begin(&t, "fputest", fault ? "pendfault" : "pendexit");
-    say(t.who, "waiting for a key");
+    tap_ready(t.who);
     rorthox_getkeyblock();
     rorthox_system_run(fault ? "fputest.elf survivor fault" : "fputest.elf survivor exit");
     sleep(100);
     make_pending();
     sleep(50);
     check_pending(&t);
-    summary(&t, fault ? ", faulting with the error pending" : ", exiting with the error pending");
+    summary(&t);
     if (fault)
     {
         __asm__ volatile("movl $1, 0" : : : "memory");
-        say(t.who, "FAIL no page fault");
+        tap_fail(t.who, "no page fault");
     }
-    return 0;
+    return tap_done();
 }
 
 // The first program, alone: with it asleep the kernel idles.
@@ -606,13 +609,13 @@ static int idle(void)
     const struct pattern *p = &pattern_i;
     begin(&t, p->who, "idle");
     load(p, &e, 1);
-    say(p->who, "loaded, sleeping until a key");
+    tap_ready(p->who);
     while (!rorthox_getkey())
     {
         sleep(100);
     }
     verify(&t, p, &e, 1);
-    summary(&t, "");
+    summary(&t);
     with_child(p, "shell.elf fresh idle", "after the child", 1);
     while (1)
     {
@@ -668,6 +671,6 @@ int main(int argc, char **argv)
     {
         return pending_end(mode[4] == 'f');
     }
-    say("fputest", "FAIL unknown mode");
-    return 0;
+    tap_fail("fputest", "unknown mode");
+    return 1;
 }

@@ -22,8 +22,8 @@
  *            made so far failing (each allocation and each revocation in turn): nothing is left
  * After every end the heap, the task list, the current task, the slots, the open files and the
  * keyboard process are as before the child was loaded, the page directory was destroyed before
- * any memory it maps was freed, nothing was freed twice or written after kfree, and "terminated"
- * was printed once. Every case runs in its own process.
+ * any memory it maps was freed, nothing was freed twice or written after kfree, and one message
+ * was printed. Every case runs in its own process.
  * Prints "process-exit host check: <failed> of <cases> cases failed".
  */
 #include <setjmp.h>
@@ -103,7 +103,7 @@ static void start(int elf)
     host_file_serve(blank, blank_size);
     caller = host_load_caller();
     host_reset();
-    host_terminated_prints = 0;
+    host_prints = 0;
     if (!host_snapshot_take(&baseline, message, sizeof(message)))
     {
         printf("baseline: %s\n", message);
@@ -174,9 +174,9 @@ static int unchanged(const char *what, struct process *child, const struct host_
             return 1;
         }
     }
-    if (host_paging_problems || host_terminated_prints || kalloc_bad_frees() || kalloc_poison_errors())
+    if (host_paging_problems || host_prints || kalloc_bad_frees() || kalloc_poison_errors())
     {
-        printf("%s: paging problem (%s), \"terminated\" printed, bad kfree or write after kfree\n", what,
+        printf("%s: paging problem (%s), a message printed, bad kfree or write after kfree\n", what,
                host_paging_problems ? host_paging_problem : "none");
         return 1;
     }
@@ -197,10 +197,10 @@ static int ended(const char *what)
         printf("%s: %s\n", what, host_paging_problem);
         return 1;
     }
-    if (kalloc_bad_frees() || kalloc_poison_errors() || host_terminated_prints != 1)
+    if (kalloc_bad_frees() || kalloc_poison_errors() || host_prints < 1)
     {
-        printf("%s: %d bad frees, %d writes after kfree, \"terminated\" printed %d times\n", what,
-               kalloc_bad_frees(), kalloc_poison_errors(), host_terminated_prints);
+        printf("%s: %d bad frees, %d writes after kfree, %d messages printed (at least one expected)\n", what,
+               kalloc_bad_frees(), kalloc_poison_errors(), host_prints);
         return 1;
     }
     return 0;

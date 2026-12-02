@@ -651,19 +651,22 @@ python3 -B scripts/timing-refresh.py --current scripts/test-timings.json --out /
 The nightly has read-only repository permissions and never commits or publishes a build image.
 
 Every test runs in a session of its own. The runner keeps what it prints in `output.log` in the test's directory
-and shows it when the test ends, each line behind the test's name (`[heap] heap: all checks passed`), so the
+and shows it when the test ends, each line behind the test's name (`[heap] ok 2 heaptest ended with status 0`), so the
 output of tests running at the same time doesn't mix and nothing a test prints is read as a CI command. When a test
 ends, runs out of time or the runner gets TERM or INT (or its output is closed, as by `| head`), whatever is left
 of it (QEMU, a debugger) is stopped, also when the signal goes to the runner's whole process group; a test that
 leaves something running fails. Any other signal the runner can catch also stops its tests before it exits; KILL
 can't be caught, and leaves the running tests behind.
 
-The tests boot RorthOX headless in QEMU and drive it through the QEMU monitor: they type with `sendkey`, read the
-screen straight from video memory and wait for text instead of sleeping. `wait_screen_lines` in `scripts/qemu-lib.sh`
-waits for whole rows that only the awaited step prints, all on one snapshot: a substring can be the typed command's
-own echo, and a count of rows proves nothing new, since older rows stay on the screen and while the screen scrolls
-one row is briefly on it twice. A program's last line on the screen doesn't mean it has ended, so where a test
-needs that (or which task is the shell, or which process gets the keys), `scripts/tests/lib/guest-state.sh` stops
+The tests boot RorthOX headless in QEMU and drive it through the QEMU monitor: they type with `sendkey` and
+wait for a marker on the debug log instead of sleeping. A test script prints its own results as TAP too: `check`,
+`check_that` and `tap_check` in `scripts/qemu-lib.sh` each write `ok <n> <what>` or `not ok <n> <what>` (numbered from 1
+in that script), `finish` the plan `1..<n>` and the verdict, and the runner's annotations show the `not ok` lines. A
+program's own TAP lines stay on the debug log and are never printed with these numbers. The screen is read
+straight from video memory only where it is the feature (the console, the panic screen, the GRUB menu), and then at
+the program's `# ready` marker: a substring can be the typed command's own echo, a count of rows proves nothing new,
+since older rows stay on the screen, and while the screen scrolls one row is briefly on it twice. Where a test
+needs to know which task is the shell, or which process gets the keys, `scripts/tests/lib/guest-state.sh` stops
 the guest through QEMU's gdbstub when the right task asks for a key and reads the task list there. The out-of-memory
 tests fill the heap only once the shell has printed its prompt after the launch (it has freed its command nodes and
 waits for keys) and the program has written `# ready` and waits for a key, so nothing but the program under test
@@ -780,10 +783,11 @@ and a step after a moved `eip` is never sent, because the helper refuses it.
 `accelerator` checks `RORTHOX_ACCEL` with a stand-in for QEMU: the flags each setting gives QEMU, refused
 `QEMU_FLAGS`, the probe and the TCG choice before the first test, the KVM check of every monitor log, the reports,
 and that only the QEMU helpers start a guest and no test relies on `-d int` output unless it skips under KVM.
-`screen-waits` checks the tests' screen waits and cleanup without QEMU: on scripted screens (a typed command's echo,
-the step before's result, a half printed row, a scroll half done) the old ways to wait (a substring, a count of rows)
-accept too early, the new ones wait for the step's own rows on one screen and give up when they never come; and a
-test that ends normally, by an error or by TERM right after starting QEMU leaves no QEMU and runs its own cleanup.
+`screen-waits` checks the test helpers without QEMU: `wait_screen` on scripted screens, `wait_log` and `log_count` on
+log files (a match, a count, a kernel panic, QEMU gone, a line that arrives later, the limit), what `tap_check` accepts
+and refuses in a TAP log, the TAP lines `check`, `check_that`, `tap_check` and `finish` print, `qemu_wait_exit` with a
+stand-in QEMU (the guest's status counts only next to a matching `# debug-exit` line), and that a test that ends
+normally, by an error or by TERM right after starting QEMU leaves no QEMU and runs its own cleanup.
 `symbol-setup` checks the debugger tests' kernel symbol setup without QEMU: with the cross toolchain missing from
 `PATH`, or a linker that fails, it says which tool or step failed, writes `missing` to `symbols.txt` and returns
 an error, and a test that uses it stops before it starts QEMU instead of running its debugger with blank addresses.

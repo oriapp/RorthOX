@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 #
-# The screen waits and the cleanup hook of scripts/qemu-lib.sh, checked on the host without QEMU.
+# The waits, the result lines and the cleanup hook of scripts/qemu-lib.sh, checked on the host without
+# a real QEMU.
 #
-# Screens: the snapshots come from a script, one per try (the last one stays on the screen). Each
-# case has the screens a test can see before its step is done (the typed command's echo, the result
-# of the step before, a row that is half printed, a scroll half done: terminal_scroll copies the rows
-# one by one, so for a moment one row is on the screen twice) and then the step's own result. The
-# old waits (a substring, a count of rows, two waits one after the other) accept one of the early
-# screens. wait_screen_lines must accept the result screen and none before it, and must give up with
-# status 1 when the result never comes.
+# wait_screen: the snapshots come from a script, one per try (the last one stays on the screen). It
+# must accept the screen that has the text, not an earlier one, and give up with status 1 when the
+# text never comes or QEMU is gone.
+#
+# wait_log, log_count: log files made by the test. A match wins over everything; a count is a count of
+# lines; a kernel panic or a QEMU that is gone ends the wait at once; a line that arrives later is
+# seen; the limit gives up with status 1.
+#
+# tap_verdict (what tap_check judges): result lines numbered from 1, each run ending in a plan that
+# agrees with them and is not 1..0; "not ok", a gap, a missing plan, a plan that disagrees and a
+# missing file are each a problem; notes and a second run in the same log are not.
+#
+# check, check_that, tap_check and finish print TAP: one "ok <n> <what>" or "not ok <n> <what>" per
+# check, counted from 1 in order, then the plan "1..<n>" and the verdict, which is the exit status.
+# A program's own TAP lines in the log are never printed with the harness's numbers.
+#
+# qemu_wait_exit: a stand-in QEMU writes a log and ends with a chosen status. The guest's status
+# counts only next to a matching "# debug-exit" line that no "# end" or "# exit" line follows.
 #
 # Cleanup: qemu_start starts a stand-in for QEMU (sleep). The script then ends normally, fails, or
 # gets TERM right after qemu_start. The stand-in and the monitor directory must be gone, Q_CLEANUP
@@ -22,16 +34,19 @@ OUT="$(realpath -m "${RORTHOX_TEST_ROOT:-build/tests}/screen-waits")"
 rm -rf "$OUT"
 mkdir -p "$OUT/run"
 Q_OUT="$OUT/run"
-Q_POLL=0.05
+Q_LOG="$OUT/run/debugcon.log"
+Q_LOG_POLL=0.05
 
 # Scripted screens: snapshot number n shows $FRAMES/n; after the last one the screen stays as it is.
-qemu_running() { return 0; }
+# QEMU is "running" while $OUT/qemu-up exists.
+qemu_running() { [ -e "$OUT/qemu-up" ]; }
 screen_snapshot() {
     local n=$((shown + 1))
     [ -f "$FRAMES/$n" ] || n=$shown
     cp "$FRAMES/$n" "$Q_OUT/screen.txt"
     shown=$n
 }
+touch "$OUT/qemu-up"
 
 # screen <case> <row>...: add the next screen of <case> (25 rows, missing rows empty).
 screen() {
@@ -42,134 +57,216 @@ screen() {
     { printf '%s\n' "$@"; for ((i = $#; i < 25; i++)); do echo; done; } > "$d/$n"
 }
 
-# mid_scroll <case> <k>: the last screen of <case> while it scrolls up, after rows 2..k+1 were
-# copied to rows 1..k: row k is now on the screen twice.
-mid_scroll() {
-    local d="$OUT/screens/$1" n
-    n=$(ls "$d" | wc -l)
-    awk -v k="$2" '{ row[NR] = $0 } END { for (i = 1; i <= 25; i++) print (i <= k ? row[i + 1] : row[i]) }' \
-        "$d/$n" > "$d/$((n + 1))"
-}
-
-# play <case> <name> <wait command...>: run a wait on the screens of <case>. $OUT/<name>.txt gets
-# "status=<exit status> screen=<the screen it stopped on>".
+# play <name> <command...>: run a wait. $OUT/<name>.txt gets "status=<exit status> screen=<screen number it
+# stopped on> slow=<1 if it took more than 8 s>", $OUT/<name>.secs the whole seconds it took, $OUT/<name>.log its output.
 play() {
-    local name="$2" status
-    FRAMES="$OUT/screens/$1"
+    local name="$1" status start=$SECONDS
     shown=0
-    shift 2
+    shift
     if "$@" > "$OUT/$name.log" 2>&1; then status=0; else status=$?; fi
-    echo "status=$status screen=$shown" > "$OUT/$name.txt"
+    echo "status=$status screen=$shown slow=$(((SECONDS - start) > 8))" > "$OUT/$name.txt"
+    echo $((SECONDS - start)) > "$OUT/$name.secs"
 }
+# on_screens <case> <command...>: play on the screens of <case>.
+FRAMES=
+on_screens() { FRAMES="$OUT/screens/$1"; shift; "$@"; }
 
-# The old ways to wait: n rows matching a regex (as exception-frames.sh and exceptions.sh did), and
-# two waits one after the other.
-old_count() {
-    local deadline=$((SECONDS + $3)) n
-    while ((SECONDS < deadline)); do
-        screen_snapshot
-        n=$(grep -cE -- "$1" "$Q_OUT/screen.txt" || true)
-        [ "$n" -ge "$2" ] && return 0
-        sleep "$Q_POLL"
-    done
-    return 1
+echo "screen-waits: wait_screen"
+screen found "typed command"
+screen found "typed command" "word half pri"
+screen found "typed command" "word half printed" "result: done"
+screen found "typed command" "word half printed" "result: done" ">"
+screen never "typed command"
+play screen-found on_screens found wait_screen "result: done" 20
+play screen-never on_screens never wait_screen "result: done" 2
+rm -f "$OUT/qemu-up"
+play screen-gone  on_screens found wait_screen "result: done" 20
+touch "$OUT/qemu-up"
+
+echo "screen-waits: wait_log and log_count"
+log() { printf '%s\n' "$@" > "$Q_LOG"; }
+add_later() { ( sleep 0.5; printf '%s\n' "$1" >> "$Q_LOG" ) & }
+log "# ready shell" "ok 1 x" "ok 2 y"
+play log-present      wait_log '^ok 2 y$' 20
+play log-count-short  wait_log '^ok [0-9]+ ' 2 3
+play log-count-met    wait_log '^ok [0-9]+ ' 20 2
+echo "count=$(log_count '^ok [0-9]+ ') none=$(log_count '^never$') anchored=$(log_count 'ok 2')" > "$OUT/counts.txt"
+log "# ready shell" "[PANIC] not the real marker"
+play log-fake-panic   wait_log '^never$' 2
+log "# ready shell" "$Q_PANIC: Reason" "ok 1 x"
+play log-panic-first  wait_log '^never$' 20
+play log-panic-match  wait_log '^ok 1 x$' 20
+rm -f "$OUT/qemu-up"
+log "# ready shell"
+play log-gone         wait_log '^never$' 20
+play log-gone-match   wait_log '^# ready shell$' 20
+touch "$OUT/qemu-up"
+log "# ready shell"
+add_later "ok 9 late"
+play log-later        wait_log '^ok 9 late$' 20
+wait
+play log-timeout      wait_log '^never$' 2
+rm -f "$Q_LOG"
+play log-nofile       wait_log '^never$' 2
+echo "count=$(log_count '^x$')" > "$OUT/counts-nofile.txt"
+
+echo "screen-waits: tap_verdict"
+# verdict <name> <log line>...: the result of tap_verdict on a log of these lines.
+verdict() {
+    local name="$1"
+    shift
+    printf '%s\n' "$@" > "$OUT/tap-$name.log"
+    if tap_verdict "$OUT/tap-$name.log" > "$OUT/tap-$name.out" 2>&1; then echo pass; else echo fail; fi > "$OUT/tap-$name.txt"
 }
-old_both() {
-    wait_screen "$1" "$3" && wait_screen "$2" "$3"
+verdict good        "ok 1 a" "ok 2 b" "1..2"
+verdict notes       "# ready x" "ok 1 a" "# argv 1 two" "ok 2 b # a reason" "1..2" "# end 0:/x.elf"
+verdict two-runs    "ok 1 a" "1..1" "# end 0:/x.elf" "ok 1 a" "ok 2 b" "1..2"
+verdict not-ok      "ok 1 a" "not ok 2 b # why" "1..2"
+verdict gap         "ok 1 a" "ok 3 b" "1..2"
+verdict repeat      "ok 1 a" "ok 1 b" "1..2"
+verdict short-plan  "ok 1 a" "ok 2 b" "1..1"
+verdict long-plan   "ok 1 a" "1..2"
+verdict no-plan     "ok 1 a" "ok 2 b"
+verdict empty-plan  "1..0"
+verdict nothing     "# ready shell"
+verdict plan-late   "ok 1 a" "1..1" "ok 2 b"
+if tap_verdict "$OUT/no-such-log" > "$OUT/tap-nofile.out" 2>&1; then echo pass; else echo fail; fi > "$OUT/tap-nofile.txt"
+
+echo "screen-waits: check, check_that, tap_check and finish print TAP"
+cat > "$OUT/tap-child.sh" << 'EOF'
+set -euo pipefail
+mode="$1"
+d="$2"
+cd "$3"
+. ./scripts/qemu-lib.sh
+Q_OUT="$d"
+printf 'a\nb\n' > "$d/f"
+printf 'ok 1 program one\nok 2 program two\n1..2\n' > "$d/good.log"
+printf 'ok 1 program one\n' > "$d/bad.log"
+check "present text" "$d/f" "a"
+check "has # in it" "$d/f" "b" line
+if [ "$mode" = fail ]; then
+    check "missing text" "$d/f" "zzz"
+    check_failed "ran to its end"
+else
+    check "absent text" "$d/f" "zzz" absent
+fi
+check_that "a command" true
+tap_check "good log" "$d/good.log"
+if [ "$mode" = fail ]; then tap_check "bad log" "$d/bad.log"; fi
+echo "reached the end"
+finish tapchild
+EOF
+for mode in pass fail; do
+    if bash "$OUT/tap-child.sh" "$mode" "$OUT" "$PWD" > "$OUT/tap-$mode.out" 2> "$OUT/tap-$mode.err"; then status=0; else status=$?; fi
+    echo "exit=$status" > "$OUT/tap-$mode-status.txt"
+    # The numbers of the result lines, then the plan: 1, 2, ... n and 1..n.
+    grep -aE '^(not )?ok [0-9]+ ' "$OUT/tap-$mode.out" | awk '{ print ($1 == "not") ? $3 : $2 }' | tr '\n' ' ' > "$OUT/tap-$mode-numbers.txt"
+    grep -aE '^1\.\.[0-9]+$' "$OUT/tap-$mode.out" > "$OUT/tap-$mode-plan.txt" || true
+    grep -a -c '^ok 1 program one' "$OUT/tap-$mode.out" > "$OUT/tap-$mode-copied.txt" || true
+done
+
+echo "screen-waits: qemu_wait_exit"
+cat > "$OUT/wait-child.sh" << 'EOF'
+set -euo pipefail
+d="$1"
+cd "$2"
+. ./scripts/qemu-lib.sh
+QEMU="$d/fake-qemu"
+RORTHOX_ACCEL=tcg
+unset RORTHOX_ACCEL_REASON
+qemu_start "$d/disk.img" "$d/out"
+rc=0
+qemu_wait_exit "${WAIT:-20}" || rc=$?
+echo "guest=${Q_GUEST_STATUS:-none} rc=$rc"
+EOF
+cat > "$OUT/fake-qemu" << 'EOF'
+#!/usr/bin/env bash
+# A stand-in QEMU: writes $FAKE_LOG to the debug log it is given, then ends with $FAKE_RC (or sleeps).
+for a in "$@"; do case "$a" in file:*) log="${a#file:}" ;; esac; done
+printf '%b' "${FAKE_LOG:-}" > "$log"
+if [ -n "${FAKE_SLEEP:-}" ]; then exec sleep "$FAKE_SLEEP"; fi
+exit "${FAKE_RC:-0}"
+EOF
+chmod +x "$OUT/fake-qemu"
+: > "$OUT/disk.img"
+# exit_case <name> <rc> <log text> [wait seconds]: the stand-in ends with <rc> after writing <log text>.
+exit_case() {
+    local name="$1"
+    FAKE_RC="$2" FAKE_LOG="$3" WAIT="${4:-20}" timeout 60 bash "$OUT/wait-child.sh" "$OUT" "$PWD" > "$OUT/exit-$name.out" 2>&1 || true
 }
+exit_case guest-3        7 '# ready shell\n# debug-exit 3 0:/t.elf\n'
+exit_case guest-0        1 '# debug-exit 0 0:/t.elf\n'
+exit_case lines-after    7 '# debug-exit 3 0:/t.elf\n# ready shell\n'
+exit_case startup-error  1 ''
+exit_case other-code     7 '# debug-exit 5 0:/t.elf\n'
+exit_case carried-on     7 '# debug-exit 3 0:/t.elf\n# end 0:/t.elf\n'
+exit_case exit-after     7 '# debug-exit 3 0:/t.elf\n# exit 0 t.elf\n'
+exit_case last-one-wins  9 '# debug-exit 3 0:/t.elf\n# end 0:/t.elf\n# debug-exit 4 0:/u.elf\n'
+exit_case even-status    6 '# debug-exit 3 0:/t.elf\n'
+exit_case timeout        124 '# debug-exit 0 0:/t.elf\n'
+exit_case no-end         0 ''
+FAKE_SLEEP=30 exit_case too-slow 0 '' 1
 
-BANNER="${RORTHOX_NAME} v${RORTHOX_VERSION}"
 
-# scroll: a full screen, the second program is typed on the last row and Enter scrolls the screen.
-rows=("$BANNER")
-for ((i = 0; i < 20; i++)); do rows+=(">"); done
-rows+=("> syscheck first" "first: done" "Process was terminated" "> syscheck second")
-screen scroll "${rows[@]}"                                # 1: the command is typed
-mid_scroll scroll 23                                      # 2: "Process was terminated" twice
-rows=("${rows[@]:1}" "")
-screen scroll "${rows[@]}"                                # 3: the scroll is done
-rows[24]="second: do"
-screen scroll "${rows[@]}"                                # 4: the result is half printed
-rows[24]="second: done"
-rows=("${rows[@]:2}" "Process was terminated" ">")
-screen scroll "${rows[@]}"                                # 5: done, the shell is back
+# The results of the parts above.
+check "wait_screen: stops on the screen that has the text"  "$OUT/screen-found.txt"  "status=0 screen=3 slow=0" line
+check "wait_screen: gives up with status 1 and says what it waited for" "$OUT/screen-never.txt" "status=1 screen=1 slow=0" line
+check "wait_screen: QEMU gone ends it at once"              "$OUT/screen-gone.txt"   "status=1 screen=0 slow=0" line
 
-# echo: blank prints its arguments; the command's echo has the same text.
-screen echo "$BANNER" "> blank sum-12"                    # 1
-screen echo "$BANNER" "> blank sum-1234abcd"              # 2: the echo
-screen echo "$BANNER" "> blank sum-1234abcd" "Blank loaded" "blank"
-screen echo "$BANNER" "> blank sum-1234abcd" "Blank loaded" "blank" "sum-1234abcd" ">"   # 4
+check "wait_log: a line that is there ends it at once"      "$OUT/log-present.txt"      "status=0 screen=0 slow=0" line
+check "wait_log: too few lines for the count give up"       "$OUT/log-count-short.txt"  "status=1 screen=0 slow=0" line
+check "wait_log: enough lines for the count"               "$OUT/log-count-met.txt"    "status=0 screen=0 slow=0" line
+check "log_count: counts lines, zero for none"             "$OUT/counts.txt"           "count=2 none=0 anchored=1" line
+check "log_count: no log file counts zero"                 "$OUT/counts-nofile.txt"    "count=0" line
+# Text that only looks like the panic marker doesn't end the wait: it runs to its limit (2 s).
+check_that "wait_log: only the kernel's panic marker is a panic" test "$(cat "$OUT/log-fake-panic.secs")" -ge 2
+check "wait_log: a panic ends it at once"                  "$OUT/log-panic-first.txt"  "status=1 screen=0 slow=0" line
+check "wait_log: a match wins over a panic"                "$OUT/log-panic-match.txt"  "status=0 screen=0 slow=0" line
+check "wait_log: QEMU gone ends it at once"                "$OUT/log-gone.txt"         "status=1 screen=0 slow=0" line
+check "wait_log: a match wins over QEMU being gone"        "$OUT/log-gone-match.txt"   "status=0 screen=0 slow=0" line
+check "wait_log: a line that arrives later is seen"        "$OUT/log-later.txt"        "status=0 screen=0 slow=0" line
+check "wait_log: the limit gives up with status 1"         "$OUT/log-timeout.txt"      "status=1 screen=0 slow=0" line
+check "wait_log: no log file gives up too"                 "$OUT/log-nofile.txt"       "status=1 screen=0 slow=0" line
 
-# stale: the result of case 1 is still on the screen when case 2 starts.
-screen stale "$BANNER" "> heaptest case-1" "result case-1 ok" "> heaptest case-2"
-screen stale "$BANNER" "> heaptest case-1" "result case-1 ok" "> heaptest case-2" "result case-2 o"
-screen stale "$BANNER" "> heaptest case-1" "result case-1 ok" "> heaptest case-2" "result case-2 ok" ">"
+for v in good notes two-runs; do check "tap_verdict: $v is fine" "$OUT/tap-$v.txt" pass line; done
+for v in not-ok gap repeat short-plan long-plan no-plan empty-plan nothing plan-late nofile; do
+    check "tap_verdict: $v is a problem" "$OUT/tap-$v.txt" fail line
+done
+check "tap_verdict: says which result is not ok"           "$OUT/tap-not-ok.out"       "not ok 2 b # why"
 
-# both: two rows that must be on one screen; each is on some screen before that, never both.
-screen both "$BANNER" "a-ok"
-screen both "$BANNER" "b-ok"
-screen both "$BANNER" "a-ok" "b-ok"
+check "finish, all ok: exit status 0"                      "$OUT/tap-pass-status.txt"  "exit=0" line
+check "finish, all ok: results numbered 1..5"              "$OUT/tap-pass-numbers.txt" "1 2 3 4 5 " line
+check "finish, all ok: the plan says 1..5"                 "$OUT/tap-pass-plan.txt"    "1..5" line
+check "check: a result line is \"ok <n> <what>\""          "$OUT/tap-pass.out"         "ok 1 present text" line
+check "check: a # in the text is escaped"                  "$OUT/tap-pass.out"         'ok 2 has \# in it' line
+check "tap_check: counted like any other check"            "$OUT/tap-pass.out"         "ok 5 good log" line
+check "tap_check: the program's own numbers are not printed" "$OUT/tap-pass-copied.txt" "0" line
+check "finish, all ok: no failure line"                    "$OUT/tap-pass.out"         "not ok" absent
+check "finish, a check failed: exit status 1"              "$OUT/tap-fail-status.txt"  "exit=1" line
+check "finish, a failure: results numbered 1..7"           "$OUT/tap-fail-numbers.txt" "1 2 3 4 5 6 7 " line
+check "finish, a failure: the plan says 1..7"              "$OUT/tap-fail-plan.txt"    "1..7" line
+check "check: a failed check is \"not ok <n> <what>\""     "$OUT/tap-fail.out"         "not ok 3 missing text" line
+check "check_failed: a failed check without a file"        "$OUT/tap-fail.out"         "not ok 4 ran to its end" line
+check "tap_check: a bad log is not ok, and why follows as # lines" "$OUT/tap-fail.out"  "not ok 7 bad log" line
+check_that "tap_check: ... the reason follows as a comment" awk '/^not ok 7 bad log$/ { f = 1; next } f { exit !/^# / }' "$OUT/tap-fail.out"
+check "a script's own output stays outside the numbers"    "$OUT/tap-fail.out"         "reached the end" line
 
-# prompt: the shell's prompt was printed before the program's line, on the same row.
-screen prompt "$BANNER" "> syscheck armed"
-screen prompt "$BANNER" "> syscheck armed" "> armed"
+check "qemu_wait_exit: guest status 3 comes back"          "$OUT/exit-guest-3.out"     "guest=3 rc=0" line
+check "qemu_wait_exit: guest status 0 (QEMU status 1) comes back" "$OUT/exit-guest-0.out" "guest=0 rc=0" line
+check "qemu_wait_exit: lines after the exit line are fine" "$OUT/exit-lines-after.out" "guest=3 rc=0" line
+check "qemu_wait_exit: status 1 and no exit line is a start-up error" "$OUT/exit-startup-error.out" "guest=none rc=1" line
+check_that "qemu_wait_exit: ... a failed check, not a status" grep -q '^not ok 1 ' "$OUT/exit-startup-error.out"
+check "qemu_wait_exit: another status than the log's is refused" "$OUT/exit-other-code.out" "guest=none rc=1" line
+check "qemu_wait_exit: a guest that carried on after the line is refused" "$OUT/exit-carried-on.out" "guest=none rc=1" line
+check "qemu_wait_exit: ... also after an exit line"        "$OUT/exit-exit-after.out"  "guest=none rc=1" line
+check "qemu_wait_exit: the last exit line counts"          "$OUT/exit-last-one-wins.out" "guest=4 rc=0" line
+check "qemu_wait_exit: an even status (a signal, a timeout) is refused" "$OUT/exit-even-status.out" "guest=none rc=1" line
+check "qemu_wait_exit: QEMU's timeout status is refused"   "$OUT/exit-timeout.out"      "guest=none rc=1" line
+check "qemu_wait_exit: status 0 and no exit line is refused" "$OUT/exit-no-end.out" "guest=none rc=1" line
+check_that "qemu_wait_exit: a QEMU that does not end is a failed check" grep -q '^not ok 1 ' "$OUT/exit-too-slow.out"
+check "qemu_wait_exit: ... with status 1"                  "$OUT/exit-too-slow.out"    "guest=none rc=1" line
 
-# never: the result never comes.
-screen never "$BANNER" "> blank never"
-
-echo "screen-waits: scripted screens"
-play scroll scroll-new        wait_screen_lines 5 "line:second: done"
-play scroll scroll-old-count  old_count '^Process was terminated$' 2 5
-play scroll scroll-old-text   wait_screen "second" 5
-play echo   echo-new-line     wait_screen_lines 5 "line:sum-1234abcd"
-play echo   echo-new-regex    wait_screen_lines 5 "regex:sum-[0-9a-f]{8}"
-play echo   echo-old-text     wait_screen "sum-1234abcd" 5
-play stale  stale-new         wait_screen_lines 5 "line:result case-2 ok"
-play stale  stale-old-count   old_count '^result case-[0-9]+ ok$' 1 5
-play stale  stale-old-text    wait_screen "result case-2" 5
-play stale  stale-reused-tag  wait_screen_lines 5 "line:result case-1 ok"
-play both   both-new          wait_screen_lines 5 "line:a-ok" "line:b-ok"
-play both   both-old          old_both "a-ok" "b-ok" 5
-play prompt prompt-new        wait_screen_lines 5 "prompt:armed"
-play prompt prompt-line       wait_screen_lines 2 "line:armed"
-start=$SECONDS
-play never  never-new         wait_screen_lines 2 "line:never" "line:Blank loaded"
-elapsed=$((SECONDS - start))
-if ((elapsed >= 1 && elapsed <= 4)); then echo "about 2 s" > "$OUT/never-time.txt"; else echo "$elapsed s" > "$OUT/never-time.txt"; fi
-start=$SECONDS
-play scroll unknown           wait_screen_lines 5 "word:never"
-play scroll empty-line        wait_screen_lines 5 "line:"
-play scroll empty-prompt      wait_screen_lines 5 "line:second: done" "prompt:"
-elapsed=$((SECONDS - start))
-# Five frames each, half a second apart: polling on would take 2 s or more.
-if ((elapsed <= 1)); then echo "at once" > "$OUT/unknown-time.txt"; else echo "$elapsed s" > "$OUT/unknown-time.txt"; fi
-for f in "$OUT"/*.log; do sed "s|^|  $(basename "$f" .log): |" "$f"; done
-
-check "scroll: old count accepts the half-done scroll"    "$OUT/scroll-old-count.txt"  "status=0 screen=2" line
-check "scroll: old substring accepts the typed command"   "$OUT/scroll-old-text.txt"   "status=0 screen=1" line
-check "scroll: exact row waits for the result"            "$OUT/scroll-new.txt"        "status=0 screen=5" line
-check "echo: old substring accepts the command's echo"    "$OUT/echo-old-text.txt"     "status=0 screen=2" line
-check "echo: exact row waits for the program's line"      "$OUT/echo-new-line.txt"     "status=0 screen=4" line
-check "echo: whole-row regex waits for the program's line" "$OUT/echo-new-regex.txt"   "status=0 screen=4" line
-check "stale: old count accepts the last case's result"   "$OUT/stale-old-count.txt"   "status=0 screen=1" line
-check "stale: old substring accepts a half printed row"   "$OUT/stale-old-text.txt"    "status=0 screen=2" line
-check "stale: a reused tag is accepted at once"           "$OUT/stale-reused-tag.txt"  "status=0 screen=1" line
-check "stale: exact row with a new tag waits"             "$OUT/stale-new.txt"         "status=0 screen=3" line
-check "both: two waits in a row accept separate screens"  "$OUT/both-old.txt"          "status=0 screen=2" line
-check "both: both rows on one screen"                     "$OUT/both-new.txt"          "status=0 screen=3" line
-check "prompt: accepts \"> \" in front, not the echo"      "$OUT/prompt-new.txt"        "status=0 screen=2" line
-check "prompt: line: does not accept \"> \" in front"      "$OUT/prompt-line.txt"       "status=1 screen=2" line
-check "never: gives up with status 1"                     "$OUT/never-new.txt"         "status=1 screen=1" line
-check "never: says what it waited for"                    "$OUT/never-new.log" "  gave up after 2 s waiting for: line:never line:Blank loaded" line
-check "never: waited about 2 s"                           "$OUT/never-time.txt"        "about 2 s" line
-check "unknown condition: fails on the first screen"        "$OUT/unknown.txt"           "status=1 screen=1" line
-check "unknown condition: names it"                       "$OUT/unknown.log" "  unknown screen condition \"word:never\"" line
-check "empty line: text: fails on the first screen"       "$OUT/empty-line.txt"        "status=1 screen=1" line
-check "empty prompt: text: fails, even with a good row"  "$OUT/empty-prompt.txt"      "status=1 screen=1" line
-check "empty text: names it"                              "$OUT/empty-line.log" "  empty screen condition \"line:\"" line
-check "unknown and empty conditions fail at once"         "$OUT/unknown-time.txt"      "at once" line
-
-# Cleanup hook. The child script sources qemu-lib.sh with a stand-in QEMU that records its pid.
 echo "screen-waits: cleanup hook"
 cat > "$OUT/child.sh" << 'EOF'
 set -euo pipefail
@@ -280,8 +377,8 @@ check "term-running: QEMU was running"           "$OUT/hook-term-running/result.
 check "term-running: exits through the TERM trap" "$OUT/hook-term-running/result.txt" "exit=1" line
 check "term-now: exits through the TERM trap"    "$OUT/hook-term-now/result.txt"     "exit=1" line
 
-if [ "$failures" -ne 0 ]; then
-    echo "screen-waits: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "screen-waits: all checks passed"
+
+# The verdict is not taken from tap_end's exit status alone (that is one of the things checked above), and
+# tap_end ends its own shell, so it runs in a subshell.
+( tap_end screen-waits ) || exit 1
+[ "$failures" -eq 0 ]

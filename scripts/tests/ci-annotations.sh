@@ -14,13 +14,14 @@ cat > "$tmp/fail:a,b.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '  FAIL value%%:,%s\r\n' 'one'
 printf 'host FAIL second\n'
+printf 'ok 1 first\nnot ok 2 second # why\n'
 printf 'end\n'
 exit 3
 EOF
 printf '#!/usr/bin/env bash\necho crash\nexit 42\n' > "$tmp/crash.sh"
 printf '#!/usr/bin/env bash\nexit 2\n' > "$tmp/empty.sh"
 printf '#!/usr/bin/env bash\nprintf crash-no-newline; exit 5\n' > "$tmp/no-newline.sh"
-printf '#!/usr/bin/env bash\necho "  ok   no FAIL line"; echo gave-up; exit 2\n' > "$tmp/okfail.sh"
+printf '#!/usr/bin/env bash\necho "  ok   no FAIL line"; echo "ok 1 no FAIL line"; echo gave-up; exit 2\n' > "$tmp/okfail.sh"
 args=("$tmp/pass.sh" "$tmp/skip.sh" "$tmp/fail:a,b.sh" "$tmp/crash.sh" "$tmp/empty.sh" "$tmp/no-newline.sh" "$tmp/okfail.sh")
 for i in {1..11}; do
     printf '#!/usr/bin/env bash\necho "  FAIL extra"\nexit 1\n' > "$tmp/extra$i.sh"
@@ -39,7 +40,7 @@ else
 fi
 [ "$status" -eq 1 ] || { echo "FAIL: CI exit $status"; exit 1; }
 [ "$(grep -c '^::error ' "$tmp/ci.log")" -eq 10 ] || { echo 'FAIL: annotation count'; exit 1; }
-grep -Fx -- "::error title=$tmp/fail%3Aa%2Cb.sh::  FAIL value%25:,one%0D%0Ahost FAIL second" "$tmp/ci.log" > /dev/null || {
+grep -Fx -- "::error title=$tmp/fail%3Aa%2Cb.sh::  FAIL value%25:,one%0D%0Ahost FAIL second%0Anot ok 2 second # why" "$tmp/ci.log" > /dev/null || {
     echo 'FAIL: escaped message or title'; exit 1;
 }
 grep -Fx -- "::error title=$tmp/crash.sh::crash%0Aexit status 42" "$tmp/ci.log" > /dev/null || {
@@ -51,7 +52,7 @@ grep -Fx -- "::error title=$tmp/empty.sh::exit status 2" "$tmp/ci.log" > /dev/nu
 grep -Fx -- "::error title=$tmp/no-newline.sh::crash-no-newline%0Aexit status 5" "$tmp/ci.log" > /dev/null || {
     echo 'FAIL: unterminated output annotation'; exit 1;
 }
-grep -Fx -- "::error title=$tmp/okfail.sh::  ok   no FAIL line%0Agave-up%0Aexit status 2" "$tmp/ci.log" > /dev/null || {
+grep -Fx -- "::error title=$tmp/okfail.sh::  ok   no FAIL line%0Aok 1 no FAIL line%0Agave-up%0Aexit status 2" "$tmp/ci.log" > /dev/null || {
     echo 'FAIL: passing line masked failure'; exit 1;
 }
 # Test output must show in the CI log (each line after its test's name), not just in the annotations.

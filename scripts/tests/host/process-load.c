@@ -121,9 +121,9 @@ static int check_unchanged(const char *what, const struct host_snapshot *before,
             return 1;
         }
     }
-    if (host_terminated_prints)
+    if (host_prints)
     {
-        say("%s: printed a termination message\n", what);
+        say("%s: printed a message\n", what);
         return 1;
     }
     return 0;

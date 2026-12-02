@@ -151,9 +151,9 @@ static int check_failure(const char *what, const struct host_snapshot *before, s
             return 1;
         }
     }
-    if (host_terminated_prints)
+    if (host_prints)
     {
-        say("%s: printed a termination message\n", what);
+        say("%s: printed a message\n", what);
         return 1;
     }
     return 0;

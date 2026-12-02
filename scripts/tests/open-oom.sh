@@ -21,53 +21,23 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/open-oom
+. ./scripts/qemu-lib.sh
 BLANK_ELF=programs/blank/build/blank.elf
-mkdir -p "$OUT"
-host_failed=0
 
 echo "open-oom: host check of the file open path"
-[ -f bin/os.bin ] && [ -f "$BLANK_ELF" ] || { echo "open-oom: run 'make all' first" >&2; exit 1; }
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log" "$OUT/host-disk.bin"
-host_status="not built"
+host_begin open-oom "$BLANK_ELF"
 cp bin/os.bin "$OUT/host-disk.bin"
-if mmd -i "$OUT/host-disk.bin" ::dir && mcopy -i "$OUT/host-disk.bin" "$BLANK_ELF" ::dir/ &&
-    "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/open-path.c scripts/tests/host/kalloc.c kernel/fs/pparser.c kernel/fs/file.c \
-        kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$OUT/host-disk.bin" "$BLANK_ELF" > "$OUT/host-check.log" 2>&1; then
-        host_status=0
-    else
-        host_status=$?
-    fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    sed 's/^/  /' "$OUT/host-build.log" | head -n 10 || true
-fi
-if [ "$host_status" = 0 ]; then
-    echo "  ok   host check built and exited with status 0"
-else
-    echo "  FAIL host check built and exited with status 0 (got: $host_status)"
-    host_failed=1
-fi
-if grep -qF "open-path host check: 0 of" "$OUT/host-check.log" 2> /dev/null; then
-    echo "  ok   host check: every open path case passed"
-else
-    echo "  FAIL host check: every open path case passed"
-    host_failed=1
-fi
-if grep -qE "open-path host check: .* \(([2-9]|[1-9][0-9]+) allocation failures inside fat16_load_fat_directory\)" \
-        "$OUT/host-check.log" 2> /dev/null; then
-    echo "  ok   host check: allocations inside fat16_load_fat_directory failed and unwound"
-else
-    echo "  FAIL host check: allocations inside fat16_load_fat_directory failed and unwound"
-    host_failed=1
-fi
+mmd -i "$OUT/host-disk.bin" ::dir
+mcopy -i "$OUT/host-disk.bin" "$BLANK_ELF" ::dir/
+host_check open-oom -rdynamic -- \
+    scripts/tests/host/open-path.c scripts/tests/host/kalloc.c kernel/fs/pparser.c kernel/fs/file.c \
+    kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c \
+    -- "$OUT/host-disk.bin" "$BLANK_ELF"
+check "host check: every open path case passed" "$HOST_LOG" "open-path host check: 0 of"
+check_that "host check: allocations inside fat16_load_fat_directory failed and unwound" \
+    grep -qE "open-path host check: .* \(([2-9]|[1-9][0-9]+) allocation failures inside fat16_load_fat_directory\)" "$HOST_LOG"
+# The host results are complete here; heap-oom.sh writes its own list below.
+echo "1..$Q_CHECKS"
 
 if OOM_SUITE=open-oom \
     OOM_CASES="${OPEN_OOM_CASES:-openroot openpart opennode openfat openitem openclone openvfs}" \
@@ -77,8 +47,8 @@ else
     qemu_rc=$?
 fi
 
-if [ "$host_failed" -ne 0 ]; then
-    echo "open-oom: the host check failed" >&2
+if [ "$failures" -ne 0 ]; then
+    echo "# open-oom: the host check failed" >&2
     exit 1
 fi
 exit "$qemu_rc"

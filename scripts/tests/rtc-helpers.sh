@@ -23,41 +23,14 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-. ./scripts/qemu-lib.sh   # only for check()
+. ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/rtc-helpers
-rm -rf "$OUT"
-mkdir -p "$OUT"
-[ -f build/config/rorthox-config.h ] || { echo "rtc-helpers: run 'make all' first" >&2; exit 1; }
-
-CASES="tokens repeat literals empty alloc_fail gettime printtime"
-RENAME="-Dsnprintf=kernel_snprintf -Dvsnprintf=kernel_vsnprintf"
-
-echo "rtc-helpers: host check"
-status="not built"
-# shellcheck disable=SC2086
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
-        -fsanitize=signed-integer-overflow -fno-sanitize-recover=all $RENAME \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/rtc-helpers.c scripts/tests/host/kalloc.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then status=0; else status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 20 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$status" > "$OUT/host-status.txt"
-
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
-for c in $CASES; do
-    check "$c" "$OUT/host-check.log" "PASS $c" line
+host_begin rtc-helpers
+host_check rtc-helpers -fsanitize=signed-integer-overflow -fno-sanitize-recover=all \
+    -Dsnprintf=kernel_snprintf -Dvsnprintf=kernel_vsnprintf -- \
+    scripts/tests/host/rtc-helpers.c scripts/tests/host/kalloc.c kernel/string/string.c kernel/memory/memory.c
+for c in tokens repeat literals empty alloc_fail gettime printtime; do
+    check "$c" "$HOST_LOG" "PASS $c" line
 done
-check "every case ran and passed" "$OUT/host-check.log" "rtc helpers host check: 0 of 7 cases failed" line
-if [ "$failures" -ne 0 ]; then
-    echo "rtc-helpers: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "rtc-helpers: all checks passed"
+check "every case ran and passed" "$HOST_LOG" "rtc helpers host check: 0 of 7 cases failed" line
+host_end

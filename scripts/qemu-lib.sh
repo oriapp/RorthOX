@@ -4,19 +4,16 @@
 #   qemu_start <image> <outdir>   boot <image>; the debug log (debugcon, port 0xE9) goes to $Q_LOG = <outdir>/debugcon.log,
 #                                 and the exit device (isa-debug-exit) is there, so a program can end QEMU
 #   wait_screen <text> <seconds>  poll the VGA text screen until <text> shows up (returns 1 on timeout)
-#   wait_screen_lines <seconds> <condition>...
-#                                 poll until one screen snapshot meets every condition (returns 1 on timeout):
-#                                   line:<text>    a whole row is exactly <text>
-#                                   prompt:<text>  a whole row is <text> or "> <text>" (the shell's prompt can
-#                                                  land in front of a program's line)
-#                                   regex:<ere>    a whole row matches the extended regular expression <ere>
 #   type_line <text>              type <text> and Enter on the PS/2 keyboard
 #   qemu_cmd <monitor command>    send any QEMU monitor command
 #   screen_snapshot               refresh <outdir>/screen.txt from guest memory
-#   qemu_stop                     save screen.txt and screen.ppm, quit QEMU (returns 1 if QEMU failed or timed out)
+#   qemu_stop                     save screen.txt and screen.ppm, quit QEMU (a failed check, and return 1, if QEMU failed or timed out)
 #   check <description> <file> <text> [present|absent|line]
-#                                 one check, printed as ok/FAIL; failures are counted in $failures
-#   finish <name>                 print the screen and the result; exits 1 if a check failed
+#                                 one check; every check is one TAP result line on stdout, "ok <n> <description>" or
+#                                 "not ok <n> <description>" (n counts the checks of this script, from 1); the
+#                                 failures are counted in $failures. A program's own TAP lines are in the debug log
+#                                 and are read with tap_check; they are never printed here with their own numbers
+#   finish <name>                 print the screen (as "# " lines), the plan "1..<n>" and the verdict; exits 1 if a check failed
 #   qemu_require_tcg              skip the test (exit 77) under KVM, for checks that only hold under TCG
 #   host_begin, host_check, host_cases, host_end   host checks (a C file built with kernel sources, run on the host); see the end of this file
 #
@@ -52,6 +49,10 @@
 #   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
 #                                 "not ok", and every run of results ends in a matching plan "1..n" (n >= 1)
 #   check_that <description> <command...>   one check that passes when the command succeeds
+#   check_failed <description>    a failed check where there was nothing to look at (a wait that ran out); QEMU's own
+#                                 failures in qemu_stop and qemu_wait_exit are reported this way
+#   tap_end <name>                the plan and the verdict (finish and host_end call it; a script that runs another
+#                                 test after its own results prints just the plan with echo "1..$Q_CHECKS")
 #   qemu_wait_exit <seconds>      wait for QEMU to end by itself (a program wrote the exit device); sets
 #                                 Q_GUEST_STATUS from QEMU's exit status, trusted only when the log's last
 #                                 "# debug-exit <code>" line says the same and no "# end" or "# exit" line
@@ -60,11 +61,11 @@
 # qemu_start sets an EXIT trap that stops QEMU. A test that owns more (a debugger, a socket directory)
 # sets Q_CLEANUP to the name of a function; the trap calls it after QEMU is stopped.
 #
-# The screen is read straight from the VGA text buffer at 0xB8000 ("pmemsave"), so tests never depend on
-# fixed delays: they wait until the expected text is there, which also works on a slow machine.
-# A substring or a count of rows is not proof that something new happened: the typed command's echo
-# contains its own arguments, older rows stay on the screen, and while the screen scrolls one row is
-# briefly on it twice. Wait for whole rows that only the expected step prints (wait_screen_lines).
+# The screen is read straight from the VGA text buffer at 0xB8000 ("pmemsave") and only where the screen is the
+# feature (the tty, the panic screen, keyboard echo, the GRUB menu). It is not proof that something new happened: the
+# typed command's echo contains its own arguments, older rows stay on the screen, and while the screen scrolls one
+# row is briefly on it twice. Wait for the program's marker in the debug log (wait_log, run_program, wait_ready)
+# and read the screen after that.
 #
 # Env: QEMU=qemu-system-i386   QEMU_FLAGS="extra flags"   QEMU_TIMEOUT=180 (hard limit per QEMU run, seconds)
 #      RORTHOX_ACCEL=tcg|kvm|auto (default tcg) and QEMU_CPU=qemu32: see scripts/qemu-accel.sh. qemu_start
@@ -79,8 +80,8 @@ CONFIG_ENV="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/config/rortho
 
 QEMU="${QEMU:-qemu-system-i386}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
-Q_POLL="${Q_POLL:-0.5}"
-failures=0
+failures=0    # failed checks
+Q_CHECKS=0    # checks so far: the n of the TAP result lines
 # The start of the kernel's panic line in the debug log (PANIC in kernel/arch/i686/sys.c). It starts with ESC,
 # and no program can write that byte to the log (syscall 26 refuses it, the kernel prints paths with '?').
 Q_PANIC=$'\033[1m[PANIC]'
@@ -91,19 +92,6 @@ vga_to_text() {
     od -An -v -tu1 -w2 "$1" |
         awk '{ printf "%c", ($1 >= 32 && $1 < 127) ? $1 : 32 } NR % 80 == 0 { printf "\n" }' |
         sed 's/ *$//'
-}
-
-# rows_without_prompt <screen>: the rows with the shell's prompt taken out. The shell prints "> "
-# as soon as it has started a program, so the prompt can land anywhere in that program's output:
-# in front of a row, inside it (printf writes a character at a time) or at its end (">", as the
-# trailing blank is stripped). One prompt at most lands in a row, and a typed command line like
-# "blank.elf after" never becomes the program's own line "after".
-rows_without_prompt() {
-    awk '{ if (!sub(/> /, "")) sub(/>$/, "") } 1' "$1"
-}
-# has_row <screen> <text>: one of those rows is <text>.
-has_row() {
-    awk -v t="$2" '{ if (!sub(/> /, "")) sub(/>$/, "") } $0 == t { f = 1 } END { exit !f }' "$1"
 }
 
 # The accelerator is chosen once: by the runner before any test starts, else here before this test's
@@ -396,14 +384,33 @@ tap_verdict() {
     return 1
 }
 
+# tap_result <ok|not ok> <description>: one TAP result line. The checks of a test are numbered from 1; a "#" in the
+# description is escaped, as it would start a comment.
+tap_result() {
+    local ok="$1" what="$2" hash='#' escaped='\#'
+    Q_CHECKS=$((Q_CHECKS + 1))
+    what="${what//$hash/$escaped}"
+    if [ "$ok" = ok ]; then
+        echo "ok $Q_CHECKS $what"
+    else
+        echo "not ok $Q_CHECKS $what"
+        failures=$((failures + 1))
+    fi
+}
+
+# check_failed <description>: a check that failed before it could look at anything (QEMU did not start, a wait ran out).
+check_failed() {
+    tap_result "not ok" "$1"
+}
+
+# tap_check <label> [file]: one check on the program's own TAP lines. What is wrong is shown as "# " lines.
 tap_check() {
     local out
     if out=$(tap_verdict "${2:-${Q_RUN_LOG:-$Q_LOG}}"); then
-        echo "  ok   $1"
+        tap_result ok "$1"
     else
-        echo "  FAIL $1"
-        echo "$out"
-        failures=$((failures + 1))
+        tap_result "not ok" "$1"
+        echo "$out" | sed 's/^ */# /'
     fi
 }
 
@@ -411,60 +418,7 @@ tap_check() {
 check_that() {
     local what="$1"
     shift
-    if "$@"; then
-        echo "  ok   $what"
-    else
-        echo "  FAIL $what"
-        failures=$((failures + 1))
-    fi
-}
-
-# screen_lines_match <file> <condition>...: 0 if <file> meets every condition (see wait_screen_lines),
-# 1 if not, 2 for an unknown condition or an empty text (which would match any blank row).
-screen_lines_match() {
-    local file="$1" cond arg
-    shift
-    # Check every condition before looking at the screen: a bad one must fail at once, not after
-    # the good ones before it have matched.
-    for cond in "$@"; do
-        case "$cond" in
-            line:?* | prompt:?* | regex:?*) ;;
-            line: | prompt: | regex:) echo "  empty screen condition \"$cond\"" >&2; return 2 ;;
-            *) echo "  unknown screen condition \"$cond\"" >&2; return 2 ;;
-        esac
-    done
-    [ -f "$file" ] || return 1
-    for cond in "$@"; do
-        arg="${cond#*:}"
-        case "$cond" in
-            line:*)   grep -qxF -- "$arg" "$file" || return 1 ;;
-            prompt:*) grep -qxF -e "$arg" -e "> $arg" "$file" || return 1 ;;
-            regex:*)  grep -qxE -- "$arg" "$file" || return 1 ;;
-        esac
-    done
-    return 0
-}
-
-# wait_screen_lines <seconds> <condition>...: every try checks all conditions on one snapshot.
-wait_screen_lines() {
-    local limit="$1" deadline=$((SECONDS + $1)) status
-    shift
-    while ((SECONDS < deadline)); do
-        if ! qemu_running; then
-            echo "  QEMU is not running, stopped waiting for: $*"
-            return 1
-        fi
-        screen_snapshot
-        if screen_lines_match "$Q_OUT/screen.txt" "$@"; then status=0; else status=$?; fi
-        if [ "$status" -eq 0 ]; then
-            echo "  on screen after ${SECONDS} s: $*"
-            return 0
-        fi
-        if [ "$status" -eq 2 ]; then return 1; fi
-        sleep "$Q_POLL"
-    done
-    echo "  gave up after $limit s waiting for: $*"
-    return 1
+    if "$@"; then tap_result ok "$what"; else tap_result "not ok" "$what"; fi
 }
 
 type_line() {
@@ -498,18 +452,17 @@ qemu_stop() {
     rm -rf "$Q_TMP"
     if [ "$rc" -ne 0 ]; then
         echo "  QEMU failed or timed out (exit $rc), see $Q_OUT/monitor.log"
-        failures=$((failures + 1))
+        check_failed "QEMU quit cleanly (exit $rc), see $Q_OUT/monitor.log"
         return 1
     fi
-    [ -f "$Q_OUT/screen.txt" ] || { echo "  no screen dump, see $Q_OUT/monitor.log"; failures=$((failures + 1)); return 1; }
+    [ -f "$Q_OUT/screen.txt" ] || { check_failed "QEMU gave a screen dump, see $Q_OUT/monitor.log"; return 1; }
     qemu_kvm_ok
 }
 
 # Under KVM, fail a QEMU that didn't say it runs with KVM.
 qemu_kvm_ok() {
     if [ "${RORTHOX_ACCEL:-}" = kvm ] && ! grep -aq 'kvm support: enabled' "$Q_OUT/monitor.log"; then
-        echo "  FAIL QEMU did not run with KVM (no \"kvm support: enabled\" in $Q_OUT/monitor.log)"
-        failures=$((failures + 1))
+        check_failed "QEMU ran with KVM (no \"kvm support: enabled\" in $Q_OUT/monitor.log)"
         return 1
     fi
     return 0
@@ -524,8 +477,7 @@ qemu_wait_exit() {
     Q_GUEST_STATUS=
     while qemu_running && ((SECONDS < deadline)); do sleep 0.2; done
     if qemu_running; then
-        echo "  QEMU did not end after $1 s"
-        failures=$((failures + 1))
+        check_failed "QEMU ended by itself within $1 s"
         return 1
     fi
     wait "$Q_PID" || rc=$?
@@ -537,8 +489,7 @@ qemu_wait_exit() {
     code=$(awk '/^# debug-exit [0-9]+ / { code = $3; next } /^# (end|exit) / { code = "" }
         END { print code }' "$Q_LOG" 2> /dev/null)
     if [ $((rc % 2)) -ne 1 ] || [ -z "$code" ] || [ $(((rc - 1) / 2)) -ne "$code" ]; then
-        echo "  QEMU ended with status $rc, but not through the exit device (last \"# debug-exit\": ${code:-none})"
-        failures=$((failures + 1))
+        check_failed "QEMU ended through the exit device (status $rc, last \"# debug-exit\": ${code:-none})"
         return 1
     fi
     Q_GUEST_STATUS=$code
@@ -550,21 +501,26 @@ check() {
     [ "$mode" = line ] && { opts=-qxF; mode=present; }   # "line": the whole line must match
     if grep $opts -- "$text" "$file" 2> /dev/null; then found=1; else found=0; fi
     if { [ "$mode" = present ] && [ $found = 1 ]; } || { [ "$mode" = absent ] && [ $found = 0 ]; }; then
-        echo "  ok   $what"
+        tap_result ok "$what"
     else
-        echo "  FAIL $what"
-        failures=$((failures + 1))
+        tap_result "not ok" "$what"
     fi
 }
 
-finish() {
-    echo "$1: screen"
-    if [ -f "$Q_OUT/screen.txt" ]; then sed 's/^/  | /' "$Q_OUT/screen.txt"; else echo "  (none)"; fi
+# tap_end <name>: the plan, then the verdict; exits 1 if a check failed.
+tap_end() {
+    echo "1..$Q_CHECKS"
     if [ "$failures" -ne 0 ]; then
-        echo "$1: $failures check(s) failed" >&2
+        echo "# $1: $failures of $Q_CHECKS checks failed" >&2
         exit 1
     fi
-    echo "$1: all checks passed"
+    echo "# $1: all $Q_CHECKS checks passed"
+}
+
+finish() {
+    echo "# $1: screen"
+    if [ -f "$Q_OUT/screen.txt" ]; then sed 's/^/# | /' "$Q_OUT/screen.txt"; else echo "# (none)"; fi
+    tap_end "$1"
 }
 
 # Host checks: a C file of scripts/tests/host built together with the kernel's own sources and run on the host.
@@ -665,9 +621,5 @@ check_image_unchanged() {
 
 host_end() {
     check_image_unchanged
-    if [ "$failures" -ne 0 ]; then
-        echo "$HOST_NAME: $failures check(s) failed" >&2
-        exit 1
-    fi
-    echo "$HOST_NAME: all checks passed"
+    tap_end "$HOST_NAME"
 }

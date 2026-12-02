@@ -13,8 +13,7 @@ syscheck_end_ere() { echo "^# end ([^ ]*/)?${1//./[.]}\$"; }
 syscheck_boot() {
     qemu_start "$IMAGE" "$OUT/session"
     if ! wait_shell "${BOOT_TIMEOUT:-60}"; then
-        echo "  FAIL the shell did not start"
-        failures=$((failures + 1))
+        check_failed "the shell started"
         SYSCHECK_DEAD=1
     fi
 }
@@ -31,16 +30,13 @@ syscheck_run() {
     SYSCHECK_ENDS=$((SYSCHECK_ENDS + ends))
     start_program "syscheck.elf $args"
     if [ -n "${SYSCHECK_DURING:-}" ] && ! "$SYSCHECK_DURING"; then
-        echo "  FAIL $name: $SYSCHECK_DURING did not get what it waited for"
-        failures=$((failures + 1))
+        check_failed "$name: $SYSCHECK_DURING got what it waited for"
     fi
     if ! end_program "${RUN_TIMEOUT:-120}" "$ends"; then
-        echo "  FAIL $name: the program did not end"
-        failures=$((failures + 1))
+        check_failed "$name: the program ended"
         SYSCHECK_DEAD=1
     elif [ -n "$other" ] && ! wait_log "$(syscheck_end_ere "$other")" "${RUN_TIMEOUT:-120}"; then
-        echo "  FAIL $name: $other did not end"
-        failures=$((failures + 1))
+        check_failed "$name: $other ended"
         SYSCHECK_DEAD=1
     fi
     run_log

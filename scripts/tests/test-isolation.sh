@@ -42,7 +42,7 @@ production > "$OUT/production-before.sha256"
 
 # pair <test> [<test again for runner a>]: two runners at once; $roots/<name>-a and -b get their runs,
 # $OUT/<name>-a.log and -b.log what they printed.
-# They are not this CI job's runner: their failures show here as FAIL lines, not as annotations.
+# They are not this CI job's runner: their failures show here as "not ok" lines, not as annotations.
 pair() {
     local name a b sa=0 sb=0
     name=$(basename "$1" .sh)
@@ -59,7 +59,7 @@ pair() {
     wait "$b" || sb=$?
     children=()
     echo "a=$sa b=$sb" > "$OUT/$name-status.txt"
-    grep -h '^=== [0-9]* passed\|FAIL' "$OUT/$name-a.log" "$OUT/$name-b.log" | sed 's/^/  /' || true
+    grep -h '^=== [0-9]* passed\|^not ok \|FAIL' "$OUT/$name-a.log" "$OUT/$name-b.log" | sed 's/^/  /' || true
 }
 
 pair scripts/smoke.sh scripts/smoke.sh
@@ -140,8 +140,4 @@ for name in qemu debugger; do
 done
 check "bin/, build/ and programs/*/build/ unchanged" "$OUT/production.txt"          "unchanged" line
 
-if [ "$failures" -ne 0 ]; then
-    echo "test-isolation: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "test-isolation: all checks passed"
+tap_end test-isolation

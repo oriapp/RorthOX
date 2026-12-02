@@ -41,7 +41,7 @@ SOCK="$GDB_DIR/gdb"
 echo "kvm-debugger: sync, breakpoints and steps on the real gdbstub"
 QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
 status="not run"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
+if wait_shell "$BOOT_TIMEOUT"; then
     if timeout 300 python3 -B scripts/tests/lib/kvm_debugger.py "$SOCK" build/kernel.map "$OUT/kernel.dis" \
         programs/shell/build/shell.elf "$OUT/debugcon.log" "$OUT/results.txt" "$RORTHOX_ACCEL" \
         > "$OUT/steps.txt" 2>&1; then

@@ -196,8 +196,7 @@ attack() {
     wanted=1
     [ "$mode" = probe ] || wanted=2
     if ! wait_log "$Q_END_ERE" "$STEP_TIMEOUT" $((Q_ENDS + wanted)); then
-        echo "  $tag: $(($(log_count "$Q_END_ERE") - Q_ENDS)) of $wanted processes ended"
-        failures=$((failures + 1))
+        check_failed "$tag: $wanted processes ended ($(($(log_count "$Q_END_ERE") - Q_ENDS)) did)"
         return 0
     fi
     tail -n +$((Q_START + 1)) "$Q_LOG" > "$D/$tag-run.log"

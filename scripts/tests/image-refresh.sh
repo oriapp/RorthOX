@@ -191,6 +191,7 @@ check "touched shell.c: os.bin keeps its bytes, inode and time" "$RESULTS" "same
 check "touched shell.c: the file written into os.bin survives" "$RESULTS" "same-bytes note kept" line
 
 stop_watch
+echo "1..$Q_CHECKS"   # the plan of this attempt, also of one that is repeated
 if [ "$failures" -ne 0 ]; then
     moved=$(cat "$OUT/clock-moved-ms")
     if [ "$moved" -gt 100 ] && [ "$ATTEMPT" -lt "$TRIES" ]; then

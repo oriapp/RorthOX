@@ -20,33 +20,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh
-HOST_CC="${HOST_CC:-cc}"
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/load-unwind
-BLANK_ELF=programs/blank/build/blank.elf
-mkdir -p "$OUT"
 
-echo "load-unwind: host check of process_load_for_slot()"
-[ -f "$BLANK_ELF" ] || { echo "load-unwind: $BLANK_ELF not found, run 'make all' first" >&2; exit 1; }
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log" "$OUT/host-status.txt"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/process-load.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
-        kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$BLANK_ELF" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    sed 's/^/  /' "$OUT/host-build.log" | head -n 10 || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
-check "host check: every process load case passed" "$OUT/host-check.log" "process-load host check: 0 of"
-if [ "$failures" -ne 0 ]; then
-    echo "load-unwind: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "load-unwind: all checks passed"
+BLANK_ELF=programs/blank/build/blank.elf
+host_begin load-unwind "$BLANK_ELF"
+host_check load-unwind -rdynamic -- \
+    scripts/tests/host/process-load.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
+    kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
+    kernel/string/string.c kernel/memory/memory.c -- "$BLANK_ELF"
+check "host check: every process load case passed" "$HOST_LOG" "process-load host check: 0 of"
+host_end

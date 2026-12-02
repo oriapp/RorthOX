@@ -216,7 +216,7 @@ expect "the probe refuses KVM without both isa-i8259 and isa-pit, or with kvm-i8
      grep -Fq "PIT (none in info qtree)" "$OUT/devices.txt" || { sed "s/^/    /" "$OUT/devices.txt"; false; }'
 boot kvm-guest-off RORTHOX_ACCEL=kvm FAKE_KVM=guest-off
 expect "a guest without kvm support: enabled fails in qemu_stop" \
-    '[ $status -eq 1 ] && grep -q "FAIL QEMU did not run with KVM" "$log"'
+    '[ $status -eq 1 ] && grep -qE "^not ok [0-9]+ QEMU ran with KVM" "$log"'
 for accel in tcg kvm; do
     ( export QEMU="$FAKE" FAKE_QEMU_LOG="$OUT/require-$accel.qemu" RORTHOX_ACCEL=$accel FAKE_KVM=ok
       qemu_require_tcg
@@ -277,7 +277,7 @@ expect "every monitor.log says kvm support: enabled: passes" \
      [ "$(grep "^start" "$qlog" | grep -vc file=)" -eq 1 ] && [ "$(grep -c "^start .*-accel kvm,kernel-irqchip=split .*file=" "$qlog")" -eq 1 ]'
 run runner-guest-off RORTHOX_ACCEL=kvm FAKE_KVM=guest-off -- "$fx/order.sh"
 expect "a guest that didn't run with KVM: qemu_stop fails the test" \
-    '[ $status -eq 1 ] && grep -q "FAIL QEMU did not run with KVM (no .kvm support: enabled. in .*001-order/vm/monitor.log)" "$log"'
+    '[ $status -eq 1 ] && grep -qE "not ok [0-9]+ QEMU ran with KVM \(no .kvm support: enabled. in .*001-order/vm/monitor[.]log\)" "$log"'
 run runner-kvm-missing RORTHOX_ACCEL=kvm FAKE_KVM=ok 'FIXTURE_MONITOR=(qemu) info kvm\nkvm support: disabled\n' -- "$fx/vm.sh"
 expect "two monitor.logs without it: the test fails and the log names both QEMUs" \
     '[ $status -eq 1 ] && grep -Fxq "=== 0 passed, 1 failed, 0 skipped" "$log" && grep -q "did not report kvm support: enabled" "$log" &&

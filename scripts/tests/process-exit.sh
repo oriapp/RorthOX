@@ -19,36 +19,13 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/process-exit
 BLANK_ELF=programs/blank/build/blank.elf
-mkdir -p "$OUT"
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log" "$OUT/host-status.txt"
-[ -f "$BLANK_ELF" ] || { echo "process-exit: $BLANK_ELF not found, run 'make all' first" >&2; exit 1; }
-
-echo "process-exit: host check of ending a process"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=PANIC \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/process-exit.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
-        kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$BLANK_ELF" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    sed 's/^/  /' "$OUT/host-build.log" | head -n 10 || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
-check "host check: every case passed" "$OUT/host-check.log" "process-exit host check: 0 of"
-
-if [ "$failures" -ne 0 ]; then
-    echo "process-exit: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "process-exit: all checks passed"
+host_begin process-exit "$BLANK_ELF"
+host_check process-exit -rdynamic -Wl,--wrap=PANIC -- \
+    scripts/tests/host/process-exit.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
+    kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
+    kernel/string/string.c kernel/memory/memory.c -- "$BLANK_ELF"
+check "host check: every case passed" "$HOST_LOG" "process-exit host check: 0 of"
+host_end
