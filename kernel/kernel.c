@@ -58,10 +58,10 @@ void kernel_main()
     // Read mote about endianness: https://en.wikipedia.org/wiki/Endianness
 
     gdt_init();             // kernel GDT with the TSS slot; tss_init's ltr needs it (#GP past the GDT limit)
+    idt_init();             // needs only selector 0x08 and static tables; a fault from here on reaches the panic report
     kheap_init();           // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
     fs_init();              // registers FAT16; disk_search_and_init resolves the disk's filesystem through it
     disk_search_and_init(); // needs the heap and fs_init (the FAT16 resolve allocates and reads sectors)
-    idt_init();             // needs nothing; a fault before this line resets the machine instead of panicking
     pit_init();             // IRQ0 callback and PIT rate; IRQ0 waits in the PIC until IF=1
     tss_init();             // needs gdt_init; ring-3 interrupts load SS0:ESP0 from it, so before the first task
 

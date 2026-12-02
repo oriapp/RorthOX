@@ -299,3 +299,6 @@ void kfree(void *ptr)
 // "# end <path>" to the debug port; the host checks don't need the line.
 void dbg_puts(const char *str) {}
 void dbg_puts_printable(const char *str) {}
+
+// kernel/task/task.c asserts that interrupts are off in task_next, as they are in the kernel.
+int irqs_disabled(void) { return 1; }

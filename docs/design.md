@@ -105,11 +105,16 @@ word that comes from user space; those go through `struct user_ptr`. This is Lin
 
 `kernel_main` (`kernel/kernel.c`) is a list of init calls, and each line says what it
 needs and why it sits there: the terminal first so `panic()` can print, `gdt_init()`
-before `tss_init()` because `ltr` needs the GDT slot, the heap before everything that
+before `tss_init()` because `ltr` needs the GDT slot, the IDT right after the GDT so a
+fault from then on reaches the panic report, the heap before everything that
 allocates, paging before the first task, the FPU before the first task switch. Both boot
 paths (the boot sector and GRUB) reach it through the same `kernel_boot_init`, and no step enables
 interrupts: the first IRQ arrives at the `iret` into the shell. When you add a step, put it
 where its needs are met and write the need next to it.
+
+Rules the kernel relies on are checked with `KASSERT()` and `BUG_ON()`
+(`kernel/include/kernel/assert.h`), in every build: a failed check panics with the
+expression, file and line.
 
 ## Left out on purpose
 
@@ -125,7 +130,7 @@ Each of these fits better later, when something needs it:
   calls return different results, so it is done together with relative paths.
 - **Renaming `kernel/isr80h` or moving code under `arch/`**: do it once, together.
 - **`-EFAULT` and POSIX error numbers**: they would change results programs already see.
-- **Syscall tracing, runtime asserts, a syscall fuzzer**: they need a debug build
+- **Syscall tracing, a syscall fuzzer**: they need a debug build
   profile; the table already gives them the names and argument counts.
 - **Arguments in registers instead of the stack, `-ENOSYS` for unknown numbers**: both
   change the syscall ABI, so they need a deliberate decision.

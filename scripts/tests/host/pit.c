@@ -78,6 +78,8 @@ void outb(unsigned short port, unsigned char value)
 }
 
 void kernel_page() { event('K'); }
+// Interrupt gates clear IF, so the dispatcher always runs with interrupts off.
+int irqs_disabled(void) { return 1; }
 int task_page() { event('P'); return 0; }
 void task_current_save_state(struct interrupt_frame *frame)
 {

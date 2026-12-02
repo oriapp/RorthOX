@@ -8,6 +8,7 @@
 #include "status.h"
 #include "task/process.h"
 #include "include/kernel/sys.h"
+#include "include/kernel/assert.h"
 #include "include/kernel/tty.h"
 #include "string/string.h"
 #include "isr80h/isr80h.h"
@@ -150,6 +151,8 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
     // iret, also when no callback is set (iret to ring 3 drops kernel data selectors). From
     // ring 0 it is the idle loop in task_next: the frame holds no task state and the idle loop
     // keeps the kernel addressing.
+    // Interrupt gates clear IF. Checked before kernel_page(), which needs the kernel page directory.
+    KASSERT(irqs_disabled());
     int from_user = (frame->cs & 3) == 3;
     kernel_page();
     if (interrupt_callbacks[interrupt] != 0)
@@ -182,7 +185,8 @@ void idt_set(int interrupt_no, void *address)
     desc->zero = 0x00;
     // 32-bit interrupt gates. Only the syscall and the debugging traps #BP (int3) and #OF (into)
     // are DPL 3 (0xEE); every other gate is DPL 0 (0x8E), so a software "int n" from ring 3
-    // gets #GP instead of faking an IRQ or an exception.
+    // gets #GP instead of faking an IRQ or an exception. The interrupts-off asserts in the
+    // handlers rely on every gate, 0x80 included, being an interrupt gate (IF cleared on entry).
     int user_gate = interrupt_no == RORTHOX_SYSCALL_VECTOR || interrupt_no == 3 || interrupt_no == 4;
     desc->type_attr = user_gate ? 0xEE : 0x8E;
     desc->offset_2 = (uint32_t) address >> 16;
@@ -219,10 +223,15 @@ int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION i
 
 void *isr80h_handler(int command, struct interrupt_frame *frame)
 {
+    KASSERT(irqs_disabled());
     void *res = 0;
     kernel_page();
     task_current_save_state(frame); // save the registers from this frame into the task
+    struct task *entering = task_current();
     res = (void*)syscall_dispatch(command);
+    // A handler that returns ends on the task that entered; the ones that switch tasks leave
+    // through task_return and never get here.
+    KASSERT(task_current() == entering);
     // The result goes back to the caller through its saved eax. Store it before task_page(), while the
     // kernel page directory is still loaded. Only a handler that returns gets here, so frame is the caller's.
     frame->eax = (uint32_t)res;

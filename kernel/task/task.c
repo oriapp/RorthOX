@@ -10,6 +10,7 @@
 #include "loader/formats/elfloader.h"
 #include "idt/idt.h"
 #include "include/kernel/sys.h"
+#include "include/kernel/assert.h"
 
 // The current task that is running
 struct task *current_task = 0;
@@ -185,6 +186,7 @@ int task_free(struct task *task)
 
 void task_next()
 {
+    KASSERT(irqs_disabled());
     if (!task_head)
     {
         PANIC("No more tasks\n", __FILE__, __LINE__);

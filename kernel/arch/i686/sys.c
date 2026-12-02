@@ -59,6 +59,15 @@ static void panic_screen_field(const char *str, size_t max)
     }
 }
 
+int irqs_disabled(void)
+{
+    unsigned long flags;
+    // "=r", not "=rm": a pop to an ESP-relative memory operand computes the address with the ESP
+    // after the pop (Intel SDM Vol. 2B, POP).
+    asm volatile("pushf; pop %0" : "=r"(flags));
+    return !(flags & 0x200); // EFLAGS.IF, bit 9
+}
+
 void PANIC(const char *msg, const char *file, int line)
 {
     IRQ_OFF();

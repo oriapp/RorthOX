@@ -16,6 +16,9 @@ void PAUSE(void) __attribute__((noreturn));
 // The idle loop in task_next is the only caller.
 void IRQ_ON_AND_PAUSE(void);
 void PANIC(const char *msg, const char *file, int line) __attribute__((noreturn));
+// 1 when EFLAGS.IF is clear. Every kernel path runs with IF=0 except the halt in
+// IRQ_ON_AND_PAUSE; the asserts on that rule use this.
+int irqs_disabled(void);
 
 #ifdef __cplusplus
 }
