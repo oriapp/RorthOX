@@ -1,11 +1,14 @@
 include config.mk
 
+BUILD := build
+BIN := bin
+
 # Config values must come from config.mk, not untracked make command-line overrides.
 CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
-FILES = ./build/kernel.asm.o ./build/arch/sys.o ./build/arch/pit.o ./build/arch/sys.asm.o ./build/arch/fpu.o ./build/arch/fpu.asm.o ./build/kernel.o ./build/arch/tty.o ./build/idt/idt.asm.o ./build/idt/idt.o ./build/memory/memory.o ./build/io/io.asm.o ./build/loader/formats/elfloader.o ./build/loader/formats/elf.o ./build/gdt/gdt.o ./build/gdt/gdt.asm.o ./build/memory/heap/heap.o ./build/memory/heap/kheap.o ./build/memory/paging/paging.o ./build/memory/paging/paging.asm.o ./build/isr80h/isr80h.o ./build/isr80h/heap.o ./build/keyboard/keyboard.o ./build/keyboard/classic.o ./build/isr80h/io.o ./build/isr80h/process.o ./build/isr80h/file.o ./build/isr80h/fs.o ./build/isr80h/misc.o ./build/disk/disk.o ./build/disk/streamer.o ./build/task/process.o ./build/task/task.o ./build/task/task.asm.o ./build/task/tss.o ./build/task/tss.asm.o ./build/fs/pparser.o ./build/fs/file.o ./build/fs/fat/fat16.o ./build/fs/fat/vfat.o ./build/string/string.o
-INCLUDES = -I./kernel -I./include -Ibuild/config
+FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o
+INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 # -MMD -MP: let the compiler record header dependencies (*.d) so editing a header rebuilds what uses it.
 FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
 # No compiler-emitted x87/MMX/SSE in supervisor code; the FPU context routines live in assembly.
@@ -20,24 +23,24 @@ ROOT_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + 2 * $(SECTORS_PER_FAT))))
 # Files copied into the FAT16 filesystem of the disk image (with mtools, no root needed).
 IMAGE_FILES = ./programs/shell/build/shell.elf ./programs/blank/build/blank.elf
 
-CONFIG_DIR := $(abspath build/config)
-CONFIG_H := build/config/rorthox-config.h
-CONFIG_INC := build/config/rorthox-config.inc
-CONFIG_LD := build/config/rorthox-config.ld
-CONFIG_ENV := build/config/rorthox-config.env
+CONFIG_DIR := $(abspath $(BUILD)/config)
+CONFIG_H := $(BUILD)/config/rorthox-config.h
+CONFIG_INC := $(BUILD)/config/rorthox-config.inc
+CONFIG_LD := $(BUILD)/config/rorthox-config.ld
+CONFIG_ENV := $(BUILD)/config/rorthox-config.env
 
-# Each rule writes one file in build/config, one value per line.
-build/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py
-	@mkdir -p build/config
-	@python3 scripts/gen-syscalls.py --table $< --out build/config
+# Each rule writes one file in $(BUILD)/config, one value per line.
+$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py
+	@mkdir -p $(BUILD)/config
+	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config
 	@touch $@
 
 .PHONY: syscall-docs
-syscall-docs: build/config/syscalls.stamp
-	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out build/config --docs docs/syscalls.md
+syscall-docs: $(BUILD)/config/syscalls.stamp
+	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --docs docs/syscalls.md
 
-$(CONFIG_H): config.mk Makefile build/config/syscalls.stamp
-	@mkdir -p build/config
+$(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
+	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'#ifndef RORTHOX_BUILD_CONFIG_H' \
 		'#define RORTHOX_BUILD_CONFIG_H' \
@@ -69,8 +72,8 @@ $(CONFIG_H): config.mk Makefile build/config/syscalls.stamp
 		'#endif' > $@.tmp
 	@mv $@.tmp $@
 
-$(CONFIG_INC): config.mk Makefile build/config/syscalls.stamp
-	@mkdir -p build/config
+$(CONFIG_INC): config.mk Makefile $(BUILD)/config/syscalls.stamp
+	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'%define RESERVED_SECTORS $(RESERVED_SECTORS)' \
 		'%define SECTORS_PER_FAT $(SECTORS_PER_FAT)' \
@@ -92,14 +95,14 @@ $(CONFIG_INC): config.mk Makefile build/config/syscalls.stamp
 	@mv $@.tmp $@
 
 $(CONFIG_LD): config.mk Makefile
-	@mkdir -p build/config
+	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'KERNEL_LOAD_ADDRESS = $(KERNEL_LOAD_ADDRESS);' \
 		'PROGRAM_LOAD_ADDRESS = $(PROGRAM_LOAD_ADDRESS);' > $@.tmp
 	@mv $@.tmp $@
 
 $(CONFIG_ENV): config.mk Makefile
-	@mkdir -p build/config
+	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'RORTHOX_NAME="$(RORTHOX_NAME)"' \
 		'RORTHOX_VERSION="$(RORTHOX_VERSION)"' \
@@ -249,23 +252,23 @@ endif
 
 $(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
 
-all: ./bin/os.bin
+all: $(BIN)/os.bin
 
 # Keep the ATA disk image and GRUB ISO in sync; the raw build needs no GRUB tools.
-iso: all ./bin/rorthox.iso
+iso: all $(BIN)/rorthox.iso
 
 .PHONY: iso_tools
 iso_tools:
 	@./scripts/check-iso-tools.sh
 
-./bin/rorthox.iso: ./bin/kernel.bin ./kernel/boot/grub.cfg.in config.mk Makefile | iso_tools
-	rm -rf build/iso
-	mkdir -p build/iso/boot/grub
-	cp ./bin/kernel.bin build/iso/boot/kernel.bin
-	sed 's/@RORTHOX_NAME@/$(RORTHOX_NAME)/g' ./kernel/boot/grub.cfg.in > build/iso/boot/grub/grub.cfg
-	grub-file --is-x86-multiboot ./bin/kernel.bin
+$(BIN)/rorthox.iso: $(BIN)/kernel.bin ./kernel/boot/grub.cfg.in config.mk Makefile | iso_tools
+	rm -rf $(BUILD)/iso
+	mkdir -p $(BUILD)/iso/boot/grub
+	cp $(BIN)/kernel.bin $(BUILD)/iso/boot/kernel.bin
+	sed 's/@RORTHOX_NAME@/$(RORTHOX_NAME)/g' ./kernel/boot/grub.cfg.in > $(BUILD)/iso/boot/grub/grub.cfg
+	grub-file --is-x86-multiboot $(BIN)/kernel.bin
 	rm -f $@.tmp
-	@if ! grub-mkrescue -d /usr/lib/grub/i386-pc -o $@.tmp build/iso; then rm -f $@.tmp; exit 1; fi
+	@if ! grub-mkrescue -d /usr/lib/grub/i386-pc -o $@.tmp $(BUILD)/iso; then rm -f $@.tmp; exit 1; fi
 	mv $@.tmp $@
 
 # Recursive user builds run first. Hash only the shipped program paths and bytes;
@@ -273,14 +276,14 @@ iso_tools:
 .PHONY: image_files_check
 image_files_check: | user_programs
 
-build/config/image-files.sha256: image_files_check
-	@mkdir -p build/config
+$(BUILD)/config/image-files.sha256: image_files_check
+	@mkdir -p $(BUILD)/config
 	@sha256sum $(IMAGE_FILES) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 
-./bin/os.bin: ./bin/boot.bin ./bin/kernel.bin build/config/image-files.sha256
+$(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha256
 	rm -f $@
-	cat ./bin/boot.bin ./bin/kernel.bin > $@
+	cat $(BIN)/boot.bin $(BIN)/kernel.bin > $@
 	# Pad the kernel area before sizing the fully backed FAT16 volume.
 	truncate -s $$(( $(RESERVED_SECTORS) * $(SECTOR_SIZE) )) $@
 	truncate -s $$(( $(TOTAL_SECTORS) * $(SECTOR_SIZE) )) $@
@@ -294,147 +297,147 @@ build/config/image-files.sha256: image_files_check
 	mattrib -i $@ +r $(addprefix ::,$(notdir $(IMAGE_FILES)))
 	mdir -i $@ ::
 
-./bin/kernel.bin: $(FILES) ./kernel/linker.ld $(CONFIG_LD) config.mk scripts/check-kernel-fpu.py
+$(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(CONFIG_LD) config.mk scripts/check-kernel-fpu.py
 	python3 scripts/check-kernel-fpu.py $(FILES)
-	i686-elf-ld -g -relocatable $(FILES) -o ./build/kernelfull.o
-	i686-elf-gcc $(KERNEL_FLAGS) -Wl,-Map,./build/kernel.map -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o ./bin/kernel.bin -ffreestanding -O0 -nostdlib ./build/kernelfull.o
+	i686-elf-ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o
+	i686-elf-gcc $(KERNEL_FLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $(BIN)/kernel.bin -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o
 	@size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); \
 	if [ $$size -gt $$max ]; then \
 		echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; \
 		rm -f $@; exit 1; \
 	fi; echo "kernel.bin: $$size of $$max bytes"
 
-./bin/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC)
-	nasm -f bin -Ibuild/config/ ./kernel/boot/boot.asm -o ./bin/boot.bin
+$(BIN)/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC)
+	nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $(BIN)/boot.bin
 
-./build/kernel.asm.o: ./kernel/kernel.asm $(CONFIG_INC)
-	nasm -f elf -g -Ibuild/config/ ./kernel/kernel.asm -o ./build/kernel.asm.o
+$(BUILD)/kernel.asm.o: ./kernel/kernel.asm $(CONFIG_INC)
+	nasm -f elf -g -I$(BUILD)/config/ ./kernel/kernel.asm -o $(BUILD)/kernel.asm.o
 
-./build/kernel.o: ./kernel/kernel.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/kernel.c -o ./build/kernel.o
+$(BUILD)/kernel.o: ./kernel/kernel.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/kernel.c -o $(BUILD)/kernel.o
 
-./build/arch/tty.o: ./kernel/arch/i686/tty.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/tty.c -o ./build/arch/tty.o
+$(BUILD)/arch/tty.o: ./kernel/arch/i686/tty.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/tty.c -o $(BUILD)/arch/tty.o
 
-./build/arch/sys.o: ./kernel/arch/i686/sys.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/sys.c -o ./build/arch/sys.o
+$(BUILD)/arch/sys.o: ./kernel/arch/i686/sys.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/sys.c -o $(BUILD)/arch/sys.o
 
-./build/arch/pit.o: ./kernel/arch/i686/pit.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/pit.c -o ./build/arch/pit.o
+$(BUILD)/arch/pit.o: ./kernel/arch/i686/pit.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/pit.c -o $(BUILD)/arch/pit.o
 
-./build/arch/sys.asm.o: ./kernel/arch/i686/sys.asm
-	nasm -f elf -g ./kernel/arch/i686/sys.asm -o ./build/arch/sys.asm.o
+$(BUILD)/arch/sys.asm.o: ./kernel/arch/i686/sys.asm
+	nasm -f elf -g ./kernel/arch/i686/sys.asm -o $(BUILD)/arch/sys.asm.o
 
-./build/arch/fpu.o: ./kernel/arch/i686/fpu.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/fpu.c -o ./build/arch/fpu.o
+$(BUILD)/arch/fpu.o: ./kernel/arch/i686/fpu.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/fpu.c -o $(BUILD)/arch/fpu.o
 
-./build/arch/fpu.asm.o: ./kernel/arch/i686/fpu.asm
-	nasm -f elf -g ./kernel/arch/i686/fpu.asm -o ./build/arch/fpu.asm.o
+$(BUILD)/arch/fpu.asm.o: ./kernel/arch/i686/fpu.asm
+	nasm -f elf -g ./kernel/arch/i686/fpu.asm -o $(BUILD)/arch/fpu.asm.o
 
-./build/idt/idt.asm.o: ./kernel/idt/idt.asm $(CONFIG_INC)
-	nasm -f elf -g -Ibuild/config/ ./kernel/idt/idt.asm -o ./build/idt/idt.asm.o
+$(BUILD)/idt/idt.asm.o: ./kernel/idt/idt.asm $(CONFIG_INC)
+	nasm -f elf -g -I$(BUILD)/config/ ./kernel/idt/idt.asm -o $(BUILD)/idt/idt.asm.o
 
-./build/loader/formats/elf.o: ./kernel/loader/formats/elf.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/loader/formats $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/loader/formats/elf.c -o ./build/loader/formats/elf.o
+$(BUILD)/loader/formats/elf.o: ./kernel/loader/formats/elf.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/loader/formats $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/loader/formats/elf.c -o $(BUILD)/loader/formats/elf.o
 
-./build/loader/formats/elfloader.o: ./kernel/loader/formats/elfloader.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/loader/formats $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/loader/formats/elfloader.c -o ./build/loader/formats/elfloader.o
+$(BUILD)/loader/formats/elfloader.o: ./kernel/loader/formats/elfloader.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/loader/formats $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/loader/formats/elfloader.c -o $(BUILD)/loader/formats/elfloader.o
 
-./build/gdt/gdt.o: ./kernel/gdt/gdt.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/gdt $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/gdt/gdt.c -o ./build/gdt/gdt.o
+$(BUILD)/gdt/gdt.o: ./kernel/gdt/gdt.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/gdt $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/gdt/gdt.c -o $(BUILD)/gdt/gdt.o
 
-./build/gdt/gdt.asm.o: ./kernel/gdt/gdt.asm
-	nasm -f elf -g ./kernel/gdt/gdt.asm -o ./build/gdt/gdt.asm.o
+$(BUILD)/gdt/gdt.asm.o: ./kernel/gdt/gdt.asm
+	nasm -f elf -g ./kernel/gdt/gdt.asm -o $(BUILD)/gdt/gdt.asm.o
 
-./build/isr80h/isr80h.o: ./kernel/isr80h/isr80h.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/isr80h.c -o ./build/isr80h/isr80h.o
+$(BUILD)/isr80h/isr80h.o: ./kernel/isr80h/isr80h.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/isr80h.c -o $(BUILD)/isr80h/isr80h.o
 
-./build/isr80h/heap.o: ./kernel/isr80h/heap.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/heap.c -o ./build/isr80h/heap.o
+$(BUILD)/isr80h/heap.o: ./kernel/isr80h/heap.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/heap.c -o $(BUILD)/isr80h/heap.o
 
-./build/isr80h/fs.o: ./kernel/isr80h/fs.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/fs.c -o ./build/isr80h/fs.o
+$(BUILD)/isr80h/fs.o: ./kernel/isr80h/fs.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/fs.c -o $(BUILD)/isr80h/fs.o
 
-./build/isr80h/misc.o: ./kernel/isr80h/misc.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/misc.c -o ./build/isr80h/misc.o
+$(BUILD)/isr80h/misc.o: ./kernel/isr80h/misc.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/misc.c -o $(BUILD)/isr80h/misc.o
 
-./build/isr80h/io.o: ./kernel/isr80h/io.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/io.c -o ./build/isr80h/io.o
+$(BUILD)/isr80h/io.o: ./kernel/isr80h/io.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/io.c -o $(BUILD)/isr80h/io.o
 
-./build/isr80h/file.o: ./kernel/isr80h/file.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/file.c -o ./build/isr80h/file.o
+$(BUILD)/isr80h/file.o: ./kernel/isr80h/file.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/file.c -o $(BUILD)/isr80h/file.o
 
-./build/isr80h/process.o: ./kernel/isr80h/process.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/process.c -o ./build/isr80h/process.o
+$(BUILD)/isr80h/process.o: ./kernel/isr80h/process.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/process.c -o $(BUILD)/isr80h/process.o
 
-./build/keyboard/keyboard.o: ./kernel/keyboard/keyboard.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/keyboard $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/keyboard/keyboard.c -o ./build/keyboard/keyboard.o
+$(BUILD)/keyboard/keyboard.o: ./kernel/keyboard/keyboard.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/keyboard $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/keyboard/keyboard.c -o $(BUILD)/keyboard/keyboard.o
 
-./build/keyboard/classic.o: ./kernel/keyboard/classic.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/keyboard $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/keyboard/classic.c -o ./build/keyboard/classic.o
+$(BUILD)/keyboard/classic.o: ./kernel/keyboard/classic.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/keyboard $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/keyboard/classic.c -o $(BUILD)/keyboard/classic.o
 
-./build/idt/idt.o: ./kernel/idt/idt.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/idt $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/idt/idt.c -o ./build/idt/idt.o
+$(BUILD)/idt/idt.o: ./kernel/idt/idt.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/idt $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/idt/idt.c -o $(BUILD)/idt/idt.o
 
-./build/memory/memory.o: ./kernel/memory/memory.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/memory.c -o ./build/memory/memory.o
+$(BUILD)/memory/memory.o: ./kernel/memory/memory.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/memory $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/memory.c -o $(BUILD)/memory/memory.o
 
-./build/task/process.o: ./kernel/task/process.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/process.c -o ./build/task/process.o
+$(BUILD)/task/process.o: ./kernel/task/process.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/process.c -o $(BUILD)/task/process.o
 
-./build/task/task.o: ./kernel/task/task.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/task.c -o ./build/task/task.o
+$(BUILD)/task/task.o: ./kernel/task/task.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/task.c -o $(BUILD)/task/task.o
 
-./build/task/tss.o: ./kernel/task/tss.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/tss.c -o ./build/task/tss.o
+$(BUILD)/task/tss.o: ./kernel/task/tss.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/tss.c -o $(BUILD)/task/tss.o
 
-./build/task/tss.asm.o: ./kernel/task/tss.asm
-	nasm -f elf -g ./kernel/task/tss.asm -o ./build/task/tss.asm.o
+$(BUILD)/task/tss.asm.o: ./kernel/task/tss.asm
+	nasm -f elf -g ./kernel/task/tss.asm -o $(BUILD)/task/tss.asm.o
 
-./build/task/task.asm.o: ./kernel/task/task.asm $(CONFIG_INC)
-	nasm -f elf -g -Ibuild/config/ ./kernel/task/task.asm -o ./build/task/task.asm.o
+$(BUILD)/task/task.asm.o: ./kernel/task/task.asm $(CONFIG_INC)
+	nasm -f elf -g -I$(BUILD)/config/ ./kernel/task/task.asm -o $(BUILD)/task/task.asm.o
 
-./build/io/io.asm.o: ./kernel/io/io.asm
-	nasm -f elf -g ./kernel/io/io.asm -o ./build/io/io.asm.o
+$(BUILD)/io/io.asm.o: ./kernel/io/io.asm
+	nasm -f elf -g ./kernel/io/io.asm -o $(BUILD)/io/io.asm.o
 
-./build/memory/heap/heap.o: ./kernel/memory/heap/heap.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/heap $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/heap/heap.c -o ./build/memory/heap/heap.o
+$(BUILD)/memory/heap/heap.o: ./kernel/memory/heap/heap.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/heap $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/heap/heap.c -o $(BUILD)/memory/heap/heap.o
 
-./build/memory/heap/kheap.o: ./kernel/memory/heap/kheap.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/kheap $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/heap/kheap.c -o ./build/memory/heap/kheap.o
+$(BUILD)/memory/heap/kheap.o: ./kernel/memory/heap/kheap.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/kheap $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/heap/kheap.c -o $(BUILD)/memory/heap/kheap.o
 
-./build/memory/paging/paging.o: ./kernel/memory/paging/paging.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/paging $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/paging/paging.c -o ./build/memory/paging/paging.o
+$(BUILD)/memory/paging/paging.o: ./kernel/memory/paging/paging.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/paging $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/paging/paging.c -o $(BUILD)/memory/paging/paging.o
 
-./build/memory/paging/paging.asm.o: ./kernel/memory/paging/paging.asm
-	nasm -f elf -g ./kernel/memory/paging/paging.asm -o ./build/memory/paging/paging.asm.o
+$(BUILD)/memory/paging/paging.asm.o: ./kernel/memory/paging/paging.asm
+	nasm -f elf -g ./kernel/memory/paging/paging.asm -o $(BUILD)/memory/paging/paging.asm.o
 
-./build/disk/disk.o: ./kernel/disk/disk.c
-		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/disk.c -o ./build/disk/disk.o
+$(BUILD)/disk/disk.o: ./kernel/disk/disk.c
+		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/disk.c -o $(BUILD)/disk/disk.o
 
-./build/disk/streamer.o: ./kernel/disk/streamer.c
-		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/streamer.c -o ./build/disk/streamer.o
+$(BUILD)/disk/streamer.o: ./kernel/disk/streamer.c
+		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/streamer.c -o $(BUILD)/disk/streamer.o
 
-./build/fs/fat/fat16.o: ./kernel/fs/fat/fat16.c Makefile
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs -I ./kernel/fat $(KERNEL_FLAGS) -Os -std=gnu99 -c ./kernel/fs/fat/fat16.c -o ./build/fs/fat/fat16.o
+$(BUILD)/fs/fat/fat16.o: ./kernel/fs/fat/fat16.c Makefile
+	i686-elf-gcc $(INCLUDES) -I ./kernel/fs -I ./kernel/fat $(KERNEL_FLAGS) -Os -std=gnu99 -c ./kernel/fs/fat/fat16.c -o $(BUILD)/fs/fat/fat16.o
 
-./build/fs/fat/vfat.o: ./kernel/fs/fat/vfat.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/fat/vfat.c -o ./build/fs/fat/vfat.o
+$(BUILD)/fs/fat/vfat.o: ./kernel/fs/fat/vfat.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/fat/vfat.c -o $(BUILD)/fs/fat/vfat.o
 
-./build/fs/file.o: ./kernel/fs/file.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/file.c -o ./build/fs/file.o
+$(BUILD)/fs/file.o: ./kernel/fs/file.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/fs $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/file.c -o $(BUILD)/fs/file.o
 
-./build/fs/pparser.o: ./kernel/fs/pparser.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/pparser.c -o ./build/fs/pparser.o
+$(BUILD)/fs/pparser.o: ./kernel/fs/pparser.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/fs $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/pparser.c -o $(BUILD)/fs/pparser.o
 
-./build/string/string.o: ./kernel/string/string.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/string $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/string/string.c -o ./build/string/string.o
+$(BUILD)/string/string.o: ./kernel/string/string.c
+	i686-elf-gcc $(INCLUDES) -I ./kernel/string $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/string/string.c -o $(BUILD)/string/string.o
 
 # Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
 user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
-	cd ./programs/stdlib && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/blank && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/shell && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
+	cd ./programs/stdlib && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath programs/stdlib/build)" OUT="$(abspath programs/stdlib/stdlib.elf)" all
+	cd ./programs/blank && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath programs/blank/build)" all
+	cd ./programs/shell && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath programs/shell/build)" all
 	cd ./programs/heaptest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/syscheck && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
 	cd ./programs/heapfree && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
@@ -496,11 +499,11 @@ test: all
 	./scripts/run-tests.sh -j $(TEST_JOBS)
 
 clean: user_programs_clean
-	rm -rf ./bin/boot.bin
-	rm -rf ./bin/kernel.bin
-	rm -rf ./bin/os.bin ./bin/rorthox.iso ./bin/rorthox.iso.tmp ./build/iso
+	rm -rf $(BIN)/boot.bin
+	rm -rf $(BIN)/kernel.bin
+	rm -rf $(BIN)/os.bin $(BIN)/rorthox.iso $(BIN)/rorthox.iso.tmp $(BUILD)/iso
 	rm -rf ${FILES} $(FILES:.o=.d)
-	rm -rf ./build/kernelfull.o ./build/kernel.map ./build/config ./build/smoke ./build/tests
+	rm -rf $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests
 
 .PHONY: all iso user_programs user_programs_clean smoke test clean
 

@@ -1,38 +1,40 @@
-FILES=./build/start.asm.o ./build/rorthox.asm.o ./build/rorthox.o ./build/stdlib.o ./build/stdio.o ./build/string.o ./build/memory.o ./build/start.o ./build/tap.o
-CONFIG_DIR ?= $(abspath ../../build/config)
+BUILD_DIR ?= ./build
+OUT ?= ./stdlib.elf
+FILES=$(BUILD_DIR)/start.asm.o $(BUILD_DIR)/rorthox.asm.o $(BUILD_DIR)/rorthox.o $(BUILD_DIR)/stdlib.o $(BUILD_DIR)/stdio.o $(BUILD_DIR)/string.o $(BUILD_DIR)/memory.o $(BUILD_DIR)/start.o $(BUILD_DIR)/tap.o
+CONFIG_DIR ?= $(abspath ../.$(BUILD_DIR)/config)
 INCLUDES= -I ./src -I$(CONFIG_DIR)
 FLAGS= -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
-all: ./stdlib.elf
+all: $(OUT)
 
-./stdlib.elf: ${FILES}
-	i686-elf-ld -m elf_i386 -relocatable ${FILES} -o ./stdlib.elf
+$(OUT): ${FILES}
+	i686-elf-ld -m elf_i386 -relocatable ${FILES} -o $(OUT)
 
-./build/start.asm.o: ./src/start.asm
-	nasm -f elf ./src/start.asm -o ./build/start.asm.o
+$(BUILD_DIR)/start.asm.o: ./src/start.asm
+	nasm -f elf ./src/start.asm -o $(BUILD_DIR)/start.asm.o
 
-./build/rorthox.asm.o: $(CONFIG_DIR)/rorthox-syscalls.asm $(CONFIG_DIR)/rorthox-config.inc
-	nasm -f elf -I$(CONFIG_DIR)/ $(CONFIG_DIR)/rorthox-syscalls.asm -o ./build/rorthox.asm.o
+$(BUILD_DIR)/rorthox.asm.o: $(CONFIG_DIR)/rorthox-syscalls.asm $(CONFIG_DIR)/rorthox-config.inc
+	nasm -f elf -I$(CONFIG_DIR)/ $(CONFIG_DIR)/rorthox-syscalls.asm -o $(BUILD_DIR)/rorthox.asm.o
 
-./build/rorthox.o: ./src/rorthox.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/rorthox.c -o ./build/rorthox.o
+$(BUILD_DIR)/rorthox.o: ./src/rorthox.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/rorthox.c -o $(BUILD_DIR)/rorthox.o
 
-./build/stdlib.o: ./src/stdlib.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/stdlib.c -o ./build/stdlib.o
+$(BUILD_DIR)/stdlib.o: ./src/stdlib.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/stdlib.c -o $(BUILD_DIR)/stdlib.o
 
-./build/stdio.o: ./src/stdio.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/stdio.c -o ./build/stdio.o
+$(BUILD_DIR)/stdio.o: ./src/stdio.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/stdio.c -o $(BUILD_DIR)/stdio.o
 
-./build/string.o: ./src/string.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/string.c -o ./build/string.o
+$(BUILD_DIR)/string.o: ./src/string.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/string.c -o $(BUILD_DIR)/string.o
 
-./build/memory.o: ./src/memory.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/memory.c -o ./build/memory.o
+$(BUILD_DIR)/memory.o: ./src/memory.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/memory.c -o $(BUILD_DIR)/memory.o
 
-./build/start.o: ./src/start.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/start.c -o ./build/start.o
+$(BUILD_DIR)/start.o: ./src/start.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/start.c -o $(BUILD_DIR)/start.o
 
-./build/tap.o: ./src/tap.c
-	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/tap.c -o ./build/tap.o
+$(BUILD_DIR)/tap.o: ./src/tap.c
+	i686-elf-gcc ${INCLUDES} ${FLAGS} -std=gnu99 -c ./src/tap.c -o $(BUILD_DIR)/tap.o
 
 .PHONY: all clean
 
