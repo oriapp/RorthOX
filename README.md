@@ -213,7 +213,7 @@ The syscall numbers, user functions and results are in [the syscall reference](d
 The user library wraps `int 0x80`; calls preserve the program's x87, MMX and SSE registers.
 To add a syscall, append one row to `include/rorthox/syscalls.tbl`, implement its
 `SYSCALL_DEFINEn` handler and add a behavioural test. Run `make syscall-docs` to
-refresh the reference.
+refresh the reference. [docs/design.md](docs/design.md) explains the idioms behind it.
 
 `sleep` takes milliseconds, not seconds like POSIX `sleep`. The kernel turns them into timer ticks:
 `ceil(ms / 10) + 2` at 100 Hz. The two extra ticks cover a tick that may already be pending when the sleep starts
