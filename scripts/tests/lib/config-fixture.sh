@@ -18,6 +18,9 @@ config_set() {
     rm -rf "$CFG"
     mkdir -p "$CFG"
     cp Makefile config.mk "$CFG/"
+    mkdir -p "$CFG/include/rorthox" "$CFG/scripts"
+    cp include/rorthox/syscalls.tbl "$CFG/include/rorthox/"
+    cp scripts/gen-syscalls.py "$CFG/scripts/"
     for pair in "$@"; do
         name="${pair%%=*}"
         NAME="$name" VALUE="${pair#*=}" awk \

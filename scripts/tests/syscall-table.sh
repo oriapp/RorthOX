@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Validate the syscall table, its emitted ABI numbers and malformed-table refusal.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. ./scripts/qemu-lib.sh
+OUT=${RORTHOX_TEST_ROOT:-build/tests}/syscall-table
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+run_generator() {
+    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/generated" > "$OUT/generator.log" 2>&1
+}
+valid() { run_generator; }
+refused() {
+    local rc=0
+    run_generator || rc=$?
+    [ "$rc" -eq 1 ] && grep -qE 'syscalls\.tbl:[0-9]+:' "$OUT/generator.log"
+}
+# A distinct tree copy exercises the real Makefile's dependency on the table.
+make_refused() {
+    mkdir -p "$OUT/copy/include/rorthox" "$OUT/copy/scripts"
+    cp Makefile config.mk "$OUT/copy/"
+    cp scripts/gen-syscalls.py "$OUT/copy/scripts/"
+    cp "$OUT/table.tbl" "$OUT/copy/include/rorthox/syscalls.tbl"
+    if make -s -C "$OUT/copy" build/config/rorthox-config.h > "$OUT/make.log" 2>&1; then
+        return 1
+    fi
+    grep -q 'syscalls.tbl:' "$OUT/make.log" &&
+        [ ! -e "$OUT/copy/build/config/rorthox-config.h" ]
+}
+# Replace one complete row in an isolated table; check the generator, not its diagnostic wording.
+mutate() {
+    local case_name="$1"
+    python3 - "$case_name" "$OUT/table.tbl" <<'PY'
+import pathlib, sys
+name, path = sys.argv[1:]
+text = pathlib.Path('include/rorthox/syscalls.tbl').read_text()
+rows = text.splitlines(keepends=True)
+indices = [i for i, row in enumerate(rows) if row.startswith('14 ') or row.startswith('15 ')]
+a, b = indices
+if name == 'reorder':
+    rows[a], rows[b] = rows[b], rows[a]
+elif name == 'swap-numbers':
+    rows[a] = rows[a].replace('14 ', '15 ', 1)
+    rows[b] = rows[b].replace('15 ', '14 ', 1)
+elif name == 'duplicate-number':
+    rows[b] = rows[b].replace('15 ', '14 ', 1)
+elif name == 'gap':
+    rows[b] = rows[b].replace('15 ', '29 ', 1)
+elif name == 'duplicate-name':
+    rows[b] = rows[b].replace('file_write', 'file_read', 1)
+elif name == 'uppercase-name':
+    rows[b] = rows[b].replace('file_write', 'FILE_READ', 1)
+elif name == 'vector-name':
+    rows[b] = rows[b].replace('file_write', 'vector', 1)
+elif name == 'count-name':
+    rows[b] = rows[b].replace('file_write', 'count', 1)
+elif name == 'indented-row':
+    rows = [('  ' + row if row.startswith('27 ') else row) for row in rows]
+elif name == 'stray-description':
+    rows.insert(a + 1, '    misplaced description\n')
+elif name == 'duplicate-function':
+    rows[b] = rows[b].replace('rorthox_write', 'rorthox_read', 1)
+elif name == 'unknown-profile':
+    rows[b] = rows[b].replace(' all ', ' strange ', 1)
+elif name == 'bad-args':
+    rows[b] = rows[b].replace('-EINVARG', '-EIO', 1)
+elif name == 'six-arguments':
+    rows[b] = rows[b].replace('unsigned int count)', 'unsigned int count, int x, int y, int z)', 1)
+elif name == 'unmarked-pointer':
+    rows[b] = rows[b].replace('const void __user *buffer', 'const void *buffer', 1)
+elif name == 'scalar-user':
+    rows[b] = rows[b].replace('int fd', 'int __user fd', 1)
+elif name == 'uint64-argument':
+    rows[b] = rows[b].replace('int fd', 'uint64_t fd', 1)
+elif name == 'short-argument':
+    rows[b] = rows[b].replace('int fd', 'short fd', 1)
+elif name == 'struct-argument':
+    rows[b] = rows[b].replace('int fd', 'struct record fd', 1)
+elif name == 'long-long-result':
+    rows[b] = rows[b].replace('int (', 'long long (', 1)
+elif name == 'duplicated-row':
+    rows.insert(b, rows[a])
+else:
+    raise SystemExit('unknown case: ' + name)
+pathlib.Path(path).write_text(''.join(rows))
+PY
+}
+
+cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
+check_that 'valid table generates both number headers' valid
+cat > "$OUT/oracle.py" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+table = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else 'include/rorthox/syscalls.tbl').read_text().splitlines()
+expected = {(fields[1].upper(), fields[0]) for row in table if row and row[0].isdigit()
+            if len(fields := row.split()) >= 6}
+# Existing numbers are an ABI. New rows may only append after this frozen prefix.
+frozen = '''
+0 sum
+1 print
+2 getkey
+3 putchar
+4 malloc
+5 free
+6 process_load_start
+7 invoke_system_command
+8 get_program_arguments
+9 exit
+10 printc
+11 terminal_move_cursor
+12 sleep
+13 file_open
+14 file_read
+15 file_write
+16 file_seek
+17 file_stat
+18 file_close
+19 get_ticks
+20 unlink
+21 rename
+22 mkdir
+23 rmdir
+24 readdir
+25 open_long
+26 debug_write
+27 debug_exit
+'''
+pinned = {('SYSCALL_' + name.upper(), nr) for nr, name in
+          (line.split() for line in frozen.splitlines() if line)}
+assert pinned <= {('SYSCALL_' + name, nr) for name, nr in expected}
+for ext, directive in (('h', '#define'), ('inc', '%define')):
+    lines = (root / ('rorthox-syscalls.' + ext)).read_text().splitlines()
+    assert len(lines) == len(expected) + 1
+    entries = [line.split() for line in lines]
+    assert all(row[0] == directive for row in entries)
+    assert {(row[1][8:], row[2]) for row in entries[:-1]} == expected
+    assert entries[-1] == [directive, 'SYSCALL_COUNT', str(len(expected))]
+    assert pinned <= {(row[1], row[2]) for row in entries[:-1]}
+PY
+check_that 'C and NASM emit each pinned number and the count' python3 "$OUT/oracle.py" "$OUT/generated"
+cp "$OUT/generated/rorthox-syscalls.h" "$OUT/expected.h"
+cp "$OUT/generated/rorthox-syscalls.inc" "$OUT/expected.inc"
+mutate reorder
+check_that 'row order does not change generated numbers' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" && cmp "$1/expected.h" "$1/generated/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/generated/rorthox-syscalls.inc"' _ "$OUT"
+mutate swap-numbers
+check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" && ! python3 "$1/oracle.py" "$1/generated" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
+cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
+printf '28  future_call  none -EINVARG - int (void)\n    appended entry\n' >> "$OUT/table.tbl"
+check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" && python3 "$1/oracle.py" "$1/generated" "$1/table.tbl"' _ "$OUT"
+check_that 'an unused profile selector is refused' bash -c '! python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" --profiles all > "$1/profiles.log" 2>&1' _ "$OUT"
+for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args six-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
+    mutate "$case_name"
+    check_that "invalid table refused: $case_name" refused
+done
+check_that 'a duplicated table row stops make before writing the header' make_refused
+tap_end syscall-table

@@ -90,7 +90,8 @@ def main():
                                             "current_process", "processes", "max", "next", "prev", "tid", "process",
                                             "directory", "id", "task", "filename", "cs")}
     config = read_config("build/config/rorthox-config.h")
-    k["getkey"], k["user_cs"] = config["SYSCALL_GETKEY"], config["USER_CODE_SEGMENT"]
+    k["getkey"] = read_config("build/config/rorthox-syscalls.h")["SYSCALL_GETKEY"]
+    k["user_cs"] = config["USER_CODE_SEGMENT"]
     at = args.get("at", "first")
     want = int(args.get("tasks", "1"))
     timeout = float(args.get("timeout", "20"))

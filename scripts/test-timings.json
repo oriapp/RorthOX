@@ -66,6 +66,7 @@
     "scripts/tests/sleep.sh": 7.5,
     "scripts/tests/strtok.sh": 0.2,
     "scripts/tests/syscall-path.sh": 3.5,
+    "scripts/tests/syscall-table.sh": 1.0,
     "scripts/tests/task-flags.sh": 3.5,
     "scripts/tests/task-list.sh": 6.0,
     "scripts/tests/test-isolation.sh": 23.9,

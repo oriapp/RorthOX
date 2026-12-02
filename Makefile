@@ -1,7 +1,7 @@
 include config.mk
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS SYSCALL_SUM SYSCALL_PRINT SYSCALL_GETKEY SYSCALL_PUTCHAR SYSCALL_MALLOC SYSCALL_FREE SYSCALL_PROCESS_LOAD_START SYSCALL_INVOKE_SYSTEM_COMMAND SYSCALL_GET_PROGRAM_ARGUMENTS SYSCALL_EXIT SYSCALL_PRINTC SYSCALL_TERMINAL_MOVE_CURSOR SYSCALL_SLEEP SYSCALL_FILE_OPEN SYSCALL_FILE_READ SYSCALL_FILE_WRITE SYSCALL_FILE_SEEK SYSCALL_FILE_STAT SYSCALL_FILE_CLOSE SYSCALL_GET_TICKS SYSCALL_UNLINK SYSCALL_RENAME SYSCALL_MKDIR SYSCALL_RMDIR SYSCALL_READDIR SYSCALL_OPEN_LONG SYSCALL_DEBUG_WRITE SYSCALL_DEBUG_EXIT KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT
+CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
 FILES = ./build/kernel.asm.o ./build/arch/sys.o ./build/arch/pit.o ./build/arch/sys.asm.o ./build/arch/fpu.o ./build/arch/fpu.asm.o ./build/kernel.o ./build/arch/tty.o ./build/idt/idt.asm.o ./build/idt/idt.o ./build/memory/memory.o ./build/io/io.asm.o ./build/loader/formats/elfloader.o ./build/loader/formats/elf.o ./build/gdt/gdt.o ./build/gdt/gdt.asm.o ./build/memory/heap/heap.o ./build/memory/heap/kheap.o ./build/memory/paging/paging.o ./build/memory/paging/paging.asm.o ./build/isr80h/isr80h.o ./build/isr80h/heap.o ./build/keyboard/keyboard.o ./build/keyboard/classic.o ./build/isr80h/io.o ./build/isr80h/process.o ./build/isr80h/file.o ./build/isr80h/fs.o ./build/isr80h/misc.o ./build/disk/disk.o ./build/disk/streamer.o ./build/task/process.o ./build/task/task.o ./build/task/task.asm.o ./build/task/tss.asm.o ./build/fs/pparser.o ./build/fs/file.o ./build/fs/fat/fat16.o ./build/fs/fat/vfat.o ./build/string/string.o
@@ -27,7 +27,12 @@ CONFIG_LD := build/config/rorthox-config.ld
 CONFIG_ENV := build/config/rorthox-config.env
 
 # Each rule writes one file in build/config, one value per line.
-$(CONFIG_H): config.mk Makefile
+build/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py
+	@mkdir -p build/config
+	@python3 scripts/gen-syscalls.py --table $< --out build/config
+	@touch $@
+
+$(CONFIG_H): config.mk Makefile build/config/syscalls.stamp
 	@mkdir -p build/config
 	@printf '%s\n' \
 		'#ifndef RORTHOX_BUILD_CONFIG_H' \
@@ -44,37 +49,10 @@ $(CONFIG_H): config.mk Makefile
 		'#define USER_DATA_SEGMENT $(USER_DATA_SELECTOR)' \
 		'#define RORTHOX_TSS_SELECTOR $(TSS_SELECTOR)' \
 		'#define RORTHOX_SYSCALL_VECTOR $(SYSCALL_VECTOR)' \
+		'#include "rorthox-syscalls.h"' \
 		'#define RORTHOX_PIC_MASTER_VECTOR_BASE $(PIC_MASTER_VECTOR_BASE)' \
 		'#define RORTHOX_PIC_SLAVE_VECTOR_BASE $(PIC_SLAVE_VECTOR_BASE)' \
 		'#define RORTHOX_TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' \
-		'#define SYSCALL_SUM $(SYSCALL_SUM)' \
-		'#define SYSCALL_PRINT $(SYSCALL_PRINT)' \
-		'#define SYSCALL_GETKEY $(SYSCALL_GETKEY)' \
-		'#define SYSCALL_PUTCHAR $(SYSCALL_PUTCHAR)' \
-		'#define SYSCALL_MALLOC $(SYSCALL_MALLOC)' \
-		'#define SYSCALL_FREE $(SYSCALL_FREE)' \
-		'#define SYSCALL_PROCESS_LOAD_START $(SYSCALL_PROCESS_LOAD_START)' \
-		'#define SYSCALL_INVOKE_SYSTEM_COMMAND $(SYSCALL_INVOKE_SYSTEM_COMMAND)' \
-		'#define SYSCALL_GET_PROGRAM_ARGUMENTS $(SYSCALL_GET_PROGRAM_ARGUMENTS)' \
-		'#define SYSCALL_EXIT $(SYSCALL_EXIT)' \
-		'#define SYSCALL_PRINTC $(SYSCALL_PRINTC)' \
-		'#define SYSCALL_TERMINAL_MOVE_CURSOR $(SYSCALL_TERMINAL_MOVE_CURSOR)' \
-		'#define SYSCALL_SLEEP $(SYSCALL_SLEEP)' \
-		'#define SYSCALL_FILE_OPEN $(SYSCALL_FILE_OPEN)' \
-		'#define SYSCALL_FILE_READ $(SYSCALL_FILE_READ)' \
-		'#define SYSCALL_FILE_WRITE $(SYSCALL_FILE_WRITE)' \
-		'#define SYSCALL_FILE_SEEK $(SYSCALL_FILE_SEEK)' \
-		'#define SYSCALL_FILE_STAT $(SYSCALL_FILE_STAT)' \
-		'#define SYSCALL_FILE_CLOSE $(SYSCALL_FILE_CLOSE)' \
-		'#define SYSCALL_GET_TICKS $(SYSCALL_GET_TICKS)' \
-		'#define SYSCALL_UNLINK $(SYSCALL_UNLINK)' \
-		'#define SYSCALL_RENAME $(SYSCALL_RENAME)' \
-		'#define SYSCALL_MKDIR $(SYSCALL_MKDIR)' \
-		'#define SYSCALL_RMDIR $(SYSCALL_RMDIR)' \
-		'#define SYSCALL_READDIR $(SYSCALL_READDIR)' \
-		'#define SYSCALL_OPEN_LONG $(SYSCALL_OPEN_LONG)' \
-		'#define SYSCALL_DEBUG_WRITE $(SYSCALL_DEBUG_WRITE)' \
-		'#define SYSCALL_DEBUG_EXIT $(SYSCALL_DEBUG_EXIT)' \
 		'#define RORTHOX_DEBUG_EXIT_PORT $(DEBUG_EXIT_PORT)' \
 		$(foreach key,$(KEY_CONFIG_KEYS),'#define RORTHOX_$(key) $(strip $($(key)))') \
 		'#define RORTHOX_COMMAND_ARGUMENT_SIZE $(COMMAND_ARGUMENT_SIZE)' \
@@ -87,7 +65,7 @@ $(CONFIG_H): config.mk Makefile
 		'#endif' > $@.tmp
 	@mv $@.tmp $@
 
-$(CONFIG_INC): config.mk Makefile
+$(CONFIG_INC): config.mk Makefile build/config/syscalls.stamp
 	@mkdir -p build/config
 	@printf '%s\n' \
 		'%define RESERVED_SECTORS $(RESERVED_SECTORS)' \
@@ -103,37 +81,10 @@ $(CONFIG_INC): config.mk Makefile
 		'%define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
 		'%define USER_DATA_SELECTOR $(USER_DATA_SELECTOR)' \
 		'%define SYSCALL_VECTOR $(SYSCALL_VECTOR)' \
+		'%include "rorthox-syscalls.inc"' \
 		'%define PIC_MASTER_VECTOR_BASE $(PIC_MASTER_VECTOR_BASE)' \
 		'%define PIC_SLAVE_VECTOR_BASE $(PIC_SLAVE_VECTOR_BASE)' \
-		'%define TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' \
-		'%define SYSCALL_SUM $(SYSCALL_SUM)' \
-		'%define SYSCALL_PRINT $(SYSCALL_PRINT)' \
-		'%define SYSCALL_GETKEY $(SYSCALL_GETKEY)' \
-		'%define SYSCALL_PUTCHAR $(SYSCALL_PUTCHAR)' \
-		'%define SYSCALL_MALLOC $(SYSCALL_MALLOC)' \
-		'%define SYSCALL_FREE $(SYSCALL_FREE)' \
-		'%define SYSCALL_PROCESS_LOAD_START $(SYSCALL_PROCESS_LOAD_START)' \
-		'%define SYSCALL_INVOKE_SYSTEM_COMMAND $(SYSCALL_INVOKE_SYSTEM_COMMAND)' \
-		'%define SYSCALL_GET_PROGRAM_ARGUMENTS $(SYSCALL_GET_PROGRAM_ARGUMENTS)' \
-		'%define SYSCALL_EXIT $(SYSCALL_EXIT)' \
-		'%define SYSCALL_PRINTC $(SYSCALL_PRINTC)' \
-		'%define SYSCALL_TERMINAL_MOVE_CURSOR $(SYSCALL_TERMINAL_MOVE_CURSOR)' \
-		'%define SYSCALL_SLEEP $(SYSCALL_SLEEP)' \
-		'%define SYSCALL_FILE_OPEN $(SYSCALL_FILE_OPEN)' \
-		'%define SYSCALL_FILE_READ $(SYSCALL_FILE_READ)' \
-		'%define SYSCALL_FILE_WRITE $(SYSCALL_FILE_WRITE)' \
-		'%define SYSCALL_FILE_SEEK $(SYSCALL_FILE_SEEK)' \
-		'%define SYSCALL_FILE_STAT $(SYSCALL_FILE_STAT)' \
-		'%define SYSCALL_FILE_CLOSE $(SYSCALL_FILE_CLOSE)' \
-		'%define SYSCALL_GET_TICKS $(SYSCALL_GET_TICKS)' \
-		'%define SYSCALL_UNLINK $(SYSCALL_UNLINK)' \
-		'%define SYSCALL_RENAME $(SYSCALL_RENAME)' \
-		'%define SYSCALL_MKDIR $(SYSCALL_MKDIR)' \
-		'%define SYSCALL_RMDIR $(SYSCALL_RMDIR)' \
-		'%define SYSCALL_READDIR $(SYSCALL_READDIR)' \
-		'%define SYSCALL_OPEN_LONG $(SYSCALL_OPEN_LONG)' \
-		'%define SYSCALL_DEBUG_WRITE $(SYSCALL_DEBUG_WRITE)' \
-		'%define SYSCALL_DEBUG_EXIT $(SYSCALL_DEBUG_EXIT)' > $@.tmp
+		'%define TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' > $@.tmp
 	@mv $@.tmp $@
 
 $(CONFIG_LD): config.mk Makefile
@@ -214,14 +165,6 @@ ifneq ($(shell n='$(strip $(ELF_FILE_LIMIT_BYTES))'; [ $${#n} -le 10 ] && \
 	[ $$((n)) -gt 0 ] && [ $$((n)) -le 4294967295 ] && \
 	[ $$((n % 4096)) -eq 0 ] && echo valid),valid)
 $(error ELF_FILE_LIMIT_BYTES must be a positive page multiple within 32-bit size range)
-endif
-
-SYSCALL_CONFIG_KEYS := SYSCALL_SUM SYSCALL_PRINT SYSCALL_GETKEY SYSCALL_PUTCHAR SYSCALL_MALLOC SYSCALL_FREE SYSCALL_PROCESS_LOAD_START SYSCALL_INVOKE_SYSTEM_COMMAND SYSCALL_GET_PROGRAM_ARGUMENTS SYSCALL_EXIT SYSCALL_PRINTC SYSCALL_TERMINAL_MOVE_CURSOR SYSCALL_SLEEP SYSCALL_FILE_OPEN SYSCALL_FILE_READ SYSCALL_FILE_WRITE SYSCALL_FILE_SEEK SYSCALL_FILE_STAT SYSCALL_FILE_CLOSE SYSCALL_GET_TICKS SYSCALL_UNLINK SYSCALL_RENAME SYSCALL_MKDIR SYSCALL_RMDIR SYSCALL_READDIR SYSCALL_OPEN_LONG SYSCALL_DEBUG_WRITE SYSCALL_DEBUG_EXIT
-# Check the spelling length before shell arithmetic, then compare numeric values.
-SYSCALL_NUMBERS := $(shell for n in $(foreach key,$(SYSCALL_CONFIG_KEYS),'$(strip $($(key)))'); do \
-	[ $${#n} -le 10 ] || exit 1; echo $$((n)); done)
-ifneq ($(words $(sort $(SYSCALL_NUMBERS))),28)
-$(error syscall numbers must be distinct and at most 10 digits long)
 endif
 
 # The exit device takes 4 ports. They must stay clear of the ports the kernel and QEMU's pc

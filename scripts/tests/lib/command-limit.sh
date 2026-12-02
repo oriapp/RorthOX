@@ -3,6 +3,9 @@ check_command_limit() {
     local fix="$OUT/config" value want shell rc log bad=0
     mkdir -p "$fix"
     cp Makefile "$fix/Makefile"
+    mkdir -p "$fix/include/rorthox" "$fix/scripts"
+    cp include/rorthox/syscalls.tbl "$fix/include/rorthox/"
+    cp scripts/gen-syscalls.py "$fix/scripts/"
     for value in 1 32 1023 0x20 '32   # count' 0 1024 032 -1 abc 18446744073709551648 0x10000000000000020; do
         case "$value" in 1|32|1023|0x20|'32   # count') want=0;; *) want=1;; esac
         sed '/^MAX_COMMAND_ARGUMENTS[[:space:]]*=/d' config.mk > "$fix/config.mk"

@@ -38,7 +38,7 @@ check "no sanitizer report"                       "$HOST_LOG" "runtime error" ab
 check "no AddressSanitizer report"                "$HOST_LOG" "AddressSanitizer" absent
 check "host check: every handler case passed"     "$HOST_LOG" "clock host check: 0 of 6 cases failed" line
 echo "clock: the stdlib wrapper"
-number=$(awk '$1 == "#define" && $2 == "SYSCALL_GET_TICKS" { print $3 }' build/config/rorthox-config.h)
+number=$(awk '$1 == "#define" && $2 == "SYSCALL_GET_TICKS" { print $3 }' build/config/rorthox-syscalls.h)
 vector=$(awk '$1 == "#define" && $2 == "RORTHOX_SYSCALL_VECTOR" { print $3 }' build/config/rorthox-config.h)
 # The stdlib's wrappers are in the .asm section, which -d skips.
 i686-elf-objdump -D --no-show-raw-insn "$PROGRAM" |

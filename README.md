@@ -153,7 +153,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x01000000-0x073FFFFF | kernel heap (100 MiB), so the machine needs 128 MiB of RAM |
 
 The values shared between C, NASM, the linker scripts and the shell scripts live in one place, `config.mk`: among
-others the syscall numbers and the codes of the special keys (`KEY_UP` = 0x100 to `KEY_PAGE_DOWN` = 0x109). It also
+others the codes of the special keys (`KEY_UP` = 0x100 to `KEY_PAGE_DOWN` = 0x109). It also
 holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes such as `0:/` or `0:/bin/`
 (`0:/`, then simple directory names, each ending in `/`; disk 0 is the only disk). The build stops on anything else.
 
@@ -211,7 +211,7 @@ Building a new image does not convert an old image or alter the kernel's BPB-bas
 
 A program puts the number in `eax`, pushes the arguments and runs `int 0x80`; the result comes back in `eax`. A
 syscall leaves the program's x87, MMX and SSE registers as they were. The
-numbers are in `config.mk`, the handlers in `kernel/isr80h/`, the wrappers in `programs/stdlib/src/rorthox.asm`.
+numbers are in `include/rorthox/syscalls.tbl`, the handlers in `kernel/isr80h/`, the wrappers in `programs/stdlib/src/rorthox.asm`.
 
 | # | User function | What it does |
 |---|---|---|
@@ -576,9 +576,9 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 112 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 113 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`112 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`113 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -639,7 +639,7 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 | Exceptions and privilege | `exception-frames`, `exceptions`, `kernel-exceptions`, `panic`, `panic-screen`, `task-flags`, `tss-io` | one frame layout; a user fault ends only that program; kernel faults panic; ring-3 access to ports and flags |
 | Memory | `heap`, `heap-free`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; user and kernel page permissions; the null page |
 | Programs and processes | `elf-segments`, `elf-unwind`, `elf-limit`, `raw-program`, `load-unwind`, `process-release`, `process-exit`, `task-list`, `program-lookup`, `program-lookup-config`, `config-values`, `program-arguments`, `command-arguments`, `argument-oom`, `fpu-state`, `sleep`, `sleep-idle`, `clock` | loading, refusing and releasing programs; arguments; task switching and sleeping; x87/SSE state per program |
-| Syscall boundary | `syscall-path`, `user-pointers` | return values and error codes, bad user pointers |
+| Syscall boundary | `syscall-path`, `syscall-table`, `user-pointers` | return values and error codes, syscall table validation, bad user pointers |
 | Console and keyboard | `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; key handling; the user library's string, line and time helpers; the shell's commands |
 | Disk and FAT16 reading | `disk-read`, `fat-chain`, `fat-directory`, `fat-entry`, `fat-lookup`, `fat-fixtures`, `fat-cache`, `fat-cursor`, `fat-vfat-read`, `fs-path`, `file-descriptors`, `file-read`, `path-release`, `open-oom` | ATA errors, chains, directories, lookups, long names, path rules, sector reads per operation, open files |
 | Writing files | `fat-write`, `fat-write-cursor`, `fat-image-model`, `fat-vfat-name`, `fat-vfat-write`, `fat-directory-grow`, `fat-rename`, `fat-random`, `file-open-long`, `file-unlink`, `file-mkdir`, `file-rmdir`, `file-rename`, `file-readdir`, `file-syscalls` | creating, growing, truncating, removing and renaming files and directories, on the host against a disk model and from ring 3 through syscalls 20 to 25; both FATs stay equal and `fsck.fat` agrees |
@@ -724,14 +724,14 @@ while publication is queued may replace an older pending publication job.
 ```
 kernel/            the kernel (boot sector, entry, drivers, memory, filesystems, loader, tasks, syscalls)
 kernel/boot/grub.cfg.in   the GRUB menu for the ISO
-include/rorthox/   headers shared by the kernel and programs (file syscalls, error codes)
+include/rorthox/   shared headers (file syscalls, error codes) and the syscall table (syscalls.tbl)
 programs/stdlib/   user-space runtime and syscall wrappers
 programs/shell/    the shell
 programs/blank/    a small program that prints its arguments
 programs/*/        test-only programs, used by scripts/tests/ on a copy of the disk image
 scripts/           smoke test, test runner, QEMU helpers (qemu-lib.sh), ISO tool check (check-iso-tools.sh)
 scripts/tests/     the tests; host/ has the host C checks, lib/ the Python and gdbstub helpers
-config.mk          shared values: disk layout, addresses, selectors, syscall numbers, key codes, program search list, RAM size
+config.mk          shared values: disk layout, addresses, selectors, key codes, program search list, RAM size
 Makefile           builds bin/boot.bin, bin/kernel.bin and bin/os.bin; make iso, make test, make smoke
 configure.sh       builds the i686-elf or x86_64-elf cross toolchain
 build.sh, qemu.sh, clean.sh, uninstall-config.sh   small wrappers
