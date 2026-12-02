@@ -122,21 +122,17 @@ isr80h_wrapper:
     ; EAX holds our command lets push it to the stack for isr80h_handler
     push eax
     call isr80h_handler
-    mov dword[tmp_res], eax
     add esp, 8 ; each word is 4 bytes
     ; pop ebx
     ; pop ebx
 
     ; Restore general purpose registers for user land
     popad ; Pops all pushad
-    ; Mov the result into the eax register
-    mov eax, [tmp_res]
+    ; eax comes back from the frame: isr80h_handler stored the result there
     add esp, 4 ; drop the error code
     iretd
 
 section .data
-    ; Inside here is stored the return result from isr80h_handler
-    tmp_res: dd 0
 
 
 %macro interrupt_array_entry 1

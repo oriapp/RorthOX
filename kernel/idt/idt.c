@@ -214,6 +214,9 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     kernel_page();
     task_current_save_state(frame); // save the registers from this frame into the task
     res = (void*)syscall_dispatch(command);
+    // The result goes back to the caller through its saved eax. Store it before task_page(), while the
+    // kernel page directory is still loaded. Only a handler that returns gets here, so frame is the caller's.
+    frame->eax = (uint32_t)res;
     task_page();
     return res;
 }

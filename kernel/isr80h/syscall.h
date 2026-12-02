@@ -19,7 +19,7 @@
 // Handlers run with IF=0, kernel CR3, on the TSS entry stack, after task_current_save_state().
 // They may not block; a syscall that waits ends in a continuation (see sys_sleep).
 //
-// Results: a handler that returns gives its value to the caller in eax (isr80h_wrapper).
+// Results: a handler that returns gives its value to the caller through frame->eax (isr80h_handler).
 // A handler that leaves through task_next()/task_return() instead never returns here; if its caller
 // resumes later, the handler must set task->registers.eax first (sys_sleep sets 0). Today 6 and 7
 // don't on success, so their caller resumes with eax = the syscall number (6 or 7).
