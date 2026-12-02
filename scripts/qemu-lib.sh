@@ -44,6 +44,7 @@
 #   vga_cells <dump> <row> <col> <n>   n cells as "ccaa" hex pairs (character, attribute), blank separated
 #   vga_expect <attribute> <text> the cells <text> has in one attribute, in the same form (attribute: 2 hex digits)
 #   vga_changed <dump> <dump>     the numbers (row * 80 + column) of the cells that differ, one per line
+#   protocol_lines <file>         the test protocol lines of a debug or serial log ("# " notes, results, plans), serial CRs removed
 #   program_status <name> [file]  the last "# exit <status> <name>" in <file> (default the log): the only reader
 #                                 of that line
 #   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
@@ -71,6 +72,7 @@
 #      RORTHOX_ACCEL=tcg|kvm|auto (default tcg) and QEMU_CPU=qemu32: see scripts/qemu-accel.sh. qemu_start
 #      adds the accelerator and the CPU itself, and refuses QEMU_FLAGS that choose either. With KVM the
 #      first monitor command is "info kvm", and qemu_stop fails a QEMU that didn't say it runs with KVM.
+#      Q_SERIAL=none: the -serial backend for COM1 (e.g. file:<path>); a -serial in QEMU_FLAGS would be COM2.
 # Needs only qemu-system-i386 and the base system tools (timeout, mkfifo, od, awk, grep, sed).
 
 CONFIG_ENV="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/config/rorthox-config.env"
@@ -138,7 +140,7 @@ qemu_start() {
     timeout "$QEMU_TIMEOUT" "$QEMU" -m "$QEMU_RAM_MIB" -display none -no-reboot \
         -accel "$Q_ACCEL" -cpu "${QEMU_CPU:-qemu32}" \
         -drive "file=$Q_IMAGE,format=raw,index=0,media=disk" \
-        -debugcon "file:$Q_LOG" -serial none -monitor stdio \
+        -debugcon "file:$Q_LOG" -serial "${Q_SERIAL:-none}" -monitor stdio \
         ${Q_EXIT_DEVICE[@]+"${Q_EXIT_DEVICE[@]}"} \
         ${QEMU_FLAGS:-} < "$Q_TMP/monitor" > "$Q_OUT/monitor.log" 2>&1 3<&- &
     Q_PID=$!
@@ -242,6 +244,12 @@ wait_log() {
 # wait_shell [seconds]: a "# ready shell" newer than the last command run_program typed.
 wait_shell() {
     wait_log '^# ready shell$' "${1:-60}" $((Q_SHELLS + 1))
+}
+
+# protocol_lines <file>: the test protocol lines of <file>, a debug-port or serial log: notes, results and plans.
+# Serial lines end in CR LF, so the CR goes. The kernel's own log lines never start like these.
+protocol_lines() {
+    tr -d '\r' < "$1" | grep -aE '^(# |ok |not ok |1\.\.)' || true
 }
 
 # program_status <name> [file]: the status of the last "# exit <status> <argv0>" in <file> (default the log) whose

@@ -446,35 +446,8 @@ int vprintf(const char *format, va_list args)
 }
 
 /*
- * Debug I/O
+ * Debug I/O (dbg_putc, dbg_puts and dbg_puts_printable are in console.c)
  */
-
-void dbg_putc(char c)
-{
-    if (!IS_ENABLED(CONFIG_DEBUGCON)) return;
-    outb(0xE9, c);
-}
-
-void dbg_puts(const char *str)
-{
-    while (*str)
-    {
-        dbg_putc(*str);
-        str++;
-    }
-}
-
-// Like dbg_puts, but every byte outside printable ASCII (0x20..0x7E) goes out as '?'. For text a
-// program chose, such as its path: it can't start a log line of its own or send escape sequences.
-void dbg_puts_printable(const char *str)
-{
-    while (*str)
-    {
-        unsigned char c = *str;
-        dbg_putc(c >= 0x20 && c <= 0x7e ? c : '?');
-        str++;
-    }
-}
 
 // QEMU's isa-debug-exit device ends QEMU with status (code << 1) | 1. Without the device the
 // write goes nowhere and the caller carries on.

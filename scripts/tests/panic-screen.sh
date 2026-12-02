@@ -6,7 +6,7 @@
 # first, uses no heap, writes the debugcon line "[PANIC]: <msg> at <file>:<line>" without building it
 # in a fixed buffer, and halts.
 #
-# Host check only (scripts/tests/host/panic-screen.c): the real sys.c, tty.c and string.c, built
+# Host check only (scripts/tests/host/panic-screen.c): the real sys.c, tty.c, console.c and string.c, built
 # with the host C compiler and AddressSanitizer, on a VGA page at 0xB8000 with unmapped pages
 # around it. Cases:
 #   basic           message, file and line: the reason and location rows, and the
@@ -44,10 +44,11 @@ build() {
     "$HOST_CC" "${CFLAGS[@]}" -Ditoa=panic_itoa -Dstrcat=panic_strcat -c kernel/arch/i686/sys.c -o "$OUT/sys.o" &&
     # tty.c has its own printf and vprintf: renamed, so the check keeps the C library's printf.
     "$HOST_CC" "${CFLAGS[@]}" -Dprintf=kernel_printf -Dvprintf=kernel_vprintf -c kernel/arch/i686/tty.c -o "$OUT/tty.o" &&
+    "$HOST_CC" "${CFLAGS[@]}" -c kernel/arch/i686/console.c -o "$OUT/console.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c kernel/string/string.c -o "$OUT/string.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c kernel/memory/memory.c -o "$OUT/memory.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c scripts/tests/host/panic-screen.c -o "$OUT/panic-screen.o" &&
-    "$HOST_CC" "${CFLAGS[@]}" "$OUT/panic-screen.o" "$OUT/sys.o" "$OUT/tty.o" "$OUT/string.o" "$OUT/memory.o" \
+    "$HOST_CC" "${CFLAGS[@]}" "$OUT/panic-screen.o" "$OUT/sys.o" "$OUT/tty.o" "$OUT/console.o" "$OUT/string.o" "$OUT/memory.o" \
         -o "$OUT/host-panic-screen"
 }
 build > "$OUT/host-panic-screen-build.log" 2>&1 || { echo "  host build failed, see $OUT/host-panic-screen-build.log"; head -n 20 "$OUT/host-panic-screen-build.log"; }

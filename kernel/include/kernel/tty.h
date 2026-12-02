@@ -23,7 +23,7 @@ int printf(const char *format, ...);
 void printc(const char* str, unsigned int color);
 
 /*
-* Debug I/O
+* Debug I/O: dbg_putc, dbg_puts and dbg_puts_printable write to every console (console.c)
 */
 void dbg_putc(char c);
 void dbg_puts(const char *str);

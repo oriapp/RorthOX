@@ -27,10 +27,10 @@ $(foreach key,$(PROFILE_SWITCHES),$(if $(filter-out y n,$(call profile_value,$(k
 
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
+CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
-FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o
+FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/arch/console.o $(BUILD)/arch/serial.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 # -MMD -MP: let the compiler record header dependencies (*.d) so editing a header rebuilds what uses it.
 FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
@@ -87,6 +87,7 @@ $(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'#define RORTHOX_PIC_SLAVE_VECTOR_BASE $(PIC_SLAVE_VECTOR_BASE)' \
 		'#define RORTHOX_TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' \
 		'#define RORTHOX_DEBUG_EXIT_PORT $(DEBUG_EXIT_PORT)' \
+		'#define RORTHOX_SERIAL_PORT $(SERIAL_PORT)' \
 		'#define RORTHOX_PROFILE "$(PROFILE)"' \
 		$(foreach key,$(PROFILE_SWITCHES),'#define $(key) $(call profile_bool,$(key))') \
 		'#define KLOG_CONSOLE_LEVEL $(LEVEL_NUMBER)' \
@@ -209,14 +210,23 @@ ifneq ($(shell n='$(strip $(ELF_FILE_LIMIT_BYTES))'; [ $${#n} -le 10 ] && \
 $(error ELF_FILE_LIMIT_BYTES must be a positive page multiple within 32-bit size range)
 endif
 
+# The serial console is a 16550 at one of the 4 PC COM port bases (8 ports each).
+ifneq ($(shell n='$(strip $(SERIAL_PORT))'; [ $${#n} -le 10 ] || exit 1; \
+	case $$((n)) in (1016|760|1000|744) echo valid;; esac),valid)
+$(error SERIAL_PORT must be 0x3f8, 0x2f8, 0x3e8 or 0x2e8)
+endif
+
 # The exit device takes 4 ports. They must stay clear of the ports the kernel and QEMU's pc
-# machine use (PICs, PIT, keyboard, I/O delay, A20, CMOS, debugcon, FPU, ATA, VGA): there a
-# kernel port write would end QEMU, or the other device would hide the exit device.
+# machine use (PICs, PIT, keyboard, I/O delay, A20, CMOS, debugcon, FPU, ATA, VGA, the serial
+# console): there a kernel port write would end QEMU, or the other device would hide the exit device.
 ifneq ($(shell n='$(strip $(DEBUG_EXIT_PORT))'; [ $${#n} -le 10 ] || exit 1; port=$$((n)); \
 	if [ $$port -eq 0 ]; then echo valid; exit 0; fi; \
 	[ $$port -gt 0 ] && [ $$port -le 65532 ] || exit 1; \
+	serial=$$(($(strip $(SERIAL_PORT)))); \
 	for used in 0x20 0x21 0x40 0x41 0x42 0x43 0x60 0x64 0x70 0x71 0x80 0x92 0xa0 0xa1 0xe9 0xf0 \
-		0x1f0 0x1f1 0x1f2 0x1f3 0x1f4 0x1f5 0x1f6 0x1f7 0x3f6 0x3d4 0x3d5; do \
+		0x1f0 0x1f1 0x1f2 0x1f3 0x1f4 0x1f5 0x1f6 0x1f7 0x3f6 0x3d4 0x3d5 \
+		$$serial $$((serial + 1)) $$((serial + 2)) $$((serial + 3)) \
+		$$((serial + 4)) $$((serial + 5)) $$((serial + 6)) $$((serial + 7)); do \
 		[ $$((used)) -lt $$port ] || [ $$((used)) -gt $$((port + 3)) ] || exit 1; \
 	done; echo valid),valid)
 $(error DEBUG_EXIT_PORT must be 0 (no device) or the first of 4 free I/O ports)
@@ -363,6 +373,12 @@ $(BUILD)/kernel.o: ./kernel/kernel.c
 
 $(BUILD)/arch/tty.o: ./kernel/arch/i686/tty.c
 	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/tty.c -o $(BUILD)/arch/tty.o
+
+$(BUILD)/arch/console.o: ./kernel/arch/i686/console.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/console.c -o $(BUILD)/arch/console.o
+
+$(BUILD)/arch/serial.o: ./kernel/arch/i686/serial.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/serial.c -o $(BUILD)/arch/serial.o
 
 $(BUILD)/arch/sys.o: ./kernel/arch/i686/sys.c
 	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/sys.c -o $(BUILD)/arch/sys.o

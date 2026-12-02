@@ -71,7 +71,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   before it touches the disk.
 - **Console:** 80x25 VGA text with colours, scrolling and backspace across rows, and a kernel `printf`. Programs can
   move the cursor back and forth across rows without changing the text (syscall 11); a move off the visible page is
-  refused. Kernel debug output also goes to port 0xE9 (QEMU's `debugcon`). Buffer formatting uses `snprintf` and
+  refused. Kernel debug output also goes to COM1 (16550) and, in the debug and test profiles, to port 0xE9 (QEMU's `debugcon`). Buffer formatting uses `snprintf` and
   `vsnprintf` with explicit capacities; the boot clock prints `System Time: HH:MM:SS` with leading zeros.
 - **Keyboard:** PS/2 scancode set 1 with Shift symbols, Caps Lock and the keypad. Num Lock starts on, so the keypad
   types digits right away as before, whatever state the BIOS or GRUB left the keyboard in. The driver keeps track of
@@ -144,7 +144,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x114B0B | kernel image (`kernel.bin`, 84,748 bytes; the disk reserves 101,888) |
+| 0x100000-0x114B2B | kernel image (`kernel.bin`, 84,780 bytes; the disk reserves 101,888) |
 | 0x115000-0x11664B | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
@@ -468,7 +468,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (84,748 bytes right now) |
+| `bin/kernel.bin` | the kernel (84,780 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,208,064 bytes) |
 
@@ -507,8 +507,8 @@ Clone into the Linux home directory (`~`). QEMU's window needs WSLg (Windows 11)
 ./qemu.sh
 ```
 
-This builds what changed and boots `bin/os.bin` in QEMU with 128 MiB of RAM. Kernel debug output (port 0xE9)
-appears in the terminal, with the lines the tests read (see [Testing](#testing)). At the `>` prompt, type a program name with arguments:
+This builds what changed and boots `bin/os.bin` in QEMU with 128 MiB of RAM. Kernel debug output goes to COM1 and
+appears in the terminal, and to port 0xE9 in `out/<profile>/debugcon.log`, with the lines the tests read (see [Testing](#testing)). At the `>` prompt, type a program name with arguments:
 
 ```
 > blank.elf hello world
@@ -554,9 +554,9 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 116 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 117 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`116 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`117 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -618,10 +618,10 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 | Memory | `heap`, `heap-free`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; user and kernel page permissions; the null page |
 | Programs and processes | `elf-segments`, `elf-unwind`, `elf-limit`, `raw-program`, `load-unwind`, `process-release`, `process-exit`, `task-list`, `program-lookup`, `program-lookup-config`, `config-values`, `program-arguments`, `command-arguments`, `argument-oom`, `fpu-state`, `sleep`, `sleep-idle`, `clock` | loading, refusing and releasing programs; arguments; task switching and sleeping; x87/SSE state per program |
 | Syscall boundary | `syscall-path`, `syscall-table`, `user-pointers` | return values and error codes, syscall table validation, bad user pointers |
-| Console and keyboard | `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; key handling; the user library's string, line and time helpers; the shell's commands |
+| Console and keyboard | `serial-console`, `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; the serial console carrying the same protocol lines as the debug port; key handling; the user library's string, line and time helpers; the shell's commands |
 | Disk and FAT16 reading | `disk-read`, `fat-chain`, `fat-directory`, `fat-entry`, `fat-lookup`, `fat-fixtures`, `fat-cache`, `fat-cursor`, `fat-vfat-read`, `fs-path`, `file-descriptors`, `file-read`, `path-release`, `open-oom` | ATA errors, chains, directories, lookups, long names, path rules, sector reads per operation, open files |
 | Writing files | `fat-write`, `fat-write-cursor`, `fat-image-model`, `fat-vfat-name`, `fat-vfat-write`, `fat-directory-grow`, `fat-rename`, `fat-random`, `file-open-long`, `file-unlink`, `file-mkdir`, `file-rmdir`, `file-rename`, `file-readdir`, `file-syscalls` | creating, growing, truncating, removing and renaming files and directories, on the host against a disk model and from ring 3 through syscalls 20 to 25; both FATs stay equal and `fsck.fat` agrees |
-| Disk image and build | `image-refresh`, `image-layout`, `old-image-read`, `fat-size`, `symbol-setup`, `release-profile` | `make` rebuilds the image exactly when it should; the layout; old images still read; the kernel is exactly the size the boot sector loads; the release build has no test-only syscalls and writes nothing to the debug port |
+| Disk image and build | `image-refresh`, `image-layout`, `old-image-read`, `fat-size`, `symbol-setup`, `release-profile` | `make` rebuilds the image exactly when it should; the layout; old images still read; the kernel is exactly the size the boot sector loads; the release build has no test-only syscalls, writes nothing to the debug port and still sends its panic line to the serial port |
 | Test protocol and helpers | `test-protocol`, `screen-waits`, `debugger-step`, `kvm-debugger`, `accelerator`, `test-isolation` | the debug-log protocol, the wait and TAP helpers, the gdbstub helper under TCG and KVM, `RORTHOX_ACCEL`, tests not disturbing each other |
 | Runner, reports and CI | `runner`, `runner-startup`, `reports`, `select-tests`, `timing-refresh`, `ci-annotations`, `ci-artifact`, `ci-image`, `ci-image-job`, `ci-parity`, `ci-nightly`, `workflow` | the runner's exit statuses, limits and cleanup; its reports; the CI test selector; the build archive, image and workflow rules, without QEMU |
 

@@ -8,7 +8,8 @@
 # same probe on a test image gets another answer. The probe reports through 0:/RESULT.TXT, because
 # the debug log is off in release. Its last act is a valid syscall 27: the test image ends QEMU
 # there. When the release probe ends, the kernel panics and halts: QEMU must still be
-# running then (the exit device did not end it) and the debug log file must be empty.
+# running then (the exit device did not end it) and the debug log file must be empty. The panic line,
+# a production diagnostic, must still reach the serial port, and nothing else of the test protocol.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -62,6 +63,7 @@ debug_symbols() {
 
 echo "release-profile: probe on the release image"
 probe_image "$RELEASE/bin/os.bin" "$OUT/release.bin"
+Q_SERIAL="file:$OUT/release/serial.log"   # production diagnostics: the panic goes to the serial port
 qemu_start "$OUT/release.bin" "$OUT/release"
 wait_result "$OUT/release.bin" 120 || true
 # The probe ends, no task is left and the kernel panics: the CPU halts with interrupts off.
@@ -74,6 +76,7 @@ r_write_bad=$(result "$OUT/release.bin" write_bad)
 r_write_ok=$(result "$OUT/release.bin" write_ok)
 r_exit_bad=$(result "$OUT/release.bin" exit_bad)
 
+Q_SERIAL=none
 echo "release-profile: the same probe on the test image"
 probe_image bin/os.bin "$OUT/test.bin"
 qemu_start "$OUT/test.bin" "$OUT/test"
@@ -92,6 +95,8 @@ check_that "release: syscall 26 with an unowned pointer is answered like an unus
 check_that "release: syscall 26 with a valid line is answered like an unused number" same "$r_write_ok" "$unused"
 check_that "release: syscall 27 with code 200 is answered like an unused number" same "$r_exit_bad" "$unused"
 check_that "release: nothing was written to the debug port" test -f "$OUT/release/debugcon.log" -a ! -s "$OUT/release/debugcon.log"
+check "release: the panic line is on the serial port" "$OUT/release/serial.log" "$Q_PANIC"
+check_that "release: the serial port carries no test protocol lines" test -z "$(protocol_lines "$OUT/release/serial.log")"
 check_that "release: QEMU still ran when the kernel halted (the exit device did not end it)" test "$running" = 1
 check "release: the kernel halted" "$OUT/release/halt.txt" "halted" line
 check "release: the kernel halted with interrupts off" "$OUT/release/halt.txt" "interrupts off" line

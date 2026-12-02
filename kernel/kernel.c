@@ -5,6 +5,7 @@
 #include "include/kernel/sys.h" // Use that.
 #include "include/kernel/time/pit.h"
 #include "include/kernel/fpu.h"
+#include "include/kernel/serial.h"
 #include "idt/idt.h"
 #include "io/io.h"
 #include "memory/heap/kheap.h"
@@ -59,6 +60,7 @@ void kernel_main()
 
     gdt_init();             // kernel GDT with the TSS slot; tss_init's ltr needs it (#GP past the GDT limit)
     idt_init();             // needs only selector 0x08 and static tables; a fault from here on reaches the panic report
+    serial_init();          // after idt_init, so a fault in it is reported; from here on the log also goes to COM1
     kheap_init();           // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
     fs_init();              // registers FAT16; disk_search_and_init resolves the disk's filesystem through it
     disk_search_and_init(); // needs the heap and fs_init (the FAT16 resolve allocates and reads sectors)
