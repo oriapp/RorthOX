@@ -26,7 +26,7 @@ static int checks, failures;
 
 struct task *task_current(void) { return &current; }
 int task_get_stack_item(struct task *task, int index, uint32_t *value) { return -EINVARG; }
-int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uint32_t max) { return -EINVARG; }
+int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t max) { return -EINVARG; }
 
 static int call(const char *from, const char *to) { return file_rename(from, to); }
 

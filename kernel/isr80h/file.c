@@ -17,13 +17,14 @@ _Static_assert(RORTHOX_FILE_STAT_READ_ONLY == FILE_STAT_READ_ONLY, "file stat fl
 void *isr80h_command_file_open(struct interrupt_frame *frame)
 {
     struct task *task = task_current();
-    uint32_t path_address = 0;
+    uint32_t path_word = 0;
     uint32_t mode = 0;
-    if (task_get_stack_item(task, 0, &path_address) < 0 ||
+    if (task_get_stack_item(task, 0, &path_word) < 0 ||
         task_get_stack_item(task, 1, &mode) < 0 || mode > RORTHOX_FILE_APPEND)
     {
         return ERROR(-EINVARG);
     }
+    struct user_ptr path_address = user_ptr_from_word(path_word);
 
     char path[RORTHOX_MAX_PATH];
     int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
@@ -39,14 +40,15 @@ static int isr80h_file_transfer(int write)
 {
     struct task *task = task_current();
     uint32_t handle = 0;
-    uint32_t address = 0;
+    uint32_t address_word = 0;
     uint32_t count = 0;
     if (task_get_stack_item(task, 0, &handle) < 0 ||
-        task_get_stack_item(task, 1, &address) < 0 ||
+        task_get_stack_item(task, 1, &address_word) < 0 ||
         task_get_stack_item(task, 2, &count) < 0 || count > INT32_MAX)
     {
         return -EINVARG;
     }
+    struct user_ptr address = user_ptr_from_word(address_word);
     int fd = process_file_descriptor(task->process, (int)handle);
     if (fd < 0)
     {
@@ -129,12 +131,13 @@ void *isr80h_command_file_stat(struct interrupt_frame *frame)
 {
     struct task *task = task_current();
     uint32_t handle = 0;
-    uint32_t address = 0;
+    uint32_t address_word = 0;
     if (task_get_stack_item(task, 0, &handle) < 0 ||
-        task_get_stack_item(task, 1, &address) < 0)
+        task_get_stack_item(task, 1, &address_word) < 0)
     {
         return ERROR(-EINVARG);
     }
+    struct user_ptr address = user_ptr_from_word(address_word);
     int fd = process_file_descriptor(task->process, (int)handle);
     if (fd < 0)
     {

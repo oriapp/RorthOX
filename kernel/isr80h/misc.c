@@ -44,10 +44,11 @@ void *isr80h_command_debug_write(struct interrupt_frame *frame)
     {
         return ERROR(res);
     }
+    struct user_ptr line_address = user_ptr_from_word(user_line);
 
     // A line that doesn't fit with its NUL is refused, not cut.
     char line[256];
-    res = task_copy_path_from_user(task_current(), user_line, line, sizeof(line));
+    res = task_copy_path_from_user(task_current(), line_address, line, sizeof(line));
     if (res < 0)
     {
         return ERROR(res);

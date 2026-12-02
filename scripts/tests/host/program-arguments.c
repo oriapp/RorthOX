@@ -10,8 +10,8 @@
 #include "isr80h/process.h"
 #include "loader/formats/elfloader.h"
 extern int process_user_span(struct process *, uint32_t, int, uint32_t *) __attribute__((weak));
-extern int task_copy_to_user(struct task *, uint32_t, const void *, uint32_t) __attribute__((weak));
-extern int task_copy_from_user(struct task *, void *, uint32_t, uint32_t) __attribute__((weak));
+extern int task_copy_to_user(struct task *, struct user_ptr, const void *, uint32_t) __attribute__((weak));
+extern int task_copy_from_user(struct task *, void *, struct user_ptr, uint32_t) __attribute__((weak));
 unsigned int alarm(unsigned int);
 static unsigned char blank[65536];
 static int blank_size;
@@ -70,7 +70,7 @@ static int one(int mode)
         void *foreign_memory=process_malloc(foreign,16);
         if(!foreign_memory) return 1;
         bad |= span(p,(uint32_t)(unsigned long)foreign_memory,0,-EINVARG,0);
-        bad |= task_copy_to_user(p->task,(uint32_t)(unsigned long)operand,0,0)!=-EINVARG;
+        bad |= task_copy_to_user(p->task,user_ptr_from_word((unsigned long)operand),0,0)!=-EINVARG;
         p->filetype=PROCESS_FILETYPE_BINARY; p->size=13;
         bad |= span(p,RORTHOX_PROGRAM_VIRTUAL_ADDRESS+12,1,0,1);
         bad |= span(p,RORTHOX_PROGRAM_VIRTUAL_ADDRESS+13,0,-EINVARG,0);
@@ -107,7 +107,7 @@ static int one(int mode)
     if(mode==12 || mode==13)
     {
         unsigned char result[8]; memset(result,0x33,sizeof(result));
-        int rc=task_copy_from_user(p->task,result,target,sizeof(result));
+        int rc=task_copy_from_user(p->task,result,user_ptr_from_word(target),sizeof(result));
         int bad=rc!=(mode==12?0:-EINVARG);
         for(int i=0;i<8;i++) bad |= result[i]!=(mode==12?0x5a:0x33);
         return bad;

@@ -22,6 +22,9 @@ void *isr80h_command5_free(struct interrupt_frame *frame)
     {
         return ERROR(res);
     }
-    process_free(task_current()->process, (void*)ptr_to_free);
+    struct user_ptr address = user_ptr_from_word(ptr_to_free);
+    // process_free only acts on an address equal to one of the process's allocations; it never
+    // reads through the user's word.
+    process_free(task_current()->process, (void*)address.addr);
     return 0;
 }

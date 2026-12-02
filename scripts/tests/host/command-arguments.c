@@ -13,10 +13,10 @@ void *__wrap_kzalloc(size_t size)
     if(size==RORTHOX_MAX_COMMAND_ARGUMENTS*sizeof(struct command_argument)) snapshot=p;
     return p;
 }
-int __real_task_copy_from_user(struct task *,void *,uint32_t,uint32_t) __attribute__((weak));
-int __wrap_task_copy_from_user(struct task *task,void *buffer,uint32_t address,uint32_t size)
+int __real_task_copy_from_user(struct task *,void *,struct user_ptr,uint32_t) __attribute__((weak));
+int __wrap_task_copy_from_user(struct task *task,void *buffer,struct user_ptr address,uint32_t size)
 {
-    if(address==forbidden && forbidden) forbidden_read++;
+    if(address.addr==forbidden && forbidden) forbidden_read++;
     if(size==sizeof(struct command_argument)) copied_nodes++;
     return __real_task_copy_from_user ? __real_task_copy_from_user(task,buffer,address,size) : -EINVARG;
 }

@@ -347,8 +347,9 @@ static int task_copy_user(struct task *task, uint32_t address, void *buffer, uin
 }
 
 // Validate the whole request, looking up ownership once per region.
-int task_validate_user_span(struct task *task, uint32_t address, uint32_t size, int write)
+int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t size, int write)
 {
+    uint32_t address = user.addr;
     if (!task || !task->process || !task->page_directory || !address || !size ||
         size - 1 > UINT32_MAX - address)
     {
@@ -392,8 +393,9 @@ int task_validate_user_span(struct task *task, uint32_t address, uint32_t size, 
 }
 
 // Unlike the print-string helper, a path must fit including its terminating NUL.
-int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uint32_t size)
+int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
 {
+    uint32_t address = user.addr;
     if (!task || !task->process || !task->page_directory || !address || !out || !size)
     {
         return -EINVARG;
@@ -428,28 +430,27 @@ int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uin
     return -EINVARG;
 }
 
-int task_copy_from_user(struct task *task, void *destination, uint32_t source, uint32_t size)
+int task_copy_from_user(struct task *task, void *destination, struct user_ptr source, uint32_t size)
 {
-    return task_copy_user(task, source, destination, size, 0);
+    return task_copy_user(task, source.addr, destination, size, 0);
 }
 
-int task_copy_to_user(struct task *task, uint32_t destination, const void *source, uint32_t size)
+int task_copy_to_user(struct task *task, struct user_ptr destination, const void *source, uint32_t size)
 {
-    return task_copy_user(task, destination, (void*)source, size, 1);
+    return task_copy_user(task, destination.addr, (void*)source, size, 1);
 }
 
 // Copies a NUL-terminated string from user memory through the same ownership and page checks as
 // task_copy_from_user, one fragment at a time, so it may end anywhere inside owned memory.
 // A string longer than max - 1 is cut and still terminated.
-int copy_string_from_task(struct task *task, void *virtual, void *phys, int max)
+int task_copy_string_from_user(struct task *task, struct user_ptr user, char *out, int max)
 {
-    uint32_t address = (uint32_t)virtual;
-    if (!task || !task->process || !task->page_directory || !phys || max <= 0 || !address)
+    uint32_t address = user.addr;
+    if (!task || !task->process || !task->page_directory || !out || max <= 0 || !address)
     {
         return -EINVARG;
     }
 
-    char *out = phys;
     uint32_t remaining = (uint32_t)max - 1;
     while (remaining)
     {
@@ -581,7 +582,7 @@ int task_get_stack_item(struct task *task, int index, uint32_t *value)
         return -EINVARG;
     }
 
-    return task_copy_from_user(task, value, task->registers.esp + offset, sizeof(*value));
+    return task_copy_from_user(task, value, user_ptr_from_word(task->registers.esp + offset), sizeof(*value));
 }
 
 // Unchecked translation: use checked copies for user pointers, not this helper.

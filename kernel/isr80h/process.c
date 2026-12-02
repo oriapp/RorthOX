@@ -57,7 +57,8 @@ void *isr80h_command6_process_load_start(struct interrupt_frame *frame)
     {
         goto out;
     }
-    res = copy_string_from_task(task_current(), (void*)filename_user_ptr, filename, sizeof(filename));
+    struct user_ptr filename_address = user_ptr_from_word(filename_user_ptr);
+    res = task_copy_string_from_user(task_current(), filename_address, filename, sizeof(filename));
     if (res < 0)
     {
         goto out;
@@ -84,9 +85,9 @@ out:
     return 0;
 }
 
-static struct command_argument *isr80h_copy_command_arguments(struct task *task, uint32_t address)
+static struct command_argument *isr80h_copy_command_arguments(struct task *task, struct user_ptr address)
 {
-    if (!address)
+    if (user_ptr_is_null(address))
     {
         return ERROR(-EINVARG);
     }
@@ -99,7 +100,7 @@ static struct command_argument *isr80h_copy_command_arguments(struct task *task,
 
     int res = 0;
     int count = 0;
-    while (address)
+    while (!user_ptr_is_null(address))
     {
         // A non-NULL continuation at the bound rejects cycles without reading another node.
         if (count >= RORTHOX_MAX_COMMAND_ARGUMENTS)
@@ -120,7 +121,7 @@ static struct command_argument *isr80h_copy_command_arguments(struct task *task,
             goto out;
         }
 
-        address = (uint32_t)argument->next;
+        address = user_ptr_from_word((uint32_t)(uintptr_t)argument->next);
         argument->next = 0;
         if (count > 0)
         {
@@ -140,13 +141,13 @@ void *isr80h_command7_invoke_system_command(struct interrupt_frame *frame)
 {
     struct task *task = task_current();
     uint32_t root = 0;
-    int res = task_copy_from_user(task, &root, task->registers.esp, sizeof(root));
+    int res = task_get_stack_item(task, 0, &root);
     if (res < 0)
     {
         return ERROR(res);
     }
 
-    struct command_argument *arguments = isr80h_copy_command_arguments(task, root);
+    struct command_argument *arguments = isr80h_copy_command_arguments(task, user_ptr_from_word(root));
     if (ISERR(arguments))
     {
         return arguments;
@@ -178,12 +179,13 @@ void *isr80h_command7_invoke_system_command(struct interrupt_frame *frame)
 void *isr80h_command8_get_program_arguments(struct interrupt_frame *frame)
 {
     struct task *task = task_current();
-    uint32_t destination = 0;
-    int res = task_copy_from_user(task, &destination, task->registers.esp, sizeof(destination));
+    uint32_t destination_word = 0;
+    int res = task_get_stack_item(task, 0, &destination_word);
     if (res < 0)
     {
         return ERROR(res);
     }
+    struct user_ptr destination = user_ptr_from_word(destination_word);
 
     struct process_arguments arguments = {0};
     process_get_arguments(task->process, &arguments.argc, &arguments.argv);

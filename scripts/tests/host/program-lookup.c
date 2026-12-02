@@ -53,6 +53,8 @@ static struct process child;
 #define NAME_ADDRESS 0x1000u
 #define STACK_ADDRESS 0x2000u
 #define NODE_ADDRESS 0x3000u
+// The word at STACK_ADDRESS: the name's address for syscall 6, the first node's for 7.
+static uint32_t stack_word;
 static char user_name[RORTHOX_COMMAND_ARGUMENT_SIZE];
 static struct command_argument user_nodes[2];
 
@@ -104,27 +106,30 @@ struct task *task_current()
 
 int task_get_stack_item(struct task *task, int index, uint32_t *value)
 {
-    *value = NAME_ADDRESS;
-    return 0;
+    // Like the real one: item 0 is the word at the saved user esp.
+    if (index != 0)
+        return -EINVARG;
+    return task_copy_from_user(task, value, user_ptr_from_word(task->registers.esp), sizeof(*value));
 }
 
-int copy_string_from_task(struct task *task, void *virtual, void *phys, int max)
+int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max)
 {
-    if ((uintptr_t)virtual != NAME_ADDRESS)
+    if (address.addr != NAME_ADDRESS)
         return -EINVARG;
     // Like the real copy: a longer string is cut at max - 1 characters and terminated.
     int i = 0;
     for (; i < max - 1 && user_name[i]; i++)
-        ((char *)phys)[i] = user_name[i];
-    ((char *)phys)[i] = 0;
+        out[i] = user_name[i];
+    out[i] = 0;
     return 0;
 }
 
-int task_copy_from_user(struct task *task, void *destination, uint32_t source, uint32_t size)
+int task_copy_from_user(struct task *task, void *destination, struct user_ptr address, uint32_t size)
 {
+    uint32_t source = address.addr;
     if (source == STACK_ADDRESS && size == sizeof(uint32_t))
     {
-        *(uint32_t *)destination = NODE_ADDRESS;
+        *(uint32_t *)destination = stack_word;
         return 0;
     }
     if (source >= NODE_ADDRESS && source < NODE_ADDRESS + 2 && size == sizeof(struct command_argument))
@@ -138,7 +143,7 @@ int task_copy_from_user(struct task *task, void *destination, uint32_t source, u
     return -EINVARG;
 }
 
-int task_copy_to_user(struct task *task, uint32_t destination, const void *source, uint32_t size)
+int task_copy_to_user(struct task *task, struct user_ptr destination, const void *source, uint32_t size)
 {
     return -EINVARG;
 }
@@ -261,6 +266,7 @@ static void run(int number, const char *name, const int *answers, int answer_cou
     switched_before_start = 0;
     freed_before_start = 0;
     syscall_number = number;
+    stack_word = number == 6 ? NAME_ADDRESS : NODE_ADDRESS;
 
     int i = 0;
     for (; name[i] && i < (int)sizeof(user_name) - 1; i++)

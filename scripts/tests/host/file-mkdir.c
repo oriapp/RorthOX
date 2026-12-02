@@ -36,10 +36,10 @@ int task_get_stack_item(struct task *task, int index, uint32_t *value)
     *value = arg;
     return 0;
 }
-int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uint32_t max)
+int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t max)
 {
     copies++;
-    CHECK(task == &current && address == 0x1234 && max == 260);
+    CHECK(task == &current && address.addr == 0x1234 && max == 260);
     if (fail_copy) return -EINVARG;
     if (strlen(input) >= max) return -EINVARG;
     strncpy(out, input, max);

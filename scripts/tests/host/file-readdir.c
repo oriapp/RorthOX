@@ -132,8 +132,9 @@ int task_get_stack_item(struct task *task, int index, uint32_t *value)
     return 0;
 }
 
-int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uint32_t size)
+int task_copy_path_from_user(struct task *task, struct user_ptr from, char *out, uint32_t size)
 {
+    uint32_t address = from.addr;
     for (uint32_t i = 0; i < size; i++)
     {
         if (!user_ok(address + i, 1, 0)) return -EINVARG;
@@ -143,8 +144,9 @@ int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uin
     return -EINVARG;
 }
 
-int task_validate_user_span(struct task *task, uint32_t address, uint32_t size, int write)
+int task_validate_user_span(struct task *task, struct user_ptr span, uint32_t size, int write)
 {
+    uint32_t address = span.addr;
     validations++;
     if (validations == 1 && walks == 0 && address == operands[2] && size == DIRENT && write)
     {
@@ -153,8 +155,9 @@ int task_validate_user_span(struct task *task, uint32_t address, uint32_t size, 
     return user_ok(address, size, write) ? 0 : -EINVARG;
 }
 
-int task_copy_to_user(struct task *task, uint32_t destination, const void *source, uint32_t size)
+int task_copy_to_user(struct task *task, struct user_ptr to, const void *source, uint32_t size)
 {
+    uint32_t destination = to.addr;
     copies++;
     if (copy_out_fails || !user_ok(destination, size, 1)) return -EINVARG;
     memcpy(user(destination), (void *)source, size);

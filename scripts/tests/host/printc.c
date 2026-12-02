@@ -1,7 +1,7 @@
 /*
  * Host check for scripts/tests/printc.sh: the real printc syscall handler
  * (isr80h_command11_printc in kernel/isr80h/io.c), built with the host C compiler. The task's
- * stack items, copy_string_from_task() and the terminal are stubs that record what the handler
+ * stack items, task_copy_string_from_user() and the terminal are stubs that record what the handler
  * does.
  *
  * The user wrapper passes the message as stack item 0 and the colour as stack item 1, an
@@ -67,10 +67,10 @@ int task_get_stack_item(struct task *task, int index, uint32_t *value)
     return 0;
 }
 
-int copy_string_from_task(struct task *task, void *virtual, void *phys, int max)
+int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max)
 {
     copies++;
-    copy_source = (unsigned long)(uintptr_t)virtual;
+    copy_source = address.addr;
     if (copy_result < 0)
     {
         return copy_result;
@@ -78,10 +78,10 @@ int copy_string_from_task(struct task *task, void *virtual, void *phys, int max)
     if (max < (int)sizeof(MESSAGE))
     {
         // A copy into a buffer too small for the message (the old two-byte colour buffer).
-        ((char *)phys)[0] = 0;
+        out[0] = 0;
         return 0;
     }
-    strcpy(phys, MESSAGE);
+    strcpy(out, MESSAGE);
     return 0;
 }
 

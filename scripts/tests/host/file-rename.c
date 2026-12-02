@@ -40,8 +40,9 @@ int task_get_stack_item(struct task *task, int index, uint32_t *value)
     *value = index == 0 ? OLD_ADDRESS : NEW_ADDRESS;
     return 0;
 }
-int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uint32_t max)
+int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t max)
 {
+    uint32_t address = user.addr;
     CHECK(task == &current && (address == OLD_ADDRESS || address == NEW_ADDRESS) && max == 260);
     int which = address == NEW_ADDRESS;
     if (copies < 4) copy_order[copies] = which;

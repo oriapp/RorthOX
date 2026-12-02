@@ -145,12 +145,36 @@ void restore_general_purpose_registers(struct registers *regs);
 void user_registers();
 
 void task_current_save_state(struct interrupt_frame *frame);
+
+// An address in a program's memory. The kernel never dereferences it: it reaches the bytes only
+// through the checked copies below. A struct, so the compiler refuses to mix it up with a count
+// or a kernel pointer. It covers top-level syscall arguments; pointer fields inside copied ABI
+// structs (command_argument.next, process_arguments.argv) stay raw and are only zeroed, followed
+// through the copy functions, or written.
+// No arithmetic helper on purpose: a caller that steps through a user structure needs one that
+// refuses to wrap.
+struct user_ptr
+{
+    uint32_t addr;
+};
+_Static_assert(sizeof(struct user_ptr) == 4, "a user pointer is one stack word");
+// Takes a uint32_t so that passing a pointer is a compile error; a raw pointer field
+// is cast by its caller where it can be seen.
+static inline struct user_ptr user_ptr_from_word(uint32_t word)
+{
+    return (struct user_ptr){ word };
+}
+static inline int user_ptr_is_null(struct user_ptr p)
+{
+    return p.addr == 0;
+}
+
 // Checked copies require kernel CR3, IF=0 and a kernel-owned buffer.
-int task_copy_from_user(struct task *task, void *destination, uint32_t source, uint32_t size);
-int task_copy_to_user(struct task *task, uint32_t destination, const void *source, uint32_t size);
-int task_validate_user_span(struct task *task, uint32_t address, uint32_t size, int write);
-int task_copy_path_from_user(struct task *task, uint32_t address, char *out, uint32_t size);
-int copy_string_from_task(struct task *task, void *virtual, void *phys, int max);
+int task_copy_from_user(struct task *task, void *destination, struct user_ptr source, uint32_t size);
+int task_copy_to_user(struct task *task, struct user_ptr destination, const void *source, uint32_t size);
+int task_validate_user_span(struct task *task, struct user_ptr address, uint32_t size, int write);
+int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t size);
+int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max);
 int task_get_stack_item(struct task *task, int index, uint32_t *value);
 void *task_virtual_address_to_physical(struct task *task, void *virtual_address);
 

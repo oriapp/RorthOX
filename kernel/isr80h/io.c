@@ -14,9 +14,10 @@ void *isr80h_command1_print(struct interrupt_frame *frame)
     {
         return ERROR(res);
     }
+    struct user_ptr message = user_ptr_from_word(user_space_msg_buffer);
 
     char buf[1024]; // this is also the max
-    res = copy_string_from_task(task_current(), (void*)user_space_msg_buffer, buf, sizeof(buf));
+    res = task_copy_string_from_user(task_current(), message, buf, sizeof(buf));
     if (res < 0)
     {
         return ERROR(res);
@@ -46,9 +47,10 @@ void *isr80h_command11_printc(struct interrupt_frame *frame)
     {
         return ERROR(res);
     }
+    struct user_ptr message = user_ptr_from_word(user_space_msg_buffer);
 
     char buf[1024]; // this is also the max
-    res = copy_string_from_task(task_current(), (void*)user_space_msg_buffer, buf, sizeof(buf));
+    res = task_copy_string_from_user(task_current(), message, buf, sizeof(buf));
     if (res < 0)
     {
         return ERROR(res);
