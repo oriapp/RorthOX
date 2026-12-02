@@ -75,7 +75,9 @@
  *     Debug log: "# idlechild sleeping 1" before the sleep, then a result for it, one for the registers, the plan.
  *
  * libtest.elf clock
- *     The tick syscall (19), for scripts/tests/clock.sh. Every rorthox_get_ticks() call runs with
+ *     The tick syscall (19), for scripts/tests/clock.sh. Reports on the debug log (tap.h): one result
+ *     each for the three sleeps, the busy loop, the garbage esp loop and the registers, notes with
+ *     the garbage esp loop's rounds and limit, then the plan. Every rorthox_get_ticks() call runs with
  *     the register and stack markers of printc. Prints "\nlt-t: start <ticks>", then:
  *     "lt-t: sleeps ok" if each of three sleep(50) took at least 7 and at most 100 ticks by
  *     rorthox_get_ticks(); "lt-t: advanced 5 times" if a busy loop saw the value go up 5 times,
@@ -678,6 +680,7 @@ static int clock_ticks(void)
         }
     }
     print(ok ? "lt-t: sleeps ok\n" : "lt-t: FAIL sleeps\n");
+    tap_ok(ok, "three sleep(50) took the least ticks, and at most 100");
     failed |= !ok;
 
     // Busy loop: the value goes up as ticks are delivered, never down, never by much.
@@ -709,6 +712,7 @@ static int clock_ticks(void)
         ok = 0;
     }
     print(line);
+    tap_ok(ok, "the value went up 5 times, by 1..100 each");
     failed |= !ok;
 
     // A garbage esp: the handler reads nothing from the user stack. Repeated until at least 30
@@ -763,6 +767,10 @@ static int clock_ticks(void)
     print(line);
     ok &= passed >= 30;
     print(ok ? "lt-t: garbage esp ok\n" : "lt-t: FAIL garbage esp\n");
+    tap_note("garbage esp rounds", (int)rounds);
+    tap_note("garbage esp round limit", (int)limit);
+    tap_note("busy loop calls", (int)calls);
+    tap_ok(ok, "a garbage esp: a value between the calls around it, esp given back");
     failed |= !ok;
 
     if (registers_changed)
@@ -774,8 +782,9 @@ static int clock_ticks(void)
     {
         print("lt-t: ebx esi edi ebp esp and stack kept\n");
     }
+    tap_ok(!registers_changed, "ebx esi edi ebp esp and the stack word kept");
     print(failed ? "libtest clock: FAIL\n" : "libtest clock: done\n");
-    return failed;
+    return tap_done() | failed;
 }
 
 int main(int argc, char **argv)

@@ -12,7 +12,7 @@
 #    load window.
 # 2. QEMU: a copy of the image gets syscheck.elf and big.elf (blank.elf padded with zeroes to the
 #    limit + 1 bytes). syscheck starts big.elf with syscall 7 and must get -3 (-ENOMEM); nothing
-#    may start, the shell stays alone with the keyboard, and blank.elf still runs afterwards.
+#    may start (big.elf has no "# end" line), and blank.elf still runs afterwards.
 # bin/os.bin itself must not change.
 #
 # Env: HOST_CC=cc   HOST_ONLY=1 (host check only)
@@ -64,13 +64,12 @@ cp "$BLANK_ELF" "$OUT/big.elf"
 truncate -s "$((ELF_FILE_LIMIT_BYTES + 1))" "$OUT/big.elf"
 mcopy -o -i "$IMAGE" "$OUT/big.elf" ::big.elf
 rm -f "$OUT/big.elf"
-run_syscheck big.elf 'syscheck: result -3'
-# blank.elf prints its arguments: a line "big.elf" alone means big.elf ran.
-if grep -qx 'big.elf' "$OUT/session-big.elf/screen.txt" 2> /dev/null; then
-    echo "  FAIL big.elf did not start"
-    failures=$((failures + 1))
-else
-    echo "  ok   big.elf did not start"
-fi
+# Nothing starts: big.elf has no "# end" line (counted at the end, after the blank.elf run gave a wrongly
+# started child time to end), and syscheck.elf ended once.
+syscheck_boot
+syscheck_run big.elf 'big.elf -3' || true
+check_that "big.elf: status 0" test "${Q_STATUS:-}" = 0
+syscheck_finish
+check_that "big.elf did not start" test "$(log_count "$(syscheck_end_ere big.elf)")" = 0
 [ "$base_sum" = "$(sha256sum bin/os.bin)" ] || { echo 'FAIL shipped image changed'; failures=$((failures+1)); }
 finish elf-limit

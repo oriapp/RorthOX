@@ -670,7 +670,7 @@ waits for keys) and the program has written `# ready` and waits for a key, so no
 allocates. The release tests (and `elf-segments` and `shell-command`) count free heap blocks once the program's `# end` (if one ran) is on the log and the shell has printed
 its prompt. The exception tests wait for `# ready faulttest`, check the kernel's `# fault <vector>` line (the frame at the stub comes from the
 gdbstub) and run `blank.elf` from the same shell afterwards; `task-list`, `sleep`, `elf-segments`, `shell-command` and `program-lookup` read the programs' results
-and notes from the log (`program-lookup` takes the file a program ran from out of the kernel's `# end <path>` lines), and `sleep-idle` takes its looks at `# ready libtest` and the programs' `# ... sleeping` notes. The console tests
+and notes from the log (`program-lookup` takes the file a program ran from out of the kernel's `# end <path>` lines), and `sleep-idle` takes its looks at `# ready libtest` and the programs' `# ... sleeping` notes. The syscall tests (`user-pointers`, `command-arguments`, `program-arguments`, `raw-program`, `elf-limit`) run their `syscheck.elf` modes one after the other in one boot and count the program's `# end` lines (a refused list or file starts nothing, so there is none more); `syscall-path` and `clock` read their programs' results from the log too. The console tests
 read the screen with its colours (and the video memory after it) when the program has written `# ready` and waits
 for a key and the shell has printed its prompt and waits too (`wait_ready`), so no print or scroll is halfway done;
 while they type a line they wait until the row that shows it reads what it must. Some tests stop

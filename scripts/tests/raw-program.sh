@@ -25,19 +25,25 @@ base_sum=$(sha256sum bin/os.bin)
 IMAGE="$OUT/os.bin"
 cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
-# Tiny executable raw file: print its marker, then syscall exit; pad to exact window.
+# Tiny executable raw file: print its marker, then syscall exit; pad to exact window. It writes its own
+# result line to the debug log (syscall 26), which proves it ran.
 cat > "$OUT/raw.asm" <<'ASM'
 BITS 32
 %include "rorthox-config.inc"
 ORG PROGRAM_LOAD_ADDRESS
-push message
-mov eax, SYSCALL_PRINT
+push ok_line
+mov eax, SYSCALL_DEBUG_WRITE
+int SYSCALL_VECTOR
+add esp, 4
+push plan_line
+mov eax, SYSCALL_DEBUG_WRITE
 int SYSCALL_VECTOR
 add esp, 4
 mov eax, SYSCALL_EXIT
 int SYSCALL_VECTOR
 jmp $
-message: db 'raw: ran', 10, 0
+ok_line: db 'ok 1 the raw program ran', 0
+plan_line: db '1..1', 0
 ASM
 # Read the common load window, not a second independently configured limit.
 window=$(awk '/^#define RORTHOX_PROGRAM_VIRTUAL_ADDRESS /{a=$3} /^#define RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT /{b=$3} END{print a,b}' build/config/rorthox-config.h)
@@ -48,9 +54,21 @@ truncate -s "$((high-low))" "$OUT/full.bin"
 cp "$OUT/full.bin" "$OUT/big.bin"
 truncate -s "$((high-low+1))" "$OUT/big.bin"
 for f in empty big full; do mcopy -o -i "$IMAGE" "$OUT/$f.bin" "::$f.bin"; done
+syscheck_boot
+# empty and big raw files are refused with -EINVARG (-2) and never run; the full window runs.
 for f in ${RAW_CASES:-empty big full}; do
-    if [ "$f" = full ]; then expected='raw: ran'; else expected='syscheck: result -2'; fi
-    run_syscheck "$f.bin" "$expected"
+    if [ "$f" = full ]; then
+        syscheck_run "$f.bin" "$f.bin" 1 "$f.bin" || true
+    else
+        syscheck_run "$f.bin" "$f.bin -2" || true
+    fi
+    check_that "$f.bin: status 0" test "${Q_STATUS:-}" = 0
+done
+syscheck_finish
+# Counted at the end, after the blank.elf run gave a wrongly started program time to end.
+for f in ${RAW_CASES:-empty big full}; do
+    if [ "$f" = full ]; then want=1; else want=0; fi
+    check_that "$f.bin ran $want time(s)" test "$(log_count "$(syscheck_end_ere "$f.bin")")" = "$want"
 done
 [ "$base_sum" = "$(sha256sum bin/os.bin)" ] || { echo 'FAIL shipped image changed'; failures=$((failures+1)); }
 failures=$((failures+host_failed))

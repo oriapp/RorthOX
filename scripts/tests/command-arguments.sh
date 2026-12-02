@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Bounded, owned, readable syscall-7 nodes; rejected lists never publish a child.
+# Bounded, owned, readable syscall-7 nodes; rejected lists never publish a child (syscheck.elf ends once,
+# its refusals are TAP results; one that starts a child ends twice, and the child's results count).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . scripts/qemu-lib.sh
@@ -28,10 +29,14 @@ base_sum=$(sha256sum bin/os.bin)
 IMAGE="$OUT/os.bin"
 cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
+syscheck_boot
+# Lists that must be refused end once; the ones that fit start a child, so syscheck.elf ends twice.
 for mode in ${COMMAND_CASES:-self two bad badsp7 freeroot freenext freesp one mixed readnode max boundary}; do
-    case "$mode" in self|two|bad|badsp7|free*) expected='syscheck: PASS';; *) expected='syscheck: child PASS';; esac
-    run_syscheck "cmd$mode" "$expected"
+    case "$mode" in self|two|bad|badsp7|free*) ends=1;; *) ends=2;; esac
+    syscheck_run "cmd$mode" "cmd$mode" "$ends" || true
+    check_that "cmd$mode: status 0" test "${Q_STATUS:-}" = 0
 done
+syscheck_finish
 [ "$base_sum" = "$(sha256sum bin/os.bin)" ] || { echo 'FAIL shipped image changed'; failures=$((failures+1)); }
 failures=$((failures+host_failed))
 finish command-arguments

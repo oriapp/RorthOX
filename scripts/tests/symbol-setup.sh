@@ -6,8 +6,8 @@
 # misleading checks after it.
 # 1. With every i686-elf-* tool hidden from PATH: kernel_symbols_or_stop, guest_state_setup and
 #    heap_snapshot_setup each return 1, name the missing tool and write symbols.txt "missing".
-#    Three small callers written the way the tests call them (guest_state_setup at the top of a
-#    "set -e" script, heap_snapshot_setup with "|| exit 1", run_syscheck from lib/syscheck.sh) end
+#    Two small callers written the way the tests call them (guest_state_setup at the top of a
+#    "set -e" script, heap_snapshot_setup with "|| exit 1") end
 #    with a non-zero status, say why, and never start QEMU (QEMU is a stand-in that only records
 #    that it ran).
 # 2. With an i686-elf-ld that fails: the same, the error names the failed link.
@@ -78,14 +78,6 @@ heap_snapshot_setup "$OUT" || { echo "caller: setup failed" >&2; exit 1; }
 QEMU_FLAGS="$HEAP_QEMU_FLAGS" qemu_start bin/os.bin "$OUT/run"
 qemu_stop || true
 EOF
-cat > "$OUT/syscheck-caller.sh" << 'EOF'
-set -euo pipefail
-. ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/syscheck.sh
-OUT="$CALLER_OUT"
-IMAGE=bin/os.bin
-run_syscheck ptr 'syscheck: PASS'
-EOF
 
 # setup <case> <path> <function>: one setup function in a fresh shell; its status and output go to
 # $OUT/<case>/output.log, its symbols.txt next to it.
@@ -141,7 +133,7 @@ for f in kernel_symbols_or_stop kernel_link_or_stop guest_state_setup heap_snaps
     expect "$f: says i686-elf-ld is not in PATH" 'grep -qF "ERROR: i686-elf-ld not found in PATH" "$d/output.log"'
     expect "$f: symbols.txt says missing" 'grep -qx missing "$d/symbols.txt"'
 done
-for c in guest-state heap-snapshot syscheck; do
+for c in guest-state heap-snapshot; do
     caller "missing-$c-caller" "$NO_CROSS" "$c"
     stopped "missing-$c-caller" "$c caller" "ERROR: i686-elf-ld not found in PATH"
 done
@@ -164,7 +156,7 @@ for f in kernel_symbols_or_stop kernel_link_or_stop guest_state_setup heap_snaps
 done
 expect "kernel_symbols_or_stop: sets the symbols" 'grep -qx "blank=no" "$OUT/found-kernel_symbols_or_stop/output.log"'
 expect "no error from the setup" '! grep -q ERROR "$OUT"/found-*/output.log'
-for c in guest-state heap-snapshot syscheck; do
+for c in guest-state heap-snapshot; do
     caller "found-$c-caller" "$PATH" "$c"
     expect "$c caller: gets as far as starting QEMU" '[ -e "$OUT/qemu-ran" ] && grep -qx found "$OUT/runs/found-$c-caller/symbols.txt"'
 done

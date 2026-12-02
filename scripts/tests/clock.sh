@@ -16,7 +16,8 @@
 #    returns a value between the calls before and after it and gets its esp back,
 #    and the wrapper keeps ebx, esi, edi, ebp, esp and the stack word above its arguments.
 #    The garbage esp loop's round limit scales with the busy loop's calls (no fixed speed
-#    bound); the test prints both counts and their limits.
+#    bound); the program writes both counts and the limit as notes. It reports every result on the
+#    debug log (tap.h): the results and the plan must agree, and it must end with status 0.
 #    The shell then still runs blank.elf. bin/os.bin itself must not change.
 #
 # Env: HOST_CC=cc   BOOT_TIMEOUT=60   STEP_TIMEOUT=90
@@ -80,45 +81,22 @@ hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
 cp bin/os.bin "$OUT/clock.bin"
 mcopy -i "$OUT/clock.bin" "$PROGRAM" ::libtest.elf
 
-echo "clock: boot"
+echo "clock: run libtest.elf clock"
 qemu_start "$OUT/clock.bin" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "libtest.elf clock"
-    if wait_screen "libtest clock: " "$STEP_TIMEOUT" && wait_screen "Process was terminated" "$STEP_TIMEOUT"; then
-        type_line "blank.elf after"
-        # blank.elf prints its arguments one per line: wait for "after" as a whole line.
-        deadline=$((SECONDS + STEP_TIMEOUT))
-        until grep -qxF after "$Q_OUT/screen.txt" || ((SECONDS >= deadline)) || ! qemu_running; do
-            sleep 0.5
-            screen_snapshot
-        done
-    fi
+if wait_shell "$BOOT_TIMEOUT"; then
+    run_program "libtest.elf clock" "$STEP_TIMEOUT" || true
+    status="${Q_STATUS:-}"
+    tap_check "clock: sleeps, ticks, garbage esp and registers, as expected"
+    # How close the loops came to their limits on this accelerator, for the log.
+    grep -E '^# (garbage esp|busy loop)' "$Q_RUN_LOG" | sed 's/^/  /' || true
+    run_program "blank.elf" "$STEP_TIMEOUT" || true
 fi
-screen_snapshot
 qemu_stop || true
 [ "$hash_before" = "$(sha256sum bin/os.bin | cut -d' ' -f1)" ] && echo "unchanged" > "$OUT/image.txt" ||
     echo "changed" > "$OUT/image.txt"
 
-S="$OUT/screen.txt"
-# The shell's "> " can land in front of the line the program prints after a sleep: compare
-# the program's lines without it (each line still has to match exactly).
-sed 's/^> //' "$S" > "$OUT/lines.txt" 2> /dev/null || : > "$OUT/lines.txt"
-L="$OUT/lines.txt"
-# How close the loops came to their limits on this accelerator: the garbage esp loop's rounds for
-# 30 ticks against its limit, and the calls the busy loop needed against 2000000 (it reports only
-# its call count; its 5 ticks are checked by the "advanced 5 times" line below).
-awk '$1 == "lt-t:" && $2 == "garbage" && $4 == "rounds" && $6 == "limit" && $8 == "ticks" &&
-     $10 == "busy" && $11 == "calls" && NF == 12 {
-         printf "clock: garbage esp loop: %s ticks in %s rounds (limit %s), busy loop: %s calls (limit 2000000)\n",
-             $9, $5, $7, $12; found = 1; exit }
-     END { if (!found) print "clock: no garbage esp rounds line on the screen" }' "$L"
-check "no kernel panic (debugcon)"                        "$OUT/debugcon.log" "PANIC" absent
-check "three sleep(50) took 7..100 ticks each"            "$L" "lt-t: sleeps ok" line
-check "busy loop: the value went up 5 times, 1..100 each" "$L" "lt-t: advanced 5 times" line
-check "garbage esp: ticks returned, esp given back"       "$L" "lt-t: garbage esp ok" line
-check "registers and stack kept by the wrapper"           "$L" "lt-t: ebx esi edi ebp esp and stack kept" line
-check "the program finished"                              "$L" "libtest clock: done" line
-check "no FAIL line"                                      "$S" "FAIL" absent
-check "blank.elf started from the shell afterwards"       "$S" "after" line
+check "no kernel panic (debug log)"                       "$Q_LOG" "$Q_PANIC" absent
+check_that "libtest ended with status 0"                  test "${status:-}" = 0
+check_that "blank.elf started from the shell afterwards"  test "${Q_STATUS:-}" = 0
 check "bin/os.bin not changed by the test"                "$OUT/image.txt" "unchanged" line
 finish clock
