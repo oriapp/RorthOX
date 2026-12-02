@@ -1,6 +1,6 @@
 /*
  * Host check for scripts/tests/printc.sh: the real printc syscall handler
- * (isr80h_command11_printc in kernel/isr80h/io.c), built with the host C compiler. The task's
+ * (sys_printc in kernel/isr80h/io.c), built with the host C compiler. The task's
  * stack items, task_copy_string_from_user() and the terminal are stubs that record what the handler
  * does.
  *
@@ -18,8 +18,8 @@
  *  - getkey (syscall 2): every key value (bytes 0x01-0xff, the RORTHOX_KEY_* values, 0xffff, and
  *    0 for "no key") comes back whole and zero-extended, never through a char.
  *  - the cursor move (syscall 11): stack item 0 goes to terminal_move_cursor() as a signed int,
- *    exactly once, and its result comes back; when reading item 0 fails, that error comes back
- *    and the terminal is not called.
+ *    exactly once, and its result comes back; when reading item 0 fails, -EINVARG (the row's
+ *    bad-args value) comes back whatever the error, and the terminal is not called.
  *
  * Prints "printc host check: <failed> of <cases> cases failed".
  */
@@ -140,7 +140,7 @@ static int run(uint32_t colour, int copy_res)
     printc_colour = 0xdead;
     printc_text[0] = 0;
     other_output = 0;
-    return (int)(intptr_t)isr80h_command11_printc(0);
+    return (int)syscall_entry_printc();
 }
 
 static void result(int ok, const char *what, uint32_t colour, int res)
@@ -198,7 +198,7 @@ int main(void)
         next_key = key_values[i];
         pops = 0;
         other_output = 0;
-        uintptr_t eax = (uintptr_t)isr80h_command2_getkey(0);
+        uintptr_t eax = (uintptr_t)syscall_entry_getkey();
         result(eax == key_values[i] && pops == 1 && other_output == 0, "getkey value", key_values[i], (int)eax);
     }
     printf("getkey: every key value comes back whole\n");
@@ -219,9 +219,9 @@ int main(void)
         moves = 0;
         move_delta = 0x5a5a5a5a;
         other_output = 0;
-        res = (int)(intptr_t)isr80h_command_terminal_move_cursor(0);
+        res = (int)syscall_entry_terminal_move_cursor();
         if (move_cases[i].stack_error)
-            result(res == move_cases[i].stack_error && moves == 0 && other_output == 0, "cursor move, item 0 unreadable",
+            result(res == -EINVARG && moves == 0 && other_output == 0, "cursor move, item 0 unreadable",
                    move_cases[i].item, res);
         else
             result(res == move_cases[i].tty_result && moves == 1 && move_delta == (int)move_cases[i].item &&

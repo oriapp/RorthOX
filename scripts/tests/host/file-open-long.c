@@ -16,7 +16,7 @@
 #include "fat-image.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/fs.h"
+#include "isr80h/syscall.h"
 #include "fs/file.h"
 #include "disk/disk.h"
 #include "kernel.h"
@@ -78,7 +78,7 @@ static int call(const char *path, int mode)
     args[0] = 0x1234;
     args[1] = (uint32_t)mode;
     copies = opens = 0;
-    return ERROR_I(isr80h_command_open_long(0));
+    return ERROR_I(syscall_entry_open_long());
 }
 static int slots_free(void)
 {

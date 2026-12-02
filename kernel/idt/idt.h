@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 struct interrupt_frame;
-typedef void*(*ISR80H_COMMAND)(struct interrupt_frame *frame);
 // IRQ callbacks run with IF=0 and kernel addressing. frame->cs & 3 tells where the IRQ came
 // from: 3 = a user task, 0 = the idle loop in task_next (frame ends after flags).
 // From ring 0 a callback must return: it never frees a task or process and never switches
@@ -68,6 +67,5 @@ void pic_send_eoi(int interrupt);
 void enable_interrupts();
 void disable_interrupts();
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback);
-void isr80h_register_command(int command_id, ISR80H_COMMAND command);
 
 #endif // !IDT_H

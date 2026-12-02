@@ -5,7 +5,7 @@
 #
 # 1. Host check (scripts/tests/host/clock.c, ASan + UBSan): the real handler returns
 #    pit_get_ticks() unchanged for 0, 1, 0x7fffffff, 0x80000000, 0xfffffffe and 0xffffffff,
-#    reads the clock once, and makes no task lookup, no stack read and no frame access.
+#    reads the clock once, and makes no task lookup and no stack read.
 # 2. The stdlib wrapper in libtest.elf is exactly push %ebp; mov %esp,%ebp; mov $SYSCALL_GET_TICKS,%eax;
 #    int $0x80; pop %ebp; ret: eax is set right before the int and returned as the int left it
 #    (a high-bit value is not an error). Anything else, or a wrapper objdump can't read, fails.

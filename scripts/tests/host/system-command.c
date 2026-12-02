@@ -27,7 +27,7 @@
 #include "task/task.h"
 #include "task/process.h"
 #include "loader/formats/elfloader.h"
-#include "isr80h/process.h"
+#include "isr80h/syscall.h"
 
 #define MAX_FILE (64 * 1024)
 #define MAX_STEPS 64
@@ -238,7 +238,7 @@ static int syscall_case(int is_elf, int fault, int n)
     host_task_return_armed = 1;
     if (setjmp(host_task_return_jump) == 0)
     {
-        ret = isr80h_command7_invoke_system_command(0);
+        ret = (void *)syscall_entry_invoke_system_command();
     }
     else
     {

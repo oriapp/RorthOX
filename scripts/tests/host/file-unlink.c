@@ -10,7 +10,7 @@
 #include "fat-image.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/fs.h"
+#include "isr80h/syscall.h"
 #include "fs/file.h"
 #include "disk/disk.h"
 #include "kernel.h"
@@ -49,7 +49,7 @@ static int call(const char *path)
     input = path;
     arg = 0x1234;
     copies = 0;
-    return ERROR_I(isr80h_command_unlink(0));
+    return ERROR_I(syscall_entry_unlink());
 }
 
 // Geometry and raw lookups on a view (an array of sector pointers).

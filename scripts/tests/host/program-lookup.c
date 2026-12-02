@@ -34,7 +34,7 @@
 #include "status.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/process.h"
+#include "isr80h/syscall.h"
 
 #define MAX_DIRS 8
 #define MAX_ATTEMPTS 16
@@ -286,7 +286,7 @@ static void run(int number, const char *name, const int *answers, int answer_cou
     live_before = kalloc_live();
     result = (void *)1;
     if (setjmp(started_jump) == 0)
-        result = number == 6 ? isr80h_command6_process_load_start(0) : isr80h_command7_invoke_system_command(0);
+        result = number == 6 ? (void *)syscall_entry_process_load_start() : (void *)syscall_entry_invoke_system_command();
 }
 
 // The run made exactly these attempts, with no problem seen by the stand-ins.

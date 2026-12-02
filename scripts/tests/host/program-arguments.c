@@ -7,7 +7,7 @@
 #include "memory/memory.h"
 #include "memory/paging/paging.h"
 #include "task/process.h"
-#include "isr80h/process.h"
+#include "isr80h/syscall.h"
 #include "loader/formats/elfloader.h"
 extern int process_user_span(struct process *, uint32_t, int, uint32_t *) __attribute__((weak));
 extern int task_copy_to_user(struct task *, struct user_ptr, const void *, uint32_t) __attribute__((weak));
@@ -35,7 +35,7 @@ static int one(int mode)
     {
         unsigned char *outside = kzalloc(32); memset(outside, 0x5a, 32);
         operand[0] = (uint32_t)(unsigned long)(outside+3);
-        int rc = (int)(long)isr80h_command8_get_program_arguments(0);
+        int rc = (int)syscall_entry_get_program_arguments();
         int changed = 0; for (int i=0;i<32;i++) changed |= outside[i] != 0x5a;
         printf("unowned target: result=%d changed=%d\n",rc,changed);
         return rc != -EINVARG || changed;
@@ -118,7 +118,7 @@ static int one(int mode)
     int calls=kalloc_calls();
     extern int host_translate_calls;
     host_translate_calls=0;
-    int rc=(int)(long)isr80h_command8_get_program_arguments(0);
+    int rc=(int)syscall_entry_get_program_arguments();
     host_snapshot_take(&after,msg,sizeof(msg));
     int good=mode==2 || mode==6 || mode==10;
     unsigned char expected[sizeof(struct process_arguments)];

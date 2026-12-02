@@ -12,7 +12,6 @@
 #include "memory/memory.h"
 #include "keyboard/keyboard.h"
 #include "string/string.h"
-#include "isr80h/isr80h.h"
 #include "task/task.h"
 #include "task/process.h"
 #include "fs/file.h"
@@ -119,9 +118,6 @@ void kernel_main()
     // before the first task exists. Both boot paths come through here.
     fpu_init();
     
-    // Register the kernel commands
-    isr80h_register_commands();
-
     // Initialize all the system keyboards
     keyboard_init();
 

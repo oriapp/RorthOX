@@ -9,7 +9,7 @@
 #include "fat-image.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/fs.h"
+#include "isr80h/syscall.h"
 #include "fs/file.h"
 #include "disk/disk.h"
 #include "kernel.h"

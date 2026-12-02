@@ -4,9 +4,21 @@
 
 `include/rorthox/syscalls.tbl` defines the ABI numbers, profiles, failure values and
 signatures. `scripts/gen-syscalls.py` validates it and writes the C and NASM number
-headers used by the build. Number gaps and duplicates fail the build; old numbers
-are not reused. This follows the table-driven generation used by Linux
+headers used by the build, and the kernel's handler header. Number gaps and duplicates fail the build; old numbers
+are not reused. This follows the table-driven scheme used by Linux
 (`arch/x86/entry/syscalls/syscall_32.tbl`) and FreeBSD (`syscalls.master`).
+
+## Syscall handlers
+
+Each handler is written with a `SYSCALL_DEFINEn` macro (`kernel/isr80h/syscall.h`),
+for example `SYSCALL_DEFINE2(file_open, struct user_ptr, path, int, mode)`. The macro
+defines `sys_file_open(path, mode)` and the entry the dispatch table calls, which reads
+the arguments from the caller's stack and returns the row's failure value when it
+can't. The header gen-syscalls.py writes declares every handler from its table row, so a
+handler whose argument count or types differ from the table doesn't compile, and
+`kernel/isr80h/isr80h.c` builds the dispatch table from that header's list. A number
+past the table, or a row without a handler, returns 0. This is the scheme of Linux's
+`SYSCALL_DEFINEn` (`include/linux/syscalls.h`) and its table-built `sys_call_table`.
 
 ## Typed user pointers
 
@@ -16,9 +28,10 @@ reaches its bytes only through the checked copies in `kernel/task/task.c`
 (`task_copy_from_user`, `task_copy_to_user`, `task_validate_user_span`,
 `task_copy_path_from_user`, `task_copy_string_from_user`). Because it is a struct,
 the compiler refuses to dereference it, to pass it where a count or a kernel pointer
-is expected, or to swap the two pointer arguments of a copy. The handlers in
-`kernel/isr80h/` wrap the word they read from the user stack with `user_ptr_from_word()` right
-after reading it; it takes a `uint32_t`, so a pointer can't be passed by mistake.
+is expected, or to swap the two pointer arguments of a copy. A handler gets it as a
+typed argument: its `SYSCALL_DEFINEn` turns the stack word into a `struct user_ptr`
+before the handler runs (raw pointer fields use `user_ptr_from_word()`, which takes a
+`uint32_t`, so a pointer can't be passed by mistake).
 `.addr` is a public field, but only `kernel/task/task.c` and the one commented
 `process_free` call in `kernel/isr80h/heap.c` read it.
 

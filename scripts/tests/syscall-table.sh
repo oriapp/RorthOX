@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Validate the syscall table, its emitted ABI numbers and malformed-table refusal.
+# Validate the syscall table, its emitted ABI numbers and malformed-table refusal, and that a
+# handler must match its row.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh
@@ -7,14 +8,14 @@ OUT=${RORTHOX_TEST_ROOT:-build/tests}/syscall-table
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-run_generator() {
-    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/generated" > "$OUT/generator.log" 2>&1
+run_gen() {
+    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/headers" > "$OUT/gen.log" 2>&1
 }
-valid() { run_generator; }
+valid() { run_gen; }
 refused() {
     local rc=0
-    run_generator || rc=$?
-    [ "$rc" -eq 1 ] && grep -qE 'syscalls\.tbl:[0-9]+:' "$OUT/generator.log"
+    run_gen || rc=$?
+    [ "$rc" -eq 1 ] && grep -qE 'syscalls\.tbl:[0-9]+:' "$OUT/gen.log"
 }
 # A distinct tree copy exercises the real Makefile's dependency on the table.
 make_refused() {
@@ -28,7 +29,7 @@ make_refused() {
     grep -q 'syscalls.tbl:' "$OUT/make.log" &&
         [ ! -e "$OUT/copy/build/config/rorthox-config.h" ]
 }
-# Replace one complete row in an isolated table; check the generator, not its diagnostic wording.
+# Replace one complete row in an isolated table; check gen-syscalls.py, not its diagnostic wording.
 mutate() {
     local case_name="$1"
     python3 - "$case_name" "$OUT/table.tbl" <<'PY'
@@ -88,7 +89,7 @@ PY
 }
 
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
-check_that 'valid table generates both number headers' valid
+check_that 'valid table writes both number headers' valid
 cat > "$OUT/oracle.py" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -138,20 +139,41 @@ for ext, directive in (('h', '#define'), ('inc', '%define')):
     assert entries[-1] == [directive, 'SYSCALL_COUNT', str(len(expected))]
     assert pinned <= {(row[1], row[2]) for row in entries[:-1]}
 PY
-check_that 'C and NASM emit each pinned number and the count' python3 "$OUT/oracle.py" "$OUT/generated"
-cp "$OUT/generated/rorthox-syscalls.h" "$OUT/expected.h"
-cp "$OUT/generated/rorthox-syscalls.inc" "$OUT/expected.inc"
+check_that 'C and NASM emit each pinned number and the count' python3 "$OUT/oracle.py" "$OUT/headers"
+cp "$OUT/headers/rorthox-syscalls.h" "$OUT/expected.h"
+cp "$OUT/headers/rorthox-syscalls.inc" "$OUT/expected.inc"
 mutate reorder
-check_that 'row order does not change generated numbers' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" && cmp "$1/expected.h" "$1/generated/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/generated/rorthox-syscalls.inc"' _ "$OUT"
+check_that 'row order does not change the emitted numbers' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && cmp "$1/expected.h" "$1/headers/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/headers/rorthox-syscalls.inc"' _ "$OUT"
 mutate swap-numbers
-check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" && ! python3 "$1/oracle.py" "$1/generated" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
+check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && ! python3 "$1/oracle.py" "$1/headers" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
 printf '28  future_call  none -EINVARG - int (void)\n    appended entry\n' >> "$OUT/table.tbl"
-check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" && python3 "$1/oracle.py" "$1/generated" "$1/table.tbl"' _ "$OUT"
-check_that 'an unused profile selector is refused' bash -c '! python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/generated" --profiles all > "$1/profiles.log" 2>&1' _ "$OUT"
+check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
+check_that 'an unused profile selector is refused' bash -c '! python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all > "$1/profiles.log" 2>&1' _ "$OUT"
 for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args six-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
     mutate "$case_name"
     check_that "invalid table refused: $case_name" refused
 done
 check_that 'a duplicated table row stops make before writing the header' make_refused
+
+# A handler is written against the kernel header gen-syscalls.py writes from the table: a
+# SYSCALL_DEFINEn whose argument count or one of whose types differs from its row must not compile.
+# The probe row belongs to this test, so changes to real rows don't touch it.
+cp include/rorthox/syscalls.tbl "$OUT/probe.tbl"
+probe_nr=$(awk '/^[0-9]/ { n = $1 } END { print n + 1 }' "$OUT/probe.tbl")
+printf '%s  probe_call  all -EINVARG - int (int fd, void __user *buffer, unsigned int count)\n    test row\n' \
+    "$probe_nr" >> "$OUT/probe.tbl"
+python3 scripts/gen-syscalls.py --table "$OUT/probe.tbl" --out "$OUT/kernel" > "$OUT/kernel.log" 2>&1
+handler_compiles() {
+    printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/handler.c"
+    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/kernel" -I build/config -I kernel \
+        -c "$OUT/handler.c" -o "$OUT/handler.o" > "$OUT/handler.log" 2>&1
+}
+handler_refused() { ! handler_compiles "$1"; }
+check_that 'a handler that matches its row compiles' handler_compiles \
+    'SYSCALL_DEFINE3(probe_call, int, fd, struct user_ptr, buffer, unsigned int, count) { return 0; }'
+check_that 'a handler with one argument fewer than its row is refused' handler_refused \
+    'SYSCALL_DEFINE2(probe_call, int, fd, struct user_ptr, buffer) { return 0; }'
+check_that 'a handler that takes a user pointer as a plain word is refused' handler_refused \
+    'SYSCALL_DEFINE3(probe_call, int, fd, uint32_t, buffer, unsigned int, count) { return 0; }'
 tap_end syscall-table

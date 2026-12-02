@@ -48,7 +48,7 @@
 #include "fs/file.h"
 #include "string/string.h"
 #include "task/task.h"
-#include "isr80h/fs.h"
+#include "isr80h/syscall.h"
 #include "disk/disk.h"
 #include "fat-image.h"
 #include "../../../include/rorthox/file.h"
@@ -210,7 +210,7 @@ static int call(uint32_t path, uint32_t cursor, uint32_t out)
     walks = validations = validated_whole_first = copies = 0;
     memcpy(before, umem, sizeof(umem));
     dirty_stack();
-    int res = ERROR_I(isr80h_command_readdir(0));
+    int res = ERROR_I(syscall_entry_readdir());
     changed = memcmp(before, umem, sizeof(umem)) != 0;
     return res;
 }

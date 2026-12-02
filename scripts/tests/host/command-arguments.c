@@ -88,7 +88,7 @@ static int command_case(int mode)
     host_snapshot_take(&before,message,sizeof(message));
     void *volatile rc=0;volatile int started=0;host_task_return_armed=1;
     if(!setjmp(host_task_return_jump))
-        rc=mode>=16 && mode<=18?(void *)(long)process_inject_arguments(caller,list):isr80h_command7_invoke_system_command(0);
+        rc=mode>=16 && mode<=18?(void *)(long)process_inject_arguments(caller,list):(void *)syscall_entry_invoke_system_command();
     else started=1;
     host_task_return_armed=0;
     int bad=0;

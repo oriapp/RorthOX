@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the syscall ABI table and write the C and NASM number headers."""
+"""Validate the syscall ABI table and write the C and NASM number headers and the kernel's handler header."""
 import argparse
 import pathlib
 import re
@@ -26,8 +26,9 @@ def signature(text, line):
     if result not in RESULT:
         fail(line, f'type {result} is not one 32-bit word')
     if raw.strip() == 'void':
-        return
+        return []
     args = raw.split(',')
+    params = []
     if len(args) > 5:
         fail(line, 'at most five arguments are supported')
     names = set()
@@ -52,6 +53,8 @@ def signature(text, line):
             fail(line, '__user on a scalar argument')
         if type_name not in SCALAR and not POINTER.fullmatch(type_name):
             fail(line, f'type {type_name} is not one 32-bit word')
+        params.append((type_name, name))
+    return params
 
 
 def parse(table):
@@ -93,8 +96,8 @@ def parse(table):
             fail(line, f'unknown profile {profile}')
         if bad not in ('-EINVARG', '0'):
             fail(line, f'invalid bad-args {bad}')
-        signature(sig, line)
-        rows.append((nr, name, line))
+        params = signature(sig, line)
+        rows.append((nr, name, line, profile, bad, params))
         description_allowed = True
     if not rows:
         fail(1, 'empty table')
@@ -102,6 +105,39 @@ def parse(table):
         if nr not in numbers:
             fail(rows[-1][2], f'missing syscall number {nr}')
     return sorted(rows)
+
+
+def kernel_header(rows):
+    """The kernel's view: the handler list, argument counts, bad-args values and prototypes."""
+    # Rows with profile none have no handler: their slots stay empty.
+    built = [row for row in rows if row[3] != 'none']
+    lines = [
+        '// Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
+        '// Included by kernel/isr80h/syscall.h, which defines the types used here.',
+        '#ifndef RORTHOX_SYSCALL_KERNEL_H',
+        '#define RORTHOX_SYSCALL_KERNEL_H',
+        '',
+        '#define SYSCALL_LIST(X) \\',
+    ]
+    lines += [f'    X({nr}, {name}) \\' for nr, name, *_ in built]
+    for nr, name, _, _, bad, params in built:
+        # A user pointer reaches the kernel as struct user_ptr; scalars keep their table type.
+        args = ', '.join(('struct user_ptr' if '__user' in kind else kind) + ' ' + arg
+                         for kind, arg in params) or 'void'
+        lines += [
+            '',
+            f'#define SYSCALL_NARGS_{name} {len(params)}',
+            f'#define SYSCALL_BAD_ARGS_{name} ({bad})',
+            f'intptr_t sys_{name}({args});',
+            f'intptr_t syscall_entry_{name}(void);',
+        ]
+    lines += [
+        '',
+        'extern const char *const syscall_names[SYSCALL_COUNT];',
+        '',
+        '#endif',
+    ]
+    return '\n'.join(lines) + '\n'
 
 
 def write_if_changed(path, content):
@@ -130,9 +166,10 @@ def main():
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
     for ext, prefix in (('h', '#define'), ('inc', '%define')):
-        lines = [f'{prefix} SYSCALL_{name.upper()} {nr}' for nr, name, _ in rows]
+        lines = [f'{prefix} SYSCALL_{name.upper()} {nr}' for nr, name, *_ in rows]
         lines.append(f'{prefix} SYSCALL_COUNT {len(rows)}')
         write_if_changed(args.out / f'rorthox-syscalls.{ext}', '\n'.join(lines) + '\n')
+    write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows))
     return 0
 
 

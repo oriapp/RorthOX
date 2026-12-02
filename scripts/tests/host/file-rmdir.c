@@ -10,7 +10,7 @@
 #include "fat-image.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/fs.h"
+#include "isr80h/syscall.h"
 #include "fs/file.h"
 #include "disk/disk.h"
 #include "kernel.h"
@@ -49,13 +49,13 @@ static int call(const char *path)
     input = path;
     arg = 0x1234;
     copies = 0;
-    return ERROR_I(isr80h_command_rmdir(0));
+    return ERROR_I(syscall_entry_rmdir());
 }
 static int call_mkdir(const char *path)
 {
     input = path;
     arg = 0x1234;
-    return ERROR_I(isr80h_command_mkdir(0));
+    return ERROR_I(syscall_entry_mkdir());
 }
 
 static int ss, spc, res_, spf, roots, root_off, data_off, total_clusters;

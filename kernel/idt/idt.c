@@ -9,6 +9,7 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
 #include "string/string.h"
+#include "isr80h/isr80h.h"
 
 struct idt_desc idt_descriptors[RORTHOX_TOTAL_INTERRUPTS];
 struct idtr_desc idtr_descriptor;
@@ -18,8 +19,6 @@ _Static_assert(RORTHOX_TOTAL_INTERRUPTS == 256, "x86 has 256 interrupt vectors")
 extern void *interrupt_pointer_table[RORTHOX_TOTAL_INTERRUPTS];
 
 static INTERRUPT_CALLBACK_FUNCTION interrupt_callbacks[RORTHOX_TOTAL_INTERRUPTS];
-
-static ISR80H_COMMAND isr80h_commands[RORTHOX_MAX_ISR80H_COMMANDS];
 
 extern void idt_load(struct idtr_desc *ptr);
 extern void int21h();
@@ -209,48 +208,12 @@ int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION i
     return 0;
 }
 
-void isr80h_register_command(int command_id, ISR80H_COMMAND command)
-{
-    if (command_id < 0 || command_id >= RORTHOX_MAX_ISR80H_COMMANDS)
-    {
-       PANIC("The command is out of bounds\n", __FILE__, __LINE__); 
-    }
-
-    if (isr80h_commands[command_id])
-    {
-        PANIC("You are attempting to overwrite an existing command\n", __FILE__, __LINE__);
-    }
-
-    isr80h_commands[command_id] = command;
-}
-
-void *isr80h_handle_command(int command, struct interrupt_frame *frame)
-{
-    void *result = 0;
-
-    if(command < 0 || command >= RORTHOX_MAX_ISR80H_COMMANDS)
-    {
-        // invalid command
-        return 0;
-    }
-
-    ISR80H_COMMAND command_func = isr80h_commands[command];
-    if (!command_func)
-    {
-        // Command does not exist
-        return 0;
-    }
-
-    result = command_func(frame);
-    return result;
-}
-
 void *isr80h_handler(int command, struct interrupt_frame *frame)
 {
     void *res = 0;
     kernel_page();
     task_current_save_state(frame); // save the registers from this frame into the task
-    res = isr80h_handle_command(command, frame);
+    res = (void*)syscall_dispatch(command);
     task_page();
     return res;
 }

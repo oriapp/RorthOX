@@ -1,4 +1,4 @@
-#include "file.h"
+#include "syscall.h"
 #include "kernel.h"
 #include "fs/file.h"
 #include "task/task.h"
@@ -14,42 +14,33 @@ _Static_assert(RORTHOX_SEEK_SET == SEEK_SET && RORTHOX_SEEK_CUR == SEEK_CUR &&
     RORTHOX_SEEK_END == SEEK_END, "seek origins must match the public interface");
 _Static_assert(RORTHOX_FILE_STAT_READ_ONLY == FILE_STAT_READ_ONLY, "file stat flags must match");
 
-void *isr80h_command_file_open(struct interrupt_frame *frame)
+SYSCALL_DEFINE2(file_open, struct user_ptr, path_address, int, mode)
 {
     struct task *task = task_current();
-    uint32_t path_word = 0;
-    uint32_t mode = 0;
-    if (task_get_stack_item(task, 0, &path_word) < 0 ||
-        task_get_stack_item(task, 1, &mode) < 0 || mode > RORTHOX_FILE_APPEND)
+    // Unsigned, as the mode always was: a negative mode is refused here, before any handle search.
+    if ((uint32_t)mode > RORTHOX_FILE_APPEND)
     {
-        return ERROR(-EINVARG);
+        return -EINVARG;
     }
-    struct user_ptr path_address = user_ptr_from_word(path_word);
 
     char path[RORTHOX_MAX_PATH];
     int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {
-        return ERROR(res);
+        return res;
     }
-    return ERROR(process_open_file(task->process, path, mode));
+    return process_open_file(task->process, path, mode);
 }
 
 // IF=0 and kernel CR3 keep the checked user span stable through the transfer.
-static int isr80h_file_transfer(int write)
+static int isr80h_file_transfer(int write, int handle, struct user_ptr address, unsigned int count)
 {
     struct task *task = task_current();
-    uint32_t handle = 0;
-    uint32_t address_word = 0;
-    uint32_t count = 0;
-    if (task_get_stack_item(task, 0, &handle) < 0 ||
-        task_get_stack_item(task, 1, &address_word) < 0 ||
-        task_get_stack_item(task, 2, &count) < 0 || count > INT32_MAX)
+    if (count > INT32_MAX)
     {
         return -EINVARG;
     }
-    struct user_ptr address = user_ptr_from_word(address_word);
-    int fd = process_file_descriptor(task->process, (int)handle);
+    int fd = process_file_descriptor(task->process, handle);
     if (fd < 0)
     {
         return fd;
@@ -97,76 +88,54 @@ static int isr80h_file_transfer(int write)
     return res;
 }
 
-void *isr80h_command_file_read(struct interrupt_frame *frame)
+SYSCALL_DEFINE3(file_read, int, fd, struct user_ptr, buffer, unsigned int, count)
 {
-    return ERROR(isr80h_file_transfer(0));
+    return isr80h_file_transfer(0, fd, buffer, count);
 }
 
-void *isr80h_command_file_write(struct interrupt_frame *frame)
+SYSCALL_DEFINE3(file_write, int, fd, struct user_ptr, buffer, unsigned int, count)
 {
-    return ERROR(isr80h_file_transfer(1));
+    return isr80h_file_transfer(1, fd, buffer, count);
 }
 
-void *isr80h_command_file_seek(struct interrupt_frame *frame)
+SYSCALL_DEFINE3(file_seek, int, handle, int, offset, int, whence)
 {
     struct task *task = task_current();
-    uint32_t handle = 0;
-    uint32_t offset = 0;
-    uint32_t whence = 0;
-    if (task_get_stack_item(task, 0, &handle) < 0 ||
-        task_get_stack_item(task, 1, &offset) < 0 ||
-        task_get_stack_item(task, 2, &whence) < 0)
-    {
-        return ERROR(-EINVARG);
-    }
-    int fd = process_file_descriptor(task->process, (int)handle);
+    int fd = process_file_descriptor(task->process, handle);
     if (fd < 0)
     {
-        return ERROR(fd);
+        return fd;
     }
-    return ERROR(file_seek(fd, (int)offset, whence));
+    return file_seek(fd, offset, whence);
 }
 
-void *isr80h_command_file_stat(struct interrupt_frame *frame)
+SYSCALL_DEFINE2(file_stat, int, handle, struct user_ptr, address)
 {
     struct task *task = task_current();
-    uint32_t handle = 0;
-    uint32_t address_word = 0;
-    if (task_get_stack_item(task, 0, &handle) < 0 ||
-        task_get_stack_item(task, 1, &address_word) < 0)
-    {
-        return ERROR(-EINVARG);
-    }
-    struct user_ptr address = user_ptr_from_word(address_word);
-    int fd = process_file_descriptor(task->process, (int)handle);
+    int fd = process_file_descriptor(task->process, handle);
     if (fd < 0)
     {
-        return ERROR(fd);
+        return fd;
     }
     struct rorthox_file_stat out;
     int res = task_validate_user_span(task, address, sizeof(out), 1);
     if (res < 0)
     {
-        return ERROR(res);
+        return res;
     }
     struct file_stat stat;
     res = fstat(fd, &stat);
     if (res < 0)
     {
-        return ERROR(res);
+        return res;
     }
     out.flags = stat.flags;
     out.filesize = stat.filesize;
-    return ERROR(task_copy_to_user(task, address, &out, sizeof(out)));
+    return task_copy_to_user(task, address, &out, sizeof(out));
 }
 
-void *isr80h_command_file_close(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(file_close, int, handle)
 {
     struct task *task = task_current();
-    uint32_t handle = 0;
-    if (task_get_stack_item(task, 0, &handle) < 0)
-    {
-        return ERROR(-EINVARG);
-    }
-    return ERROR(process_close_file(task->process, (int)handle));
+    return process_close_file(task->process, handle);
 }

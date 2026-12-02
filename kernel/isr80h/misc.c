@@ -1,4 +1,4 @@
-#include "misc.h"
+#include "syscall.h"
 #include "idt/idt.h"
 #include "task/task.h"
 #include "task/process.h"
@@ -8,26 +8,15 @@
 #include "include/kernel/tty.h"
 #include "include/kernel/time/pit.h"
 
-void *isr80h_command0_sum(struct interrupt_frame *frame)
+SYSCALL_DEFINE2(sum, int, a, int, b)
 {
-    uint32_t v1 = 0;
-    uint32_t v2 = 0;
-    int res = task_get_stack_item(task_current(), 0, &v1);
-    if (res == 0)
-    {
-        res = task_get_stack_item(task_current(), 1, &v2);
-    }
-    if (res < 0)
-    {
-        return ERROR(res);
-    }
-
-    return (void*)(v1 + v2);
+    // A 32-bit add that wraps, as it always did
+    return (int32_t)((uint32_t)a + (uint32_t)b);
 }
 
-void *isr80h_command19_get_ticks(struct interrupt_frame *frame)
+SYSCALL_DEFINE0(get_ticks)
 {
-    return (void*)pit_get_ticks();
+    return pit_get_ticks();
 }
 
 // The kernel's own debug log lines. A program can't write lines that start like these. (Its
@@ -36,22 +25,14 @@ static const char *debug_kernel_prefixes[] = { "# end ", "# fault ", "# debug-ex
 
 // Stack item 0: a line of at most 255 printable ASCII characters (0x20..0x7E), without the
 // newline. It goes to the debug log whole, with a newline, or not at all.
-void *isr80h_command_debug_write(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(debug_write, struct user_ptr, line_address)
 {
-    uint32_t user_line = 0;
-    int res = task_get_stack_item(task_current(), 0, &user_line);
-    if (res < 0)
-    {
-        return ERROR(res);
-    }
-    struct user_ptr line_address = user_ptr_from_word(user_line);
-
     // A line that doesn't fit with its NUL is refused, not cut.
     char line[256];
-    res = task_copy_path_from_user(task_current(), line_address, line, sizeof(line));
+    int res = task_copy_path_from_user(task_current(), line_address, line, sizeof(line));
     if (res < 0)
     {
-        return ERROR(res);
+        return res;
     }
 
     for (int i = 0; line[i]; i++)
@@ -59,7 +40,7 @@ void *isr80h_command_debug_write(struct interrupt_frame *frame)
         unsigned char c = line[i];
         if (c < 0x20 || c > 0x7e)
         {
-            return ERROR(-EINVARG);
+            return -EINVARG;
         }
     }
 
@@ -67,7 +48,7 @@ void *isr80h_command_debug_write(struct interrupt_frame *frame)
     {
         if (strncmp(line, debug_kernel_prefixes[i], strlen(debug_kernel_prefixes[i])) == 0)
         {
-            return ERROR(-EINVARG);
+            return -EINVARG;
         }
     }
 
@@ -79,23 +60,17 @@ void *isr80h_command_debug_write(struct interrupt_frame *frame)
 // Stack item 0: an exit code, 0..127 (QEMU exits with (code << 1) | 1, and an exit status has
 // 8 bits). Logs "# debug-exit <code> <path>" first, so the harness can tell this exit from
 // QEMU's own error exit. If it returns at all there is no exit device: -EIO.
-void *isr80h_command_debug_exit(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(debug_exit, int, code)
 {
     struct task *task = task_current();
-    uint32_t code = 0;
-    int res = task_get_stack_item(task, 0, &code);
-    if (res < 0)
+    // Check the whole 32-bit value, unsigned: 256 must not pass as 0, nor -1 as anything.
+    if ((uint32_t)code > 127)
     {
-        return ERROR(res);
-    }
-    // Check the whole 32-bit value: 256 must not pass as 0.
-    if (code > 127)
-    {
-        return ERROR(-EINVARG);
+        return -EINVARG;
     }
     if (!RORTHOX_DEBUG_EXIT_PORT || !task->process)
     {
-        return ERROR(-EIO);
+        return -EIO;
     }
 
     dbg_puts("# debug-exit ");
@@ -104,5 +79,5 @@ void *isr80h_command_debug_exit(struct interrupt_frame *frame)
     dbg_puts_printable(task->process->filename);
     dbg_puts("\n");
     dbg_exit(code);
-    return ERROR(-EIO);
+    return -EIO;
 }

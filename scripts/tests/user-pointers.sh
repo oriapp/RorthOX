@@ -3,7 +3,8 @@
 # their stack arguments through a checked copy, and 1 (print), 6 (load), 10 (printc) and 26 (debug
 # write) their string too: a stack pointer into a freed page, or a freed, unowned or
 # unterminated-at-the-end string pointer gives an error to the program instead of a kernel page fault
-# (a halt) or a read past the program's memory. syscheck.elf ptr reports every call as a TAP result.
+# (a halt) or a read past the program's memory. Numbers past the syscall table (SYSCALL_COUNT, 0x3ff,
+# and the negative 0x80000000 and 0xffffffff) return 0. syscheck.elf ptr reports every call as a TAP result.
 # A longer string than print's 1024-byte buffer is cut after 1023 bytes, also when it crosses a page
 # edge: that is on the screen only, so the screen is read at the program's "# ready syscheck" marker,
 # once, for the one fact.

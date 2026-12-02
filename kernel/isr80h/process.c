@@ -1,6 +1,6 @@
 #include "kernel.h"
 #include <stdint.h>
-#include "process.h"
+#include "syscall.h"
 #include "task/task.h"
 #include "task/process.h"
 #include "status.h"
@@ -48,17 +48,10 @@ static int isr80h_load_program(const char *name, struct process **process, struc
     return -EIO;
 }
 
-void *isr80h_command6_process_load_start(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(process_load_start, struct user_ptr, filename_address)
 {
-    uint32_t filename_user_ptr = 0;
     char filename[RORTHOX_MAX_PATH];
-    int res = task_get_stack_item(task_current(), 0, &filename_user_ptr);
-    if (res < 0)
-    {
-        goto out;
-    }
-    struct user_ptr filename_address = user_ptr_from_word(filename_user_ptr);
-    res = task_copy_string_from_user(task_current(), filename_address, filename, sizeof(filename));
+    int res = task_copy_string_from_user(task_current(), filename_address, filename, sizeof(filename));
     if (res < 0)
     {
         goto out;
@@ -66,7 +59,7 @@ void *isr80h_command6_process_load_start(struct interrupt_frame *frame)
 
     if (3 + strnlen(filename, sizeof(filename)) + 1 > RORTHOX_MAX_PATH)
     {
-        return ERROR(-EINVARG);
+        return -EINVARG;
     }
 
     struct process *process = 0;
@@ -137,36 +130,29 @@ out:
     return ERROR(res);
 }
 
-void *isr80h_command7_invoke_system_command(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
 {
     struct task *task = task_current();
-    uint32_t root = 0;
-    int res = task_get_stack_item(task, 0, &root);
-    if (res < 0)
-    {
-        return ERROR(res);
-    }
-
-    struct command_argument *arguments = isr80h_copy_command_arguments(task, user_ptr_from_word(root));
+    struct command_argument *arguments = isr80h_copy_command_arguments(task, root);
     if (ISERR(arguments))
     {
-        return arguments;
+        return ERROR_I(arguments);
     }
 
     const char *program_name = arguments->argument;
     if (!program_name[0] || 3 + strnlen(program_name, sizeof(arguments->argument)) + 1 > RORTHOX_MAX_PATH)
     {
         kfree(arguments);
-        return ERROR(-EINVARG);
+        return -EINVARG;
     }
 
     struct process *process = 0;
-    res = isr80h_load_program(program_name, &process, arguments);
+    int res = isr80h_load_program(program_name, &process, arguments);
     // task_return does not return through this stack, so release the snapshot first.
     kfree(arguments);
     if (res < 0)
     {
-        return ERROR(res);
+        return res;
     }
 
     process_switch(process);
@@ -176,29 +162,21 @@ void *isr80h_command7_invoke_system_command(struct interrupt_frame *frame)
     return 0;
 }
 
-void *isr80h_command8_get_program_arguments(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(get_program_arguments, struct user_ptr, destination)
 {
     struct task *task = task_current();
-    uint32_t destination_word = 0;
-    int res = task_get_stack_item(task, 0, &destination_word);
-    if (res < 0)
-    {
-        return ERROR(res);
-    }
-    struct user_ptr destination = user_ptr_from_word(destination_word);
-
     struct process_arguments arguments = {0};
     process_get_arguments(task->process, &arguments.argc, &arguments.argv);
-    res = task_copy_to_user(task, destination, &arguments, sizeof(arguments));
+    int res = task_copy_to_user(task, destination, &arguments, sizeof(arguments));
     if (res < 0)
     {
-        return ERROR(res);
+        return res;
     }
 
     return 0;
 }
 
-void *isr80h_command9_exit(struct interrupt_frame *frame)
+SYSCALL_DEFINE0(exit)
 {
     // Like the fault path: only end a process that still owns this task and its slot.
     struct task *task = task_current();
@@ -222,18 +200,12 @@ void *isr80h_command9_exit(struct interrupt_frame *frame)
 // Stack item 0: milliseconds, 0..INT32_MAX. 0 returns 0 at once; a negative value gives
 // -EINVARG. Otherwise the caller sleeps for at least that long (pit_ms_to_ticks) while other
 // tasks run, and gets 0.
-void *isr80h_command_sleep(struct interrupt_frame *frame)
+SYSCALL_DEFINE1(sleep, int, milliseconds)
 {
     struct task *task = task_current();
-    uint32_t milliseconds = 0;
-    int res = task_get_stack_item(task, 0, &milliseconds);
-    if (res < 0)
+    if (milliseconds < 0)
     {
-        return ERROR(res);
-    }
-    if (milliseconds > INT32_MAX)
-    {
-        return ERROR(-EINVARG);
+        return -EINVARG;
     }
     if (milliseconds == 0)
     {

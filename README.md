@@ -105,7 +105,7 @@ The default path is my own boot sector:
 4. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
 5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, kernel heap, filesystems, disk, IDT, PIT, TSS and
-   paging, checks the CPU and sets up the FPU (`fpu_init`), registers the syscalls and the keyboard, loads
+   paging, checks the CPU and sets up the FPU (`fpu_init`), registers the keyboard, loads
    `0:/shell.elf` and drops into ring 3 with `iret`.
 
 Interrupts stay off while the kernel runs. They are on only in user mode (`task_return` sets EFLAGS.IF), so every

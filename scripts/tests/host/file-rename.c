@@ -13,7 +13,7 @@
 #include "fat-image.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/fs.h"
+#include "isr80h/syscall.h"
 #include "fs/file.h"
 #include "disk/disk.h"
 #include "kernel.h"
@@ -57,7 +57,7 @@ static int call(const char *from, const char *to)
     input[0] = from;
     input[1] = to;
     copies = 0;
-    return ERROR_I(isr80h_command_rename(0));
+    return ERROR_I(syscall_entry_rename());
 }
 
 static int ss, spc, res_, spf, roots, root_off, data_off;

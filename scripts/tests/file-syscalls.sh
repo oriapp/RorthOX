@@ -14,7 +14,7 @@
 # Boot 1 runs filetest.elf write (create, >4 KiB in short writes, append after a seek, stat,
 # seeks, read back, truncate, copy BLANK.ELF to COPY.ELF, create in SUB), then copy.elf from the
 # shell (the loader finds and runs the new file), errors (bad handles, paths, pointers and stack
-# operands, wrong modes, 17th open, read-only file, directory), parent/child (a handle number is
+# operands, wrong modes, 17th open, mode -1 with every handle open, read-only file, directory), parent/child (a handle number is
 # only valid in the process that opened it; the child leaves CHILD.TXT only if every one of its
 # checks passed, the parent waits for it and reports; both programs end), nospace (until
 # -ENOSPC), fullroot (until -ENOSPC), hold and crash (16 handles open at exit and at a #UD). Every

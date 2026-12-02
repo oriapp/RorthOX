@@ -269,6 +269,13 @@ static int pointer_test(void)
     expect("freed stack: syscall 18 (close)", bad_stack(SYSCALL_FILE_CLOSE, sp), -2);
     expect("freed stack: syscall 26 (debug write)", bad_stack(SYSCALL_DEBUG_WRITE, sp), -2);
     expect("freed stack: syscall 27 (debug exit)", bad_stack(SYSCALL_DEBUG_EXIT, sp), -2);
+    /* Numbers past the table, negative ones included, run nothing and return 0 (the stack is
+       owned, so only the number can be refused). */
+    unsigned int owned = (unsigned int)&sp;
+    expect("unknown syscall SYSCALL_COUNT returns 0", bad_stack(SYSCALL_COUNT, owned), 0);
+    expect("unknown syscall 0x3ff returns 0", bad_stack(0x3ff, owned), 0);
+    expect("unknown syscall 0x80000000 returns 0", bad_stack((int)0x80000000U, owned), 0);
+    expect("unknown syscall 0xffffffff returns 0", bad_stack((int)0xffffffffU, owned), 0);
     expect_error("freed string: syscall 1 (print)", print_result(freed));
     expect_error("unowned string: syscall 1 (print)", print_result((void *)0x800000));
     expect_error("unowned string: syscall 10 (printc)", printc_result((void *)0x800000, 2));

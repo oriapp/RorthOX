@@ -15,7 +15,8 @@
  *                          read-only memory and past the end of an allocation or the stack
  *                          (nothing is read, written or moved), a buffer across two
  *                          allocations, a bad second or third stack operand, wrong modes,
- *                          the 17th open (-EMFILE, its WRITE target not truncated), a read-only
+ *                          the 17th open (-EMFILE, its WRITE target not truncated), mode -1 with
+ *                          every handle open (-EINVARG, for 13 and 25), a read-only
  *                          file, a directory, missing files and parents.
  *   filetest.elf nospace   BIG.BIN written in 4096-byte calls until -ENOSPC; the position and
  *                          size stay; a write into an existing file's last cluster still works.
@@ -494,6 +495,9 @@ static int errors_mode(void)
     }
     CHECK(rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_WRITE) == -EMFILE, "17th open (WRITE)", 0);
     CHECK(rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_READ) == -EMFILE, "17th open (READ)", 0);
+    // A negative mode is refused as a mode, before any handle is looked for.
+    CHECK(rorthox_open("0:/KEEP.TXT", -1) == -EINVARG, "mode -1 with every handle open", 0);
+    CHECK(rorthox_open_long("0:/KEEP.TXT", -1) == -EINVARG, "long-name mode -1 with every handle open", 0);
     CHECK(rorthox_close(7) == 0 && rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_READ) == 7, "lowest free handle reused", 0);
     CHECK(rorthox_read(16, buf, 100) == 5 && same(buf, "keep\n", 5), "KEEP.TXT changed", 0);
     for (int i = 1; i <= 16; i++)

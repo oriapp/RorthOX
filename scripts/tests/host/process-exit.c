@@ -38,7 +38,7 @@
 #include "fs/file.h"
 #include "task/task.h"
 #include "task/process.h"
-#include "isr80h/process.h"
+#include "isr80h/syscall.h"
 
 #define NOT_REACHED 10
 #define BAD_TYPE 2
@@ -261,7 +261,7 @@ static int exit_case(int elf)
     host_task_return_armed = 1;
     if (!setjmp(host_task_return_jump))
     {
-        isr80h_command9_exit(0);
+        syscall_entry_exit();
         printf("%s: syscall 9 returned\n", what);
         return 1;
     }
@@ -284,7 +284,7 @@ static int stop_case(int elf)
     host_task_return_armed = 1;
     if (!setjmp(host_task_return_jump))
     {
-        isr80h_command9_exit(0);
+        syscall_entry_exit();
         printf("stop (%s): syscall 9 returned after a failed termination\n", kind(elf));
         return 1;
     }
@@ -314,7 +314,7 @@ static int orphan_case(int elf, int variant)
     host_task_return_armed = 1;
     if (!setjmp(host_task_return_jump))
     {
-        isr80h_command9_exit(0);
+        syscall_entry_exit();
         printf("orphan (%s) %d: syscall 9 returned\n", kind(elf), variant);
         return 1;
     }

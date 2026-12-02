@@ -1,13 +1,13 @@
 /*
  * Host check of the sleep syscall handler (syscall 12) in kernel/isr80h/process.c, for
- * scripts/tests/sleep.sh. The real isr80h_command_sleep() is included here and built with
+ * scripts/tests/sleep.sh. The real sys_sleep() and its syscall_entry_sleep() are included here and built with
  * AddressSanitizer and UndefinedBehaviorSanitizer (signed overflow is an error); the rest of
  * process.c is dropped by the linker. Stand-ins give it the stack operand, the tick counter
  * and the tick conversion (an independent model: 0 for 0, else ceil(ms / 10) + 2), and record
  * the call that puts the task to sleep (it does not return, like the real one).
  *
  *   fetch     the operand is read once, as stack item 0 of the current task; a failed read
- *             returns that error
+ *             returns the row's bad-args value, -EINVARG, whatever the error
  *   zero      0 returns 0 at once
  *   reject    -1, INT32_MIN, 0x80000001 and every value above INT32_MAX return -EINVARG
  *   sleep     1, 9, 10, 11, 999, 1000, 1001 and INT32_MAX put the task to sleep until
@@ -115,7 +115,7 @@ static void run(const char *what, uint32_t value, int error, uint32_t clock, int
     converted = 0;
     void *result = (void *)0x5a5a5a5a;
     if (!setjmp(asleep))
-        result = isr80h_command_sleep(0);
+        result = (void *)syscall_entry_sleep();
 
     int ok = fetches == 1 && !fetch_bad && !scheduled;
     if (want_sleep)
@@ -154,7 +154,7 @@ int main(void)
     static const uint32_t bad[] = { 0xFFFFFFFFu, 0x80000000u, 0x80000001u, 0xFFFFFF9Cu };
 
     run("fetch", 1000, -EINVARG, 5, 0, -EINVARG);
-    run("fetch", 1000, -EIO, 5, 0, -EIO);
+    run("fetch", 1000, -EIO, 5, 0, -EINVARG);
     for (unsigned c = 0; c < sizeof(clocks) / sizeof(clocks[0]); c++)
     {
         run("zero", 0, 0, clocks[c], 0, 0);
