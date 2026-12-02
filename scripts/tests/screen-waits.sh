@@ -175,7 +175,8 @@ cd "$2"
 QEMU="$d/fake-qemu"
 RORTHOX_ACCEL=tcg
 unset RORTHOX_ACCEL_REASON
-qemu_start "$d/disk.img" "$d/out"
+# Below runs/: the runner only looks for KVM in the monitor logs outside it (this stand-in has none).
+qemu_start "$d/disk.img" "$d/runs/out"
 rc=0
 qemu_wait_exit "${WAIT:-20}" || rc=$?
 echo "guest=${Q_GUEST_STATUS:-none} rc=$rc"
