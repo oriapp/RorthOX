@@ -315,7 +315,7 @@ void outb(unsigned short port, unsigned char val)
     }
 }
 
-struct filesystem *fs_resolve(struct disk *disk)
+const struct filesystem *fs_resolve(struct disk *disk)
 {
     return 0;
 }

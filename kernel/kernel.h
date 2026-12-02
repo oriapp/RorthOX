@@ -11,7 +11,10 @@ extern "C" {
 #endif
 
 
-#define RORTHOX_MAX_PATH 108
+
+// Number of elements in an array (not a pointer).
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+
 void kernel_main();
 void print(const char* str);
 // void terminal_writechar(char c, char colour);

@@ -44,7 +44,7 @@ SYSCALL_DEFINE1(debug_write, struct user_ptr, line_address)
         }
     }
 
-    for (int i = 0; i < (int)(sizeof(debug_kernel_prefixes) / sizeof(debug_kernel_prefixes[0])); i++)
+    for (int i = 0; i < (int)ARRAY_SIZE(debug_kernel_prefixes); i++)
     {
         if (strncmp(line, debug_kernel_prefixes[i], strlen(debug_kernel_prefixes[i])) == 0)
         {

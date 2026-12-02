@@ -1,6 +1,7 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
 #include "config.h"
+#include "kernel.h"
 #include "string/string.h"
 
 /*
@@ -82,7 +83,7 @@ void PANIC(const char *msg, const char *file, int line)
     dbg_puts("\033[0m\n");
 #endif
     terminal_initialize(VGA_COLOR_RED);
-    for (size_t i = 0; i < sizeof(whatToDo) / sizeof(whatToDo[0]); i++)
+    for (size_t i = 0; i < ARRAY_SIZE(whatToDo); i++)
     {
         print(whatToDo[i]);
         if (i == 11)

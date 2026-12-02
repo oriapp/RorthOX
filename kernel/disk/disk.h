@@ -19,7 +19,7 @@ struct disk
     // The ID of the disk
     int id;
 
-    struct filesystem *filesystem;
+    const struct filesystem *filesystem;
 
     // The private data of our filesystem
     void *fs_private;

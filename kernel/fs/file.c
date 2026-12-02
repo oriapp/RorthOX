@@ -11,10 +11,10 @@
 
 // Filesystem functionality
 
-struct filesystem *filesystems[RORTHOX_MAX_FILESYSTEMS]; // An array of fs pointers
+const struct filesystem *filesystems[RORTHOX_MAX_FILESYSTEMS]; // An array of fs pointers
 struct file_descriptor *file_descriptors[RORTHOX_MAX_FILE_DESCRIPTORS];
 
-static struct filesystem **fs_get_free_filesystem()
+static const struct filesystem **fs_get_free_filesystem()
 {
     int i;
     for (i = 0; i < RORTHOX_MAX_FILESYSTEMS; i++)
@@ -28,10 +28,10 @@ static struct filesystem **fs_get_free_filesystem()
     return 0; // No free fs
 }
 
-void fs_insert_filesystem(struct filesystem *filesystem)
+void fs_insert_filesystem(const struct filesystem *filesystem)
 {
     // Check if fs == 0, panic system
-    struct filesystem **fs;
+    const struct filesystem **fs;
     fs = fs_get_free_filesystem();
     if (!fs)
     {
@@ -105,9 +105,9 @@ static struct file_descriptor *file_get_descriptor(int fd)
     return file_descriptors[index];
 }
 
-struct filesystem *fs_resolve(struct disk *disk)
+const struct filesystem *fs_resolve(struct disk *disk)
 {
-    struct filesystem *fs = 0;
+    const struct filesystem *fs = 0;
     int i;
     for (i = 0; i < RORTHOX_MAX_FILESYSTEMS; i++)
     {
@@ -341,7 +341,16 @@ int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent 
     return disk->filesystem->readdir ? disk->filesystem->readdir(disk, path->first, cursor, out) : -EUNIMP;
 }
 
-int file_unlink(const char *filename)
+enum file_path_operation
+{
+    FILE_PATH_UNLINK,
+    FILE_PATH_MKDIR,
+    FILE_PATH_RMDIR
+};
+
+// Parses an extended path, runs one operation of its volume's filesystem on it (-EUNIMP when the
+// filesystem has none, -EIO when there is no such disk or filesystem) and frees the path.
+static int file_path_operation(const char *filename, enum file_path_operation operation)
 {
     struct path_root *root = pathparser_parse_extended(filename, 0);
     if (IS_ERR(root))
@@ -352,44 +361,38 @@ int file_unlink(const char *filename)
     struct disk *disk = disk_get(root->drive_no);
     if (disk && disk->filesystem)
     {
-        res = disk->filesystem->unlink ? disk->filesystem->unlink(disk, root->first) : -EUNIMP;
+        int (*function)(struct disk *disk, struct path_part *path) = 0;
+        switch (operation)
+        {
+        case FILE_PATH_UNLINK:
+            function = disk->filesystem->unlink;
+            break;
+        case FILE_PATH_MKDIR:
+            function = disk->filesystem->mkdir;
+            break;
+        case FILE_PATH_RMDIR:
+            function = disk->filesystem->rmdir;
+            break;
+        }
+        res = function ? function(disk, root->first) : -EUNIMP;
     }
     pathparser_free_extended(root);
     return res;
+}
+
+int file_unlink(const char *filename)
+{
+    return file_path_operation(filename, FILE_PATH_UNLINK);
 }
 
 int file_mkdir(const char *filename)
 {
-    struct path_root *root = pathparser_parse_extended(filename, 0);
-    if (IS_ERR(root))
-    {
-        return PTR_ERR(root);
-    }
-    int res = -EIO;
-    struct disk *disk = disk_get(root->drive_no);
-    if (disk && disk->filesystem)
-    {
-        res = disk->filesystem->mkdir ? disk->filesystem->mkdir(disk, root->first) : -EUNIMP;
-    }
-    pathparser_free_extended(root);
-    return res;
+    return file_path_operation(filename, FILE_PATH_MKDIR);
 }
 
 int file_rmdir(const char *filename)
 {
-    struct path_root *root = pathparser_parse_extended(filename, 0);
-    if (IS_ERR(root))
-    {
-        return PTR_ERR(root);
-    }
-    int res = -EIO;
-    struct disk *disk = disk_get(root->drive_no);
-    if (disk && disk->filesystem)
-    {
-        res = disk->filesystem->rmdir ? disk->filesystem->rmdir(disk, root->first) : -EUNIMP;
-    }
-    pathparser_free_extended(root);
-    return res;
+    return file_path_operation(filename, FILE_PATH_RMDIR);
 }
 
 int file_rename(const char *oldpath, const char *newpath)

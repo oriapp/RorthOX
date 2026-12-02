@@ -48,7 +48,7 @@ SYSCALL_DEFINE0(getkey)
 
 SYSCALL_DEFINE1(putchar, char, c)
 {
-    terminal_writechar(c, 15);
+    terminal_writechar(c, VGA_COLOR_WHITE);
     return 0;
 }
 

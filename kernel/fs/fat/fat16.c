@@ -1,6 +1,6 @@
 #include "fat16.h"
 #include "vfat.h"
-#include "../../../include/rorthox/file.h"
+#include "rorthox/file.h"
 #include "config.h"
 #include "string/string.h"
 #include "disk/disk.h"
@@ -201,8 +201,9 @@ int fat16_seek(void *private, uint32_t offset, FILE_SEEK_MODE seek_mode);
 int fat16_stat(struct disk *disk, void *private, struct file_stat *stat);
 int fat16_close(void *private);
 
-struct filesystem fat16_fs =
+static const struct filesystem fat16_fs =
     {
+        .name = "FAT16",
         .resolve = fat16_resolve,
         .open = fat16_open,
         .open_policy = fat16_open_core,
@@ -220,9 +221,8 @@ struct filesystem fat16_fs =
         .rename = fat16_rename
     };
 
-struct filesystem *fat16_init()
+const struct filesystem *fat16_init()
 {
-    strcpy(fat16_fs.name, "FAT16");
     return &fat16_fs;
 }
 

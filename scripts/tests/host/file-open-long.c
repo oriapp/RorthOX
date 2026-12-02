@@ -24,15 +24,16 @@
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
-#include "../../../include/rorthox/file.h"
+#include "rorthox/file.h"
 
 static struct task current;
 static struct process process;
 static uint32_t args[2];
 static const char *input;
 static int fail_scalar = -1, fail_copy, copies, opens, forced, checks, failures;
-static int hooked;
 static void *(*original)(struct disk *, struct path_part *, FILE_MODE, FILE_OPEN_POLICY);
+static const struct filesystem *original_fs;
+static struct filesystem hooked_fs;
 
 #define CHECK(x) do { checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
@@ -64,13 +65,11 @@ static void *hook(struct disk *disk, struct path_part *path, FILE_MODE mode, FIL
 }
 static void hook_on(void)
 {
-    if (!hooked) disk_get(0)->filesystem->open_policy = hook;
-    hooked = 1;
+    disk_get(0)->filesystem = &hooked_fs;
 }
 static void hook_off(void)
 {
-    disk_get(0)->filesystem->open_policy = original;
-    hooked = 0;
+    disk_get(0)->filesystem = original_fs;
 }
 // One syscall 25 call. copies and opens count what it reached.
 static int call(const char *path, int mode)
@@ -100,7 +99,11 @@ int main(int argc, char **argv)
     fimg_open(argv[1]);
     CHECK(fimg_mount() == 0);
     current.process = &process;
-    original = disk_get(0)->filesystem->open_policy;
+    original_fs = disk_get(0)->filesystem;
+    original = original_fs->open_policy;
+    // The filesystem's table is const: the hook goes into a copy the disk points at.
+    hooked_fs = *original_fs;
+    hooked_fs.open_policy = hook;
     int live = kalloc_live();
 
     // Operands, the path copy and the mode come first: nothing else is reached.

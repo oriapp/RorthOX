@@ -20,7 +20,7 @@
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
-#include "../../../include/rorthox/file.h"
+#include "rorthox/file.h"
 
 #define OLD_ADDRESS 0x1000
 #define NEW_ADDRESS 0x2000

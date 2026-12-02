@@ -70,14 +70,14 @@ struct filesystem
     int (*mkdir)(struct disk *disk, struct path_part *path);
     int (*rmdir)(struct disk *disk, struct path_part *path);
     int (*rename)(struct disk *disk, struct path_part *source, struct path_part *destination);
-    char name[20];
+    const char *name;
 };
 
 struct file_descriptor
 {
     // The descriptor index
     int index;
-    struct filesystem *filesystem;
+    const struct filesystem *filesystem;
     
     // Private data for internal file descriptor
     void *private;
@@ -113,8 +113,8 @@ int file_rmdir(const char *filename);
 // addresses, one volume); both are checked before any lookup.
 int file_rename(const char *oldpath, const char *newpath);
 
-void fs_insert_filesystem(struct filesystem *filesystem);
-struct filesystem *fs_resolve(struct disk *disk);
+void fs_insert_filesystem(const struct filesystem *filesystem);
+const struct filesystem *fs_resolve(struct disk *disk);
 
 #ifdef __cplusplus
 }

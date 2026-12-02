@@ -17,7 +17,7 @@
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
-#include "../../../include/rorthox/file.h"
+#include "rorthox/file.h"
 
 static struct task current;
 static struct process process;

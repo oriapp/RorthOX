@@ -52,3 +52,14 @@ zeroed, followed through the copy functions, or written. There is no arithmetic
 helper: a caller that steps through a user structure needs one that refuses to wrap.
 This is the job Linux gives its `__user` mark (checked by sparse) and FreeBSD its
 `copyin`/`copyout`; here the compiler checks it without extra tools.
+
+## Const tables and named constants
+
+A filesystem is a `static const struct filesystem` filled with designated initialisers,
+name included (`fat16_fs` in `kernel/fs/fat/fat16.c`); the VFS and every disk and file
+descriptor only hold `const struct filesystem *`, so nothing changes the table at run time.
+`file_unlink`, `file_mkdir` and `file_rmdir` share one helper in `kernel/fs/file.c` that
+parses the path, finds the disk and runs the operation. Array lengths come from
+`ARRAY_SIZE` (`kernel/kernel.h`), the 8259 end-of-interrupt from named ports in
+`kernel/idt/idt.c`. This is Linux's `static const struct file_operations` and its
+`ARRAY_SIZE` (`include/linux/array_size.h`).

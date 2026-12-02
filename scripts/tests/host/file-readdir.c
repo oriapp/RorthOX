@@ -51,7 +51,7 @@
 #include "isr80h/syscall.h"
 #include "disk/disk.h"
 #include "fat-image.h"
-#include "../../../include/rorthox/file.h"
+#include "rorthox/file.h"
 
 int __snprintf_chk(char *str, unsigned long size, int flag, unsigned long slen, const char *format, ...);
 #define host_snprintf(str, size, ...) __snprintf_chk((str), (size), 0, (size), __VA_ARGS__)
@@ -186,9 +186,13 @@ static void mount(const char *image)
         printf("file-readdir: %s does not mount\n", image);
         exit(2);
     }
-    struct filesystem *fs = disk_get(0)->filesystem;
+    // The filesystem's table is const: count through a copy the disk points at.
+    static struct filesystem counting_fs;
+    const struct filesystem *fs = disk_get(0)->filesystem;
     if (!real_readdir) real_readdir = fs->readdir;
-    fs->readdir = counting_readdir;
+    counting_fs = *fs;
+    counting_fs.readdir = counting_readdir;
+    disk_get(0)->filesystem = &counting_fs;
 }
 
 // Fills the stack below this point, so a byte of the handler's entry it doesn't set shows as 0x5A.

@@ -1,4 +1,5 @@
 #include "pparser.h"
+#include "config.h"
 #include "kernel.h"
 #include "include/kernel/err.h"
 #include "string/string.h"

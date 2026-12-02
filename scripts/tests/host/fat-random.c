@@ -48,7 +48,7 @@
 #include "status.h"
 #include "memory/memory.h"
 #include "string/string.h"
-#include "../../../include/rorthox/file.h"
+#include "rorthox/file.h"
 
 long write(int fd, const void *buf, unsigned long count);
 long time(long *t);

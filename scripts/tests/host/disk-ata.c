@@ -252,7 +252,7 @@ void outw(unsigned short port, unsigned short val)
 }
 
 // disk.c's other dependencies.
-struct filesystem *fs_resolve(struct disk *disk)
+const struct filesystem *fs_resolve(struct disk *disk)
 {
     return 0;
 }

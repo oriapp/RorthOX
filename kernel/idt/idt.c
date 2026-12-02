@@ -16,6 +16,11 @@ struct idtr_desc idtr_descriptor;
 
 _Static_assert(RORTHOX_TOTAL_INTERRUPTS == 256, "x86 has 256 interrupt vectors");
 
+// 8259A command ports and the non-specific end-of-interrupt command (OCW2).
+#define PIC_MASTER_COMMAND 0x20
+#define PIC_SLAVE_COMMAND 0xA0
+#define PIC_EOI 0x20
+
 extern void *interrupt_pointer_table[RORTHOX_TOTAL_INTERRUPTS];
 
 static INTERRUPT_CALLBACK_FUNCTION interrupt_callbacks[RORTHOX_TOTAL_INTERRUPTS];
@@ -27,7 +32,7 @@ extern void isr80h_wrapper();
 
 void no_interrupt_handler()
 {
-    outb(0x20, 0x20);
+    outb(PIC_MASTER_COMMAND, PIC_EOI);
 }
 
 // EOI the slave first, then the master. Exceptions and syscalls outside both ranges get no EOI.
@@ -35,13 +40,13 @@ void pic_send_eoi(int interrupt)
 {
     if (interrupt >= RORTHOX_PIC_SLAVE_VECTOR_BASE && interrupt < RORTHOX_PIC_SLAVE_VECTOR_BASE + 8)
     {
-        outb(0xA0, 0x20);
+        outb(PIC_SLAVE_COMMAND, PIC_EOI);
     }
 
     if ((interrupt >= RORTHOX_PIC_MASTER_VECTOR_BASE && interrupt < RORTHOX_PIC_MASTER_VECTOR_BASE + 8) ||
         (interrupt >= RORTHOX_PIC_SLAVE_VECTOR_BASE && interrupt < RORTHOX_PIC_SLAVE_VECTOR_BASE + 8))
     {
-        outb(0x20, 0x20);
+        outb(PIC_MASTER_COMMAND, PIC_EOI);
     }
 }
 

@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-struct filesystem * fat16_init();
+const struct filesystem *fat16_init();
 
 #ifdef __cplusplus
 }

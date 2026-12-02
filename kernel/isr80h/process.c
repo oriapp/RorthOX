@@ -27,7 +27,7 @@ static int isr80h_load_program(const char *name, struct process **process, struc
         }
     }
 
-    int count = bare ? sizeof(program_search_paths) / sizeof(program_search_paths[0]) : 1;
+    int count = bare ? ARRAY_SIZE(program_search_paths) : 1;
     for (int i = 0; i < count; i++)
     {
         const char *prefix = bare ? program_search_paths[i] : "0:/";

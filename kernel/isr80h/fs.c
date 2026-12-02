@@ -5,7 +5,7 @@
 #include "kernel.h"
 #include "include/kernel/err.h"
 #include "status.h"
-#include "../../include/rorthox/file.h"
+#include "rorthox/file.h"
 
 SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct user_ptr, address)
 {
