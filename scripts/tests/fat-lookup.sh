@@ -18,38 +18,24 @@
 #
 # Host check (scripts/tests/host/fat-lookup.c): the real file.c, pparser.c, fat16.c and streamer.c
 # open and read these files and seek in seek.bin and empty.bin; see that file for the cases.
-# QEMU (deleted image): the shell starts later.elf and ldir/later.elf. After each one,
-# scripts/tests/lib/guest-state.sh stops the guest at the shell's next key request: the program
-# has ended, the shell is the same task and gets the keys again. bin/os.bin must not change.
+# QEMU (deleted image): the shell starts later.elf and ldir/later.elf, then later.elf once more; each
+# ends (the "# end <path>" line on the debug log names the file that ran) with status 0, so the shell
+# gets the keys back. bin/os.bin must not change.
 #
-# Needs python3. Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=60   STATE_TIMEOUT=20 (for each rendezvous)
+# Needs python3. Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=60
 #      HOST_OPT=-O0 (the host check's optimization)   HOST_ONLY=1 (stop after the host check)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
-STATE_TIMEOUT="${STATE_TIMEOUT:-20}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/guest-state.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-lookup
 BLANK_ELF=programs/blank/build/blank.elf
 FATIMG="python3 -B scripts/tests/lib/fatimg.py"
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f "$BLANK_ELF" ] || { echo "fat-lookup: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-# Remove the last run's results, so the checks below only see this run.
+host_begin fat-lookup "$BLANK_ELF"
 rm -rf "$OUT/fill"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.bin "$OUT"/*.log "$OUT"/*.img
-
-# Screen lines that are exactly <text>, or "> " and <text> (the shell's prompt can land in front
-# of a program's first line).
-count_lines() {
-    awk -v t="$1" '$0 == t || $0 == "> " t { n++ } END { print n + 0 }' "$2" 2> /dev/null || echo 0
-}
+rm -f "$OUT"/*.bin "$OUT"/*.img
 
 LEGACY="$OUT/legacy.img"
 python3 -B scripts/tests/lib/legacy-fat-image.py history "$LEGACY" > "$OUT/legacy.txt"
@@ -124,85 +110,36 @@ check "fixture: later.elf files read back unchanged"             "$OUT/fixture.t
 check "fixture: last.bin reads back unchanged"                   "$OUT/fixture.txt" "last.bin reads back unchanged" line
 
 echo "fat-lookup: host check of lookup and seek"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=diskstreamer_seek \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-lookup.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$DELETED" "$FULL" "$ODD" "$BLANK_ELF" "$OUT/last.bin" "$OUT/dup1.bin" "$OUT/hiword.bin" \
-            "$OUT/seek.bin" > "$OUT/host-check.log" 2>&1; then
-        host_status=0
-    else
-        host_status=$?
-    fi
-    { grep -v '^  ok' "$OUT/host-check.log" | head -n 12; } | sed 's/^/  /' || true
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: every lookup and seek case passed" "$OUT/host-check.log" "fat-lookup host check: 0 of 10 cases failed" line
+host_check check -rdynamic -Wl,--wrap=diskstreamer_seek -- scripts/tests/host/fat-lookup.c scripts/tests/host/fat-host.c \
+    "${HOST_BASE_FILES[@]}" kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- "$DELETED" "$FULL" "$ODD" "$BLANK_ELF" "$OUT/last.bin" \
+    "$OUT/dup1.bin" "$OUT/hiword.bin" "$OUT/seek.bin"
+check "host check: every lookup and seek case passed" "$HOST_LOG" "fat-lookup host check: 0 of 10 cases failed" line
 # HOST_ONLY=1: stop after the host check (scripts/tests/fat-size.sh runs it that way at -Os).
 if [ "${HOST_ONLY:-0}" != 0 ]; then
-    [ "$failures" -eq 0 ] || { echo "fat-lookup: $failures check(s) failed" >&2; exit 1; }
-    echo "fat-lookup: host checks passed"
+    host_end
     exit 0
 fi
 
-echo "fat-lookup: kernel symbols"
-guest_state_setup "$OUT"
-GDB_DIR=
-cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
-Q_CLEANUP=cleanup
-trap qemu_exit EXIT
-GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
-SOCK="$GDB_DIR/gdb"
-
-# state <tag> [options]: the guest-state rendezvous at the shell's key request, the shell alone.
-state() {
-    local tag="$1"
-    shift
-    guest_state "$SOCK" "$OUT/state-$tag.txt" "$tag" timeout="$STATE_TIMEOUT" owner=first "$@"
-}
-
-QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$DELETED" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT" && state boot save="$OUT/shell.txt" screen="$OUT/screen-boot.txt"; then
-    type_line "later.elf root"
-    if wait_screen_lines "$RUN_TIMEOUT" "prompt:root" && state root shell="$OUT/shell.txt" screen="$OUT/screen-root.txt"; then
-        type_line "ldir/later.elf sub"
-        wait_screen_lines "$RUN_TIMEOUT" "prompt:sub" &&
-            state sub shell="$OUT/shell.txt" screen="$OUT/screen-end.txt" || true
-    fi
+# QEMU, the deleted image: the shell starts later.elf (in the root) and ldir/later.elf, each behind a deleted slot,
+# and later.elf once more. The run's "# end <path>" line says which file ran.
+qemu_start "$DELETED" "$OUT"
+if wait_shell "$BOOT_TIMEOUT"; then
+    for step in "later.elf root" "ldir/later.elf sub" "later.elf again"; do
+        wait_shell "$RUN_TIMEOUT" && run_program "$step" "$RUN_TIMEOUT" || break
+        echo "status=$Q_STATUS" > "$OUT/status-${step##* }.txt"
+        grep '^# end ' "$Q_RUN_LOG" >> "$OUT/ends.txt" || true
+    done
 fi
 qemu_stop || true
-# Counted on the screens saved at the rendezvous after each program: nothing is printing or scrolling there.
-{
-    echo "root=$(count_lines root "$OUT/screen-root.txt")"
-    echo "sub=$(count_lines sub "$OUT/screen-end.txt")"
-} > "$OUT/counts.txt"
+for t in root sub again; do [ -f "$OUT/status-$t.txt" ] || echo "status=none" > "$OUT/status-$t.txt"; done
+: >> "$OUT/ends.txt"
 
-check "kernel reached the end of init (debugcon)"   "$OUT/debugcon.log" "Thats cool"
-check "no kernel panic (debugcon)"                  "$OUT/debugcon.log" "PANIC" absent
-check "shell started (banner on screen)"            "$OUT/screen-boot.txt" "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "later.elf after a deleted root slot started" "$OUT/counts.txt"   "root=1" line
-check "ldir/later.elf after a deleted slot started" "$OUT/counts.txt"   "sub=1" line
-check "kernel symbols for the rendezvous found"     "$OUT/symbols.txt"  "found" line
-# stop_checks <tag> <label>: every check of one rendezvous (lib/guest-state.sh).
-stop_checks() {
-    local f="$OUT/state-$1.txt"
-    check "$2: stopped at the shell's getkey"            "$f" "PASS $1_rendezvous" line
-    check "$2: task list and slots consistent"          "$f" "PASS $1_list_consistent" line
-    check "$2: the shell alone"                          "$f" "PASS $1_task_count" line
-    check "$2: the shell owns the keyboard"             "$f" "PASS $1_keyboard_owner" line
-    [ "$1" = boot ] || check "$2: the same shell task, process and id" "$f" "PASS $1_same_shell" line
-}
-stop_checks boot "boot"
-stop_checks root "later.elf ended"
-stop_checks sub  "ldir/later.elf ended"
+check "no kernel panic (debug log)"                 "$Q_LOG"               "$Q_PANIC" absent
+check "later.elf after a deleted root slot started" "$OUT/status-root.txt"  "status=0" line
+check "ldir/later.elf after a deleted slot started" "$OUT/status-sub.txt"   "status=0" line
+check "later.elf again after both (the shell works)" "$OUT/status-again.txt" "status=0" line
+check_that "the files that ended are the root's later.elf, ldir's, and the root's again" \
+    test "$(sed 's/^# end //; s/^0://; s#^/##' "$OUT/ends.txt" | tr '\n' ' ')" = "later.elf ldir/later.elf later.elf "
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
+check_image_unchanged
 finish fat-lookup

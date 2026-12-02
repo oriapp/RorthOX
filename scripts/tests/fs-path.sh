@@ -22,30 +22,19 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
+host_begin fs-path scripts/tests/host/fs-path-legacy.txt
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fs-path
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fs-path: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -f "$OUT"/host-* "$OUT"/legacy-* "$OUT"/*.txt
-
-# build <name> <source>: the host check with the kernel's path, VFS and FAT code.
-build() {
-    "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
-        -I kernel -I build/config -I scripts/tests/host \
-        "$2" scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/$1" > "$OUT/$1-build.log" 2>&1
+# fs_build <name> <source>: the host check with the kernel's path, VFS and FAT code.
+fs_build() {
+    host_build "$1" $HOST_ASAN -- "$2" scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+        kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c
 }
 
 echo "fs-path: the legacy path matrix"
 legacy_status="not built"
-if build legacy-check scripts/tests/host/fs-path-legacy.c; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/legacy-check" bin/os.bin > "$OUT/legacy-matrix.txt" 2> "$OUT/legacy-check.log"; then
+if fs_build legacy scripts/tests/host/fs-path-legacy.c; then
+    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-legacy" bin/os.bin > "$OUT/legacy-matrix.txt" 2> "$OUT/legacy-check.log"; then
         legacy_status=0
     else
         legacy_status=$?
@@ -58,35 +47,15 @@ if build legacy-check scripts/tests/host/fs-path-legacy.c; then
         head -n 20 "$OUT/legacy-diff.txt" | sed 's/^/  /'
     fi
     echo "  $(wc -l < "$OUT/legacy-matrix.txt") paths"
-else
-    echo "  host build failed, see $OUT/legacy-check-build.log"
-    head -n 10 "$OUT/legacy-check-build.log" | sed 's/^/  /' || true
 fi
 echo "exit=$legacy_status" > "$OUT/legacy-status.txt"
 check "legacy matrix built and exited with status 0"  "$OUT/legacy-status.txt" "exit=0" line
 check "legacy matrix equals the recorded one"          "$OUT/legacy-same.txt"   "same" line
 
 echo "fs-path: host check of the extended paths"
-host_status="not built"
-if build host-check scripts/tests/host/fs-path.c; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" bin/os.bin > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-check-build.log"
-    head -n 10 "$OUT/host-check-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: every case passed"              "$OUT/host-check.log"  "fs-path host check: 0 of 6 cases failed" line
-for c in "known answers" "refusals" "characters" "lengths" "allocation" "fail closed"; do
-    grep -E "^  $c: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > /dev/null 2>&1 && echo "$c ran" >> "$OUT/cases.txt" || true
-    check "host check: $c"  "$OUT/cases.txt" "$c ran" line
-done
+host_check check $HOST_ASAN -- scripts/tests/host/fs-path.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- bin/os.bin
+check "host check: every case passed"              "$HOST_LOG"  "fs-path host check: 0 of 6 cases failed" line
+host_cases "host check" checks "known answers" "refusals" "characters" "lengths" "allocation" "fail closed"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fs-path: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fs-path: all checks passed"
+host_end

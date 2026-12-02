@@ -18,6 +18,7 @@
 #                                 one check, printed as ok/FAIL; failures are counted in $failures
 #   finish <name>                 print the screen and the result; exits 1 if a check failed
 #   qemu_require_tcg              skip the test (exit 77) under KVM, for checks that only hold under TCG
+#   host_begin, host_check, host_cases, host_end   host checks (a C file built with kernel sources, run on the host); see the end of this file
 #
 # Test protocol (README "Testing"): programs and the kernel write whole lines to the debug log, and these
 # helpers read them. The log is append-only, so counting lines is sound (a screen row count is not).
@@ -563,4 +564,108 @@ finish() {
         exit 1
     fi
     echo "$1: all checks passed"
+}
+
+# Host checks: a C file of scripts/tests/host built together with the kernel's own sources and run on the host.
+# A test script calls host_begin first (it sets OUT, the test's output directory) and ends with host_end.
+#   host_begin <name> [file...]   OUT = <test root>/<name>; stops unless 'make all' built bin/os.bin, the config
+#                                 header and the files listed; clears the last run's host-*, *.txt and *.log;
+#                                 remembers the hash of bin/os.bin
+#   host_build <name> [<cc flag>...] -- <source>...
+#                                 compile $OUT/host-<name> (log host-<name>-build.log) with the flags every host
+#                                 check has (-O0 unless HOST_OPT) and the caller's; shows why it failed
+#   host_run <name> [<argument>...]
+#                                 run it (HOST_TIMEOUT seconds, default 600): output in host-<name>.log, exit status
+#                                 in host-<name>-status.txt, both also in HOST_LOG and HOST_STATUS
+#   host_check <name> [<cc flag>...] -- <source>... [-- <argument>...]
+#                                 host_build, host_run and one check that it built and exited with status 0
+#   host_cases <what> <noun> <case>...
+#                                 one check per case: HOST_LOG has "  <case>: <n> <noun>, 0 failed" with n >= 1
+#   check_image_unchanged         one check: bin/os.bin has the hash host_begin saw
+#   host_end                      check_image_unchanged, then the verdict; exits 1 if a check failed
+# HOST_ASAN and HOST_UBSAN are the sanitizer flags, HOST_BASE_FILES the sources nearly every FAT check needs
+# (allocator stand-in, path parser, VFS, byte streamer, string and memory helpers).
+HOST_CC="${HOST_CC:-cc}"
+HOST_OPT="${HOST_OPT:--O0}"
+HOST_ASAN="-fsanitize=address"
+HOST_UBSAN="-fsanitize=address,undefined -fno-sanitize-recover=all"
+HOST_BASE_FILES=(scripts/tests/host/kalloc.c kernel/fs/pparser.c kernel/fs/file.c kernel/disk/streamer.c
+                 kernel/string/string.c kernel/memory/memory.c)
+
+host_begin() {
+    local name="$1" f
+    shift
+    HOST_NAME="$name"
+    OUT="${RORTHOX_TEST_ROOT:-build/tests}/$name"
+    for f in bin/os.bin build/config/rorthox-config.h "$@"; do
+        [ -f "$f" ] || { echo "$name: $f not found, run 'make all' first" >&2; exit 1; }
+    done
+    mkdir -p "$OUT"
+    rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log
+    hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+}
+
+host_build() {
+    local name="$1" flags=()
+    shift
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do flags+=("$1"); shift; done
+    shift
+    if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w ${flags[@]+"${flags[@]}"} \
+            -I kernel -I build/config -I scripts/tests/host "$@" -o "$OUT/host-$name" > "$OUT/host-$name-build.log" 2>&1; then
+        return 0
+    fi
+    echo "  host build of $name failed, see $OUT/host-$name-build.log"
+    head -n 10 "$OUT/host-$name-build.log" | sed 's/^/  /' || true
+    return 1
+}
+
+host_run() {
+    local name="$1" status="not built"
+    shift
+    HOST_LOG="$OUT/host-$name.log"
+    if [ -x "$OUT/host-$name" ]; then
+        if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
+                timeout "${HOST_TIMEOUT:-600}" "$OUT/host-$name" "$@" > "$HOST_LOG" 2>&1; then status=0; else status=$?; fi
+        grep -v '^  ok ' "$HOST_LOG" | head -n 60 | sed 's/^/  /' || true
+    fi
+    echo "exit=$status" > "$OUT/host-$name-status.txt"
+    HOST_STATUS=$status
+}
+
+host_check() {
+    local name="$1" build=("$1") seps=0
+    shift
+    while [ $# -gt 0 ]; do
+        if [ "$1" = -- ]; then
+            [ $seps -eq 1 ] && { shift; break; }
+            seps=1
+        fi
+        build+=("$1")
+        shift
+    done
+    host_build "${build[@]}" || true
+    host_run "$name" "$@"
+    check "host $name built and exited with status 0" "$OUT/host-$name-status.txt" "exit=0" line
+}
+
+host_cases() {
+    local what="$1" noun="$2" c
+    shift 2
+    for c in "$@"; do
+        check_that "$what: $c" grep -qsE "^  $c: [1-9][0-9]* $noun, 0 failed\$" "$HOST_LOG"
+    done
+}
+
+check_image_unchanged() {
+    [ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
+    check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
+}
+
+host_end() {
+    check_image_unchanged
+    if [ "$failures" -ne 0 ]; then
+        echo "$HOST_NAME: $failures check(s) failed" >&2
+        exit 1
+    fi
+    echo "$HOST_NAME: all checks passed"
 }

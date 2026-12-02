@@ -28,17 +28,10 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-vfat-name
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-vfat-name: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin fat-vfat-name
 rm -rf "$OUT/fixtures"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log
 
 echo "fat-vfat-name: fixtures"
 if python3 -B scripts/tests/lib/vfat-name-fixtures.py "$OUT/fixtures" > "$OUT/fixtures.log" 2>&1; then
@@ -49,28 +42,10 @@ fi
 check "fixtures built, mtools agrees with the packed names" "$OUT/fixtures.txt" "built" line
 
 echo "fat-vfat-name: host check"
-status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w \
-        -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -I kernel -I build/config -I scripts/tests/host scripts/tests/host/fat-vfat-name.c \
-        scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-name" > "$OUT/host-name-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
-            "$OUT/host-name" "$OUT/fixtures" > "$OUT/host-name.log" 2>&1; then status=0; else status=$?; fi
-    sed 's/^/  /' "$OUT/host-name.log"
-else
-    echo "  host build failed, see $OUT/host-name-build.log"
-    head -n 10 "$OUT/host-name-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$status" > "$OUT/host-name-status.txt"
-check "host check built and exited with status 0" "$OUT/host-name-status.txt" "exit=0" line
-check "host check: every part passed" "$OUT/host-name.log" "fat-vfat-name host check: 0 of 5 parts failed" line
-for p in codec choose readfail rewalk capacity; do
-    grep -E "^  $p: [1-9][0-9]* checks, 0 failed$" "$OUT/host-name.log" > /dev/null 2>&1 && echo "$p ran" >> "$OUT/parts.txt" || true
-    check "host check: $p" "$OUT/parts.txt" "$p ran" line
-done
+host_check name $HOST_UBSAN -- scripts/tests/host/fat-vfat-name.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/fs/fat/vfat.c -- "$OUT/fixtures"
+check "host check: every part passed" "$HOST_LOG" "fat-vfat-name host check: 0 of 5 parts failed" line
+host_cases "host check" checks codec choose readfail rewalk capacity
 
 echo "fat-vfat-name: fsck.fat"
 [ -s "$OUT/fixtures/fsck.txt" ] || echo "missing.img	0" > "$OUT/fixtures/fsck.txt"
@@ -78,10 +53,4 @@ while IFS=$'\t' read -r image clusters; do
     fsck_clean "fsck.fat: $image is clean" "$OUT/fixtures/$image" "$clusters" "$OUT/fsck-${image%.img}.log"
 done < "$OUT/fixtures/fsck.txt"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-vfat-name: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-vfat-name: all checks passed"
+host_end

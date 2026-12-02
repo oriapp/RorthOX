@@ -28,38 +28,16 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-write-cursor
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-write-cursor: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.img "$OUT"/*.log
+host_begin fat-write-cursor
+rm -f "$OUT"/*.img
 
 echo "fat-write-cursor: host check of file writes"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-write-cursor.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" bin/os.bin "$OUT" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: every case passed"              "$OUT/host-check.log"  "fat-write-cursor host check: 0 of 8 cases failed" line
-for c in "overwrite" "growth" "peer truncate" "two appenders" "same size" "no space" "failed write" "order"; do
-    grep -E "^  $c: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > /dev/null 2>&1 && echo "$c ran" >> "$OUT/cases.txt" || true
-    check "host check: $c"  "$OUT/cases.txt" "$c ran" line
-done
+host_check check $HOST_ASAN -- scripts/tests/host/fat-write-cursor.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- bin/os.bin "$OUT"
+check "host check: every case passed"  "$HOST_LOG"  "fat-write-cursor host check: 0 of 8 cases failed" line
+host_cases "host check" checks "overwrite" "growth" "peer truncate" "two appenders" "same size" "no space" "failed write" "order"
 
 CLUSTERS=$(python3 -c 'import struct,sys
 b = open(sys.argv[1], "rb").read(64)
@@ -76,10 +54,4 @@ for c in overwrite growth peer-truncate two-appenders same-size no-space order; 
 done
 rm -f "$OUT"/*.img
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-write-cursor: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-write-cursor: all checks passed"
+host_end

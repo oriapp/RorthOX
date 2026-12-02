@@ -20,20 +20,14 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 . ./scripts/qemu-lib.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-chain
 PROGRAM=programs/fatchain/build/fatchain.elf
 FATIMG="python3 -B scripts/tests/lib/fatimg.py"
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] || { echo "fat-chain: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-# Remove the last run's results, so the checks below only see this run.
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.bin "$OUT"/*.log "$OUT"/*.elf
+host_begin fat-chain "$PROGRAM"
+rm -f "$OUT"/*.bin "$OUT"/*.elf
 
 # Pattern files of 4 clusters (the last one partly used), different for each file.
 $FATIMG info bin/os.bin > "$OUT/geometry.txt"
@@ -88,53 +82,31 @@ check "fixture: fatchain.elf chain is fragmented"        "$OUT/fixture.txt" "fat
 check "fixture: fatchain.elf data reaches cluster 3"     "$OUT/fixture.txt" "fatchain.elf pattern data reaches cluster 3" line
 
 echo "fat-chain: host check of multi-cluster reads"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -Wl,--wrap=diskstreamer_seek \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-chain.c scripts/tests/host/fat-host.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$OUT/fat-chain.bin" "CHAIN   BIN" "$OUT/chain.bin" "FRAG    BIN" "$OUT/frag.bin" \
-            "FATCHAINELF" "$PROGRAM" > "$OUT/host-check.log" 2>&1; then
-        host_status=0
-    else
-        host_status=$?
-    fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"         "$OUT/host-status.txt" "exit=0" line
-check "host check: every file read back through the FAT"  "$OUT/host-check.log"  "fat-chain host check: 0 of 3 files failed" line
+host_check check -Wl,--wrap=diskstreamer_seek -- scripts/tests/host/fat-chain.c scripts/tests/host/fat-host.c "${HOST_BASE_FILES[@]}" \
+    kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- "$OUT/fat-chain.bin" "CHAIN   BIN" "$OUT/chain.bin" "FRAG    BIN" "$OUT/frag.bin" \
+    "FATCHAINELF" "$PROGRAM"
+check "host check: every file read back through the FAT"  "$HOST_LOG"  "fat-chain host check: 0 of 3 files failed" line
 # HOST_ONLY=1: stop after the host check (scripts/tests/fat-size.sh runs it that way at -Os).
 if [ "${HOST_ONLY:-0}" != 0 ]; then
-    [ "$failures" -eq 0 ] || { echo "fat-chain: $failures check(s) failed" >&2; exit 1; }
-    echo "fat-chain: host checks passed"
+    host_end
     exit 0
 fi
 
+# QEMU: fatchain.elf reports its results on the debug log; blank.elf must start afterwards.
 qemu_start "$OUT/fat-chain.bin" "$OUT"
-if wait_screen "${RORTHOX_NAME} v${RORTHOX_VERSION}" "$BOOT_TIMEOUT"; then
-    type_line "fatchain.elf"
-    if wait_screen "fatchain: done" "$RUN_TIMEOUT" && wait_screen "Process was terminated" "$RUN_TIMEOUT"; then
-        type_line "blank.elf after"
-        wait_screen "Blank loaded" "$RUN_TIMEOUT" || true
-        wait_screen "after" "$RUN_TIMEOUT" || true
-    fi
+fatchain_status=; blank_status=
+: > "$OUT/fatchain.log"
+if wait_shell "$BOOT_TIMEOUT"; then
+    run_program "fatchain.elf" "$RUN_TIMEOUT" && fatchain_status=$Q_STATUS || true
+    cp "$Q_RUN_LOG" "$OUT/fatchain.log"
+    wait_shell "$RUN_TIMEOUT" && run_program "blank.elf after" "$RUN_TIMEOUT" && blank_status=$Q_STATUS || true
 fi
 qemu_stop || true
 
-check "kernel reached the end of init (debugcon)"   "$OUT/debugcon.log" "Thats cool"
-check "no kernel panic (debugcon)"                  "$OUT/debugcon.log" "PANIC" absent
-check "shell started (banner on screen)"            "$OUT/screen.txt"   "${RORTHOX_NAME} v${RORTHOX_VERSION}"
-check "fatchain.elf found every pattern word"       "$OUT/screen.txt"   "fatchain: PASS 51200 words"
-check "fatchain.elf reported no bad word"           "$OUT/screen.txt"   "fatchain: FAIL" absent
-check "fatchain.elf finished"                       "$OUT/screen.txt"   "fatchain: done"
-check "blank.elf started afterwards"                "$OUT/screen.txt"   "after" line
+check "no kernel panic (debug log)"                 "$Q_LOG"            "$Q_PANIC" absent
+tap_check "fatchain.elf found every pattern word"   "$OUT/fatchain.log"
+check_that "fatchain.elf exited with status 0"      test "$fatchain_status" = 0
+check_that "blank.elf started afterwards (status 0)" test "$blank_status" = 0
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
+check_image_unchanged
 finish fat-chain

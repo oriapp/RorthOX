@@ -37,16 +37,10 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-vfat-read
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-vfat-read: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin fat-vfat-read
 rm -rf "$OUT/fixtures"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log
 
 echo "fat-vfat-read: fixtures"
 if python3 -B scripts/tests/lib/vfat-fixtures.py "$OUT/fixtures" > "$OUT/fixtures.log" 2>&1; then
@@ -56,45 +50,22 @@ else
 fi
 check "fixtures built by mtools" "$OUT/fixtures.txt" "built" line
 
-# host_run <name> <sources...>: build <name> from the sources and run it on the fixtures.
-host_run() {
-    local name="$1" status="not built"
-    shift
-    if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
-            -fsanitize=address,undefined -fno-sanitize-recover=all \
-            -I kernel -I build/config -I scripts/tests/host "$@" \
-            scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-            kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-            kernel/string/string.c kernel/memory/memory.c \
-            -o "$OUT/host-$name" > "$OUT/host-$name-build.log" 2>&1; then
-        if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
-                "$OUT/host-$name" "$OUT/fixtures" > "$OUT/host-$name.log" 2>&1; then status=0; else status=$?; fi
-        sed 's/^/  /' "$OUT/host-$name.log"
-    else
-        echo "  host build of $name failed, see $OUT/host-$name-build.log"
-        head -n 10 "$OUT/host-$name-build.log" | sed 's/^/  /' || true
-    fi
-    echo "exit=$status" > "$OUT/host-$name-status.txt"
+# vfat_check <name> <source>: one host check on the fixtures, with the kernel's FAT sources.
+vfat_check() {
+    host_check "$1" $HOST_UBSAN -- "$2" scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" kernel/fs/fat/vfat.c \
+        ${3:+"$3"} -- "$OUT/fixtures"
 }
 
 echo "fat-vfat-read: lookups through the file calls"
-host_run read scripts/tests/host/fat-vfat-read.c kernel/fs/fat/fat16.c
-check "read check built and exited with status 0" "$OUT/host-read-status.txt" "exit=0" line
+vfat_check read scripts/tests/host/fat-vfat-read.c kernel/fs/fat/fat16.c
 CASES=$(grep -c . "$OUT/fixtures/cases.txt" 2> /dev/null || echo 0)
-check "read check: all $CASES cases passed" "$OUT/host-read.log" "fat-vfat-read host check: 0 of $CASES cases failed" line
-for k in ext fopen open prefixes oom readfail; do
-    grep -E "^  $k: [1-9][0-9]* cases, 0 failed$" "$OUT/host-read.log" > /dev/null 2>&1 && echo "$k ran" >> "$OUT/kinds.txt" || true
-    check "read check: $k cases" "$OUT/kinds.txt" "$k ran" line
-done
+check "read check: all $CASES cases passed" "$HOST_LOG" "fat-vfat-read host check: 0 of $CASES cases failed" line
+host_cases "read check" cases ext fopen open prefixes oom readfail
 
 echo "fat-vfat-read: codec and record scanner"
-host_run codec scripts/tests/host/fat-vfat-codec.c   # includes fat16.c
-check "codec check built and exited with status 0" "$OUT/host-codec-status.txt" "exit=0" line
-check "codec check: every part passed" "$OUT/host-codec.log" "fat-vfat-codec host check: 0 of 7 parts failed" line
-for p in checksum decode damaged names short listing lookup; do
-    grep -E "^  $p: [1-9][0-9]* checks, 0 failed$" "$OUT/host-codec.log" > /dev/null 2>&1 && echo "$p ran" >> "$OUT/parts.txt" || true
-    check "codec check: $p" "$OUT/parts.txt" "$p ran" line
-done
+vfat_check codec scripts/tests/host/fat-vfat-codec.c   # includes fat16.c
+check "codec check: every part passed" "$HOST_LOG" "fat-vfat-codec host check: 0 of 7 parts failed" line
+host_cases "codec check" checks checksum decode damaged names short listing lookup
 
 echo "fat-vfat-read: fsck.fat"
 [ -s "$OUT/fixtures/fsck.txt" ] || echo "missing.img	0	0	-" > "$OUT/fixtures/fsck.txt"
@@ -107,10 +78,4 @@ while IFS=$'\t' read -r image clusters status diag; do
     fi
 done < "$OUT/fixtures/fsck.txt"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-vfat-read: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-vfat-read: all checks passed"
+host_end

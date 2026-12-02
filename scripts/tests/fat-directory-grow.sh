@@ -42,19 +42,14 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
 SIZES="${FAT_GROW_SIZES:-1 4 128}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-directory-grow
 PROGRAM=programs/blank/build/blank.elf
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f "$PROGRAM" ] || { echo "fat-directory-grow: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
+host_begin fat-directory-grow "$PROGRAM"
 rm -rf "$OUT/fixtures"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log "$OUT"/*.img "$OUT"/*.diag
+rm -f "$OUT"/*.img "$OUT"/*.diag
 
 echo "fat-directory-grow: fixtures"
 if python3 -B scripts/tests/lib/dir-grow-fixtures.py "$OUT/fixtures" "$PROGRAM" > "$OUT/fixtures.log" 2>&1; then
@@ -65,26 +60,18 @@ fi
 check "fixtures built" "$OUT/fixtures.txt" "built" line
 
 echo "fat-directory-grow: host checks"
-CFLAGS=(-std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -rdynamic -w -fsanitize=address,undefined -fno-sanitize-recover=all
-        -I kernel -I build/config -I scripts/tests/host)
-KERNEL_FILES=(kernel/fs/pparser.c kernel/fs/file.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c)
 build_status=ok
-"$HOST_CC" "${CFLAGS[@]}" scripts/tests/host/fat-directory-grow.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-    kernel/fs/fat/vfat.c "${KERNEL_FILES[@]}" -o "$OUT/host-grow" > "$OUT/host-grow-build.log" 2>&1 || build_status="grow failed"
+host_build grow $HOST_UBSAN -rdynamic -- scripts/tests/host/fat-directory-grow.c scripts/tests/host/fat-image.c \
+    "${HOST_BASE_FILES[@]}" kernel/fs/fat/vfat.c || build_status="grow failed"
 # The process stand-ins' own file layer, print() and friends are renamed so the real ones link.
-if "$HOST_CC" "${CFLAGS[@]}" -Dfopen=stub_fopen -Dfopen_status=stub_fopen_status -Dfile_open_policy=stub_file_open_policy \
-        -Dfstat=stub_fstat -Dfread=stub_fread -Dfseek=stub_fseek -Dfclose=stub_fclose -Dprint=stub_print \
-        -c scripts/tests/host/process-host.c -o "$OUT/host-process-host.o" > "$OUT/host-leak-build.log" 2>&1; then
-    "$HOST_CC" "${CFLAGS[@]}" scripts/tests/host/fat-directory-leak.c "$OUT/host-process-host.o" scripts/tests/host/fat-image.c \
-        scripts/tests/host/kalloc.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/task/process.c kernel/task/task.c \
-        kernel/loader/formats/elfloader.c "${KERNEL_FILES[@]}" -o "$OUT/host-leak" >> "$OUT/host-leak-build.log" 2>&1 ||
-        build_status="leak failed"
+if host_build process-host $HOST_UBSAN -rdynamic -Dfopen=stub_fopen -Dfopen_status=stub_fopen_status \
+        -Dfile_open_policy=stub_file_open_policy -Dfstat=stub_fstat -Dfread=stub_fread -Dfseek=stub_fseek \
+        -Dfclose=stub_fclose -Dprint=stub_print -c -- scripts/tests/host/process-host.c; then
+    host_build leak $HOST_UBSAN -rdynamic -- scripts/tests/host/fat-directory-leak.c "$OUT/host-process-host" \
+        scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c \
+        kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c || build_status="leak failed"
 else
     build_status="leak failed"
-fi
-if [ "$build_status" != ok ]; then
-    echo "  host build: $build_status"
-    head -n 10 "$OUT/host-grow-build.log" "$OUT/host-leak-build.log" | sed 's/^/  /' || true
 fi
 echo "$build_status" > "$OUT/host-build.txt"
 check "host checks built" "$OUT/host-build.txt" "ok" line
@@ -146,10 +133,4 @@ for spc in $SIZES; do
 done
 
 rm -f "$OUT"/fixtures/base128.img "$OUT"/g128-*.img   # 270 MiB each
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-directory-grow: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-directory-grow: all checks passed"
+host_end

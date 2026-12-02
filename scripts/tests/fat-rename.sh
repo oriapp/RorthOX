@@ -41,19 +41,13 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-rename
+host_begin fat-rename
 FIX="$OUT/fixtures"
 IMAGE_TOOL=scripts/tests/lib/rename-image.py
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f build/config/rorthox-config.h ] || { echo "fat-rename: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
 rm -rf "$FIX"
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log "$OUT"/*.img* "$OUT"/*.diag
+rm -f "$OUT"/*.img* "$OUT"/*.diag
 
 echo "fat-rename: fixtures"
 if python3 -B "$IMAGE_TOOL" make "$FIX" bin/os.bin > "$OUT/fixtures.log" 2>&1; then
@@ -66,27 +60,13 @@ read -r image clusters < "$FIX/counts.txt" 2> /dev/null || { image=before.img; c
 fsck_clean "fsck.fat: the fixture is clean" "$FIX/$image" "$clusters" "$OUT/fsck-fixture.log"
 
 echo "fat-rename: host check"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -ffunction-sections -fdata-sections \
-        -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-rename.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/isr80h/fs.c kernel/task/process.c kernel/fs/file.c kernel/fs/pparser.c kernel/fs/fat/fat16.c \
-        kernel/fs/fat/vfat.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c \
-        -Wl,--gc-sections -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 timeout 300 \
-            "$OUT/host-check" "$FIX/$image" "$OUT/host-export.img" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    grep -v '^FAIL' "$OUT/host-check.log" | tail -n 12 | sed 's/^/  /' || true
-    grep -m 20 -E '^FAIL|ERROR|runtime error' "$OUT/host-check.log" | sed 's/^/  /' || true
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
-grep -E "^rename host check: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > "$OUT/host-summary.txt" 2> /dev/null || true
+HOST_TIMEOUT=300 host_check check -ffunction-sections -fdata-sections $HOST_UBSAN -- \
+    scripts/tests/host/fat-rename.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/isr80h/fs.c kernel/task/process.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -Wl,--gc-sections -- \
+    "$FIX/$image" "$OUT/host-export.img"
+grep -E "^rename host check: [1-9][0-9]* checks, 0 failed$" "$HOST_LOG" > "$OUT/host-summary.txt" 2> /dev/null || true
 check "host check: every check passed" "$OUT/host-summary.txt" "checks, 0 failed"
-check "host check: no failed check line" "$OUT/host-check.log" "FAIL " absent
+check "host check: no failed check line" "$HOST_LOG" "FAIL " absent
 
 echo "fat-rename: the exported image, from outside"
 if python3 -B "$IMAGE_TOOL" check "$OUT/host-export.img" "$FIX/$image" > "$OUT/host-inspect.log" 2>&1; then
@@ -108,10 +88,4 @@ fsck_expect "fsck.fat: new long names written, old name live: only the orphan ne
 fsck_expect "fsck.fat: old name gone, new short record not written: the orphan names and the 2 lost clusters, exit 1" "$OUT/host-export.img.lost" "$clusters" 1 \
     "$OUT/fsck-lost.log" "$OUT/lost.diag"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-rename: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-rename: all checks passed"
+host_end

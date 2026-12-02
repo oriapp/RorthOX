@@ -25,43 +25,21 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
 FSCK_FAT="${FSCK_FAT:-fsck.fat}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-image-model
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-image-model: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.img "$OUT"/*.log "$OUT"/expect-* "$OUT"/got-* "$OUT"/*.diag "$OUT"/*.out "$OUT"/*.err
+host_begin fat-image-model
+rm -f "$OUT"/*.img "$OUT"/expect-* "$OUT"/got-* "$OUT"/*.diag "$OUT"/*.out "$OUT"/*.err
 IMG="$OUT/legacy.img"
 python3 -B scripts/tests/lib/legacy-fat-image.py labelled "$IMG" > "$OUT/legacy.txt"
 CLUSTERS=$(sed -n 's/^clusters=//p' "$OUT/legacy.txt")
 
 echo "fat-image-model: host check of the image disk model"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-image-model.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" "$IMG" "$OUT" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: every case passed"              "$OUT/host-check.log"  "fat-image host check: 0 of 10 cases failed" line
-for c in "layers, ledger and cuts" "one sector written twice" "one sector written many times" "views are copies" \
-         "read failures" "write failures" "flush failures" "capacity" "allocation failures" \
-         "kernel FAT code on the model"; do
-    grep -E "^  $c: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > /dev/null 2>&1 && echo "$c ran" >> "$OUT/cases.txt" || true
-    check "host check: $c"  "$OUT/cases.txt" "$c ran" line
-done
+host_check check $HOST_ASAN -- scripts/tests/host/fat-image-model.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- "$IMG" "$OUT"
+check "host check: every case passed"              "$HOST_LOG"  "fat-image host check: 0 of 10 cases failed" line
+host_cases "host check" checks "layers, ledger and cuts" "one sector written twice" "one sector written many times" "views are copies" \
+    "read failures" "write failures" "flush failures" "capacity" "allocation failures" "kernel FAT code on the model"
 
 # The exports, read by mtools.
 (
@@ -99,10 +77,4 @@ fsck_clean  "fsck.fat: the written export is clean"     "$OUT/written.img" "$CLU
 fsck_expect "fsck.fat: FAT 2 changed gives exit 1 and only that finding" "$OUT/fat2.img" "$CLUSTERS" 1 \
     "$OUT/fsck-fat2.log" "$OUT/fat2.diag"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-image-model: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-image-model: all checks passed"
+host_end

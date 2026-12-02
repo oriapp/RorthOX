@@ -32,31 +32,20 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
 SEEDS="${FAT_RANDOM_SEEDS:-1 2 3}"
-. ./scripts/qemu-lib.sh   # only for check()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
 
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-random
 TREE=scripts/tests/lib/fat-random-tree.py
-mkdir -p "$OUT"
-[ -f bin/os.bin ] && [ -f build/config/rorthox-config.h ] || { echo "fat-random: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -rf "$OUT/fx" "$OUT"/*.txt "$OUT"/*.log "$OUT"/host-check "$OUT"/run-*
+host_begin fat-random
+rm -rf "$OUT/fx" "$OUT"/run-*
 mkdir -p "$OUT/fx"
 
 echo "fat-random: host check"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -ffunction-sections -fdata-sections \
-        -fsanitize=address,undefined -fno-sanitize-recover=all \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-random.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/fs/file.c kernel/fs/pparser.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c -Wl,--gc-sections -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
+if host_build check -ffunction-sections -fdata-sections $HOST_UBSAN -- scripts/tests/host/fat-random.c \
+        scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -Wl,--gc-sections; then
     echo built > "$OUT/host-build.txt"
 else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
     echo failed > "$OUT/host-build.txt"
 fi
 check "host check built" "$OUT/host-build.txt" "built" line
@@ -142,10 +131,4 @@ echo "fat-random: legacy"
 python3 -B scripts/tests/lib/legacy-fat-image.py labelled "$OUT/fx/legacy.img" > "$OUT/fx/legacy.log"
 run_volume legacy "$OUT/fx/legacy.img" legacy 700
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-random: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-random: all checks passed"
+host_end

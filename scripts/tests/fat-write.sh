@@ -33,35 +33,17 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-write
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-write: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -f "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.img "$OUT"/*.log "$OUT"/expect-* "$OUT"/got-*
+host_begin fat-write
+rm -f "$OUT"/*.img "$OUT"/expect-* "$OUT"/got-*
 
 IMG="$OUT/os.bin"
 python3 -B scripts/tests/lib/legacy-fat-image.py labelled "$IMG" > "$OUT/legacy.txt"
+CLUSTERS=$(sed -n 's/^clusters=//p' "$OUT/legacy.txt")
 
 echo "fat-write: host check of writing files"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-write.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if "$OUT/host-check" "$IMG" "$OUT" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    { grep '^  FAIL' "$OUT/host-check.log" -A 2 | head -n 20; grep -v '^ ' "$OUT/host-check.log"; } | sed 's/^/  /' || true
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
+host_check check -- scripts/tests/host/fat-write.c "${HOST_BASE_FILES[@]}" kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- "$IMG" "$OUT"
 # The sweeps and crash cuts must have run (not zero cases).
 awk '/crash states checked/ && $2 >= 1000 { print "crash states reached" }
      /each of the [0-9]+ writes failed in turn/ && $5 >= 100 { print "write failures reached" }
@@ -69,9 +51,8 @@ awk '/crash states checked/ && $2 >= 1000 { print "crash states reached" }
      /each of the [0-9]+ reads failed in turn/ && $5 >= 10 { print "read failures reached" }
      /allocation failures in WRITE opens/ && $2 >= 6 { print "allocation failures reached" }
      /a drive past INT_MAX bytes is written up to cluster/ { print "INT_MAX limit reached" }' \
-    "$OUT/host-check.log" > "$OUT/host-reached.txt" 2> /dev/null || true
-check "host check built and exited with status 0"         "$OUT/host-status.txt"  "exit=0" line
-check "host check: every case passed"                     "$OUT/host-check.log"   "fat-write host check: 0 of"
+    "$HOST_LOG" > "$OUT/host-reached.txt" 2> /dev/null || true
+check "host check: every case passed"                     "$HOST_LOG"             "fat-write host check: 0 of"
 check "host check: at least 1000 crash states checked"    "$OUT/host-reached.txt" "crash states reached" line
 check "host check: each disk write of an append failed"   "$OUT/host-reached.txt" "write failures reached" line
 check "host check: each flush of an append failed"        "$OUT/host-reached.txt" "flush failures reached" line
@@ -115,13 +96,7 @@ check "mtools: blank.elf untouched"               "$OUT/mtools.txt" "blank.elf u
 
 # fsck.fat -n (never repair) on both saved images.
 for tag in fixture written; do
-    fsck_clean "fsck.fat: $tag.img clean" "$OUT/$tag.img" 61029 "$OUT/fsck-$tag.log"
+    fsck_clean "fsck.fat: $tag.img clean" "$OUT/$tag.img" "$CLUSTERS" "$OUT/fsck-$tag.log"
 done
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-write: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-write: all checks passed"
+host_end

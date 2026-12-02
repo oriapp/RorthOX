@@ -35,17 +35,11 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
+. ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-vfat-write
+host_begin fat-vfat-write
 FX="$OUT/fixtures"
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-vfat-write: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -rf "$FX" "$OUT"/run-* "$OUT"/host-* "$OUT"/*.txt "$OUT"/*.log
+rm -rf "$FX" "$OUT"/run-*
 
 echo "fat-vfat-write: fixtures"
 if python3 -B scripts/tests/lib/vfat-write-fixtures.py "$FX" > "$OUT/fixtures.log" 2>&1; then
@@ -56,17 +50,8 @@ fi
 check "fixtures built" "$OUT/fixtures.txt" "built" line
 
 echo "fat-vfat-write: host check"
-CFLAGS=(-std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -rdynamic -w -fsanitize=address,undefined -fno-sanitize-recover=all
-        -I kernel -I build/config -I scripts/tests/host)
-KERNEL_FILES=(kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/vfat.c kernel/disk/streamer.c kernel/string/string.c kernel/memory/memory.c)
-build_status=ok
-"$HOST_CC" "${CFLAGS[@]}" scripts/tests/host/fat-vfat-write.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-    "${KERNEL_FILES[@]}" -o "$OUT/host-write" > "$OUT/host-build.log" 2>&1 || build_status="build failed"
-if [ "$build_status" != ok ]; then
-    echo "  host build: $build_status"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "$build_status" > "$OUT/host-build.txt"
+if host_build write $HOST_UBSAN -rdynamic -- scripts/tests/host/fat-vfat-write.c scripts/tests/host/fat-image.c \
+        "${HOST_BASE_FILES[@]}" kernel/fs/fat/vfat.c; then echo ok; else echo "build failed"; fi > "$OUT/host-build.txt"
 check "host check built" "$OUT/host-build.txt" "ok" line
 
 export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
@@ -172,10 +157,4 @@ for entry in 'Mixed.txt' 'lower.txt'; do
     check "names: mdir shows the long name '$entry' as written" "$OUT/names-list.txt" "$entry" present
 done
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test" "$OUT/image.txt" "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-vfat-write: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-vfat-write: all checks passed"
+host_end

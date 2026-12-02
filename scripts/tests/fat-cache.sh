@@ -25,42 +25,13 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HOST_CC="${HOST_CC:-cc}"
-HOST_OPT="${HOST_OPT:--O0}"
-. ./scripts/qemu-lib.sh   # only for check() and finish()
-
-OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-cache
-mkdir -p "$OUT"
-[ -f bin/os.bin ] || { echo "fat-cache: run 'make all' first" >&2; exit 1; }
-hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
-rm -f "$OUT"/host-* "$OUT"/*.txt
+. ./scripts/qemu-lib.sh
+host_begin fat-cache
 
 echo "fat-cache: host check of the FAT sector cache"
-host_status="not built"
-if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w -fsanitize=address \
-        -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/fat-cache.c scripts/tests/host/fat-image.c scripts/tests/host/kalloc.c \
-        kernel/fs/pparser.c kernel/fs/file.c kernel/fs/fat/vfat.c kernel/disk/streamer.c \
-        kernel/string/string.c kernel/memory/memory.c \
-        -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
-    if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" bin/os.bin > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
-    sed 's/^/  /' "$OUT/host-check.log"
-else
-    echo "  host build failed, see $OUT/host-build.log"
-    head -n 10 "$OUT/host-build.log" | sed 's/^/  /' || true
-fi
-echo "exit=$host_status" > "$OUT/host-status.txt"
-check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: every case passed"              "$OUT/host-check.log"  "fat-cache host check: 0 of 6 cases failed" line
-for c in "one read per sector" "eviction" "failed fill" "both copies" "uncertain write" "preparation"; do
-    grep -E "^  $c: [1-9][0-9]* checks, 0 failed$" "$OUT/host-check.log" > /dev/null 2>&1 && echo "$c ran" >> "$OUT/cases.txt" || true
-    check "host check: $c"  "$OUT/cases.txt" "$c ran" line
-done
+host_check check $HOST_ASAN -- scripts/tests/host/fat-cache.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
+    kernel/fs/fat/vfat.c -- bin/os.bin
+check "host check: every case passed"  "$HOST_LOG"  "fat-cache host check: 0 of 6 cases failed" line
+host_cases "host check" checks "one read per sector" "eviction" "failed fill" "both copies" "uncertain write" "preparation"
 
-[ "$(sha256sum bin/os.bin | cut -d' ' -f1)" = "$hash_before" ] && echo unchanged > "$OUT/image.txt" || echo changed > "$OUT/image.txt"
-check "bin/os.bin not changed by the test"  "$OUT/image.txt"  "unchanged" line
-if [ "$failures" -ne 0 ]; then
-    echo "fat-cache: $failures check(s) failed" >&2
-    exit 1
-fi
-echo "fat-cache: all checks passed"
+host_end
