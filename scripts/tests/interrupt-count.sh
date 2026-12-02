@@ -11,18 +11,17 @@
 # 2. Host check (scripts/tests/host/interrupt-count.c, AddressSanitizer): the real
 #    idt_register_interrupt_callback accepts 0 and 255 and rejects -1, 256, 511, INT_MAX, ... without
 #    touching the callback array.
-# 3. config.mk: TOTAL_INTERRUPTS must be 256. A copy of Makefile and config.mk in build/tests is
-#    parsed with "make -n" for each value, once with make's /bin/sh and once with SHELL=/bin/bash:
-#    256, 0x100 and "256 # comment" are accepted; 0, 255, 257, 512, 65536, 0256 and values that
-#    bash's 64-bit arithmetic wraps to 256 are rejected by the config checks (a make error naming
-#    the problem, not a later build error).
+# 3. config.mk: TOTAL_INTERRUPTS must be 256 (scripts/tests/lib/config-fixture.sh). A copy of Makefile
+#    and config.mk gets each value; make (/bin/sh and /bin/bash) accepts 256, 0x100 and "256   # comment"
+#    and writes the define, and stops with an error that names TOTAL_INTERRUPTS (or the numeric spelling
+#    for 0256) for 0, 255, 257, 512, 65536 and values that bash's 64-bit arithmetic wraps to 256.
 #
 # Env: HOST_CC=cc
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOST_CC="${HOST_CC:-cc}"
-. ./scripts/qemu-lib.sh   # only for check()
+. ./scripts/qemu-lib.sh   # check(), check_that()
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/interrupt-count
 rm -rf "$OUT"
@@ -53,37 +52,14 @@ fi
 echo "exit=$host_status" > "$OUT/host-status.txt"
 
 echo "interrupt-count: TOTAL_INTERRUPTS values in config.mk"
-FIX="$OUT/config"
-mkdir -p "$FIX"
-: > "$OUT/config.txt"
-# config_case accept|reject <tag> <value>: parse the Makefile with that value, with make's default
-# shell (/bin/sh) and with bash (/bin/sh on some systems; its arithmetic wraps at 64 bits).
-config_case() {
-    local want="$1" tag="$2" value="$3" sh log got
-    cp Makefile "$FIX/Makefile"
-    sed "s/^TOTAL_INTERRUPTS = .*/TOTAL_INTERRUPTS = $value/" config.mk > "$FIX/config.mk"
-    grep -qxF "TOTAL_INTERRUPTS = $value" "$FIX/config.mk" || { echo "FAIL $tag: could not set the value" >> "$OUT/config.txt"; return; }
-    for sh in /bin/sh /bin/bash; do
-        log="$FIX/$tag-$(basename "$sh").log"
-        if make -s -C "$FIX" -n SHELL="$sh" build/config/rorthox-config.h > "$log" 2>&1; then got=accept; else got=reject; fi
-        if [ "$got" = reject ] && ! grep -qE '\*\*\* .*(TOTAL_INTERRUPTS|numeric config.mk values)' "$log"; then
-            got="reject (not by a config check: $(grep -m1 -F '***' "$log" || true))"
-        fi
-        echo "  TOTAL_INTERRUPTS = $value ($sh): $got"
-        [ "$got" = "$want" ] && echo "PASS $tag $sh" >> "$OUT/config.txt" || echo "FAIL $tag $sh" >> "$OUT/config.txt"
-    done
-}
-config_case accept 256         "256"
-config_case accept hex         "0x100"
-config_case accept comment     "256   # every x86 vector"
-config_case reject zero        "0"
-config_case reject 255         "255"
-config_case reject 257         "257"
-config_case reject 512         "512"
-config_case reject 65536       "65536"
-config_case reject leading-0   "0256"
-config_case reject wrap-hex    "0x10000000000000100"
-config_case reject wrap-dec    "18446744073709551872"
+. ./scripts/tests/lib/config-fixture.sh
+accept 256        "#define RORTHOX_TOTAL_INTERRUPTS 256"   TOTAL_INTERRUPTS=256
+accept hex        "#define RORTHOX_TOTAL_INTERRUPTS 0x100" TOTAL_INTERRUPTS=0x100
+accept comment    "#define RORTHOX_TOTAL_INTERRUPTS 256"   "TOTAL_INTERRUPTS=256   # every x86 vector"
+for value in 0 255 257 512 65536 0256 0x10000000000000100 18446744073709551872; do
+    # 0256 is refused as a number; the others as a count. Both name the value's kind or the key.
+    reject "TOTAL_INTERRUPTS=$value" "TOTAL_INTERRUPTS|numeric" TOTAL_INTERRUPTS=$value
+done
 
 r="$OUT/objects.txt"
 check "object checks ran"                                  "$OUT/objects-status.txt" "exit=0" line
@@ -99,15 +75,6 @@ check "no AddressSanitizer report"                        "$h" "AddressSanitizer
 check "callback array has 256 entries"                    "$h" "PASS count" line
 check "callbacks for vectors 0 to 255 are stored"         "$h" "PASS accept" line
 check "callbacks for -1, 256 ... INT_MAX are rejected"    "$h" "PASS reject" line
-c="$OUT/config.txt"
-for t in 256 hex comment; do
-    check "config.mk: TOTAL_INTERRUPTS $t accepted (sh)"   "$c" "PASS $t /bin/sh" line
-    check "config.mk: TOTAL_INTERRUPTS $t accepted (bash)" "$c" "PASS $t /bin/bash" line
-done
-for t in zero 255 257 512 65536 leading-0 wrap-hex wrap-dec; do
-    check "config.mk: TOTAL_INTERRUPTS $t rejected (sh)"   "$c" "PASS $t /bin/sh" line
-    check "config.mk: TOTAL_INTERRUPTS $t rejected (bash)" "$c" "PASS $t /bin/bash" line
-done
 if [ "$failures" -ne 0 ]; then
     echo "interrupt-count: $failures check(s) failed" >&2
     exit 1
