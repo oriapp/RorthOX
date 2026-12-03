@@ -136,6 +136,10 @@ void *kzalloc(size_t size) { forbidden("kzalloc"); return 0; }
 void kfree(void *ptr) { forbidden("kfree"); }
 char *panic_itoa(int i) { forbidden("itoa (shared static buffer)"); return 0; }
 char *panic_strcat(char *d, const char *s) { forbidden("strcat"); return 0; }
+// The registers, backtrace and log after the screen (panic.c) are checked in QEMU
+// (kernel-exceptions.sh, panic.sh); here they write nothing.
+void panic_report(uintptr_t panic_ebp) {}
+extern volatile int panic_in_progress;
 
 // --- guarded strings ----------------------------------------------------------------------------
 
@@ -215,6 +219,7 @@ static void run_panic(const char *msg, const char *file, int line)
     debug_len = 0;
     irq_off_calls = -1;
     pause_calls = 0;
+    panic_in_progress = 0;   // every case is a first panic
     // Through a pointer without noreturn, so a PANIC that returns is seen.
     void (*volatile panic)(const char *, const char *, int) = (void (*)(const char *, const char *, int))PANIC;
     if (setjmp(halt) == 0)

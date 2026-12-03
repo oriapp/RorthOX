@@ -1,5 +1,6 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
+#include "include/kernel/panic.h"
 #include "config.h"
 #include "kernel.h"
 #include "string/string.h"
@@ -68,6 +69,11 @@ int irqs_disabled(void)
     return !(flags & 0x200); // EFLAGS.IF, bit 9
 }
 
+// Set by the first PANIC. A PANIC while its report is written (a fault or a failed assert in
+// it) writes one line and halts, so the first panic's screen and report stay.
+volatile int panic_in_progress;
+volatile int panic_halted;
+
 void PANIC(const char *msg, const char *file, int line)
 {
     IRQ_OFF();
@@ -81,6 +87,19 @@ void PANIC(const char *msg, const char *file, int line)
     }
     char num[12];
     snprintf(num, sizeof(num), "%d", line);
+    if (panic_in_progress)
+    {
+        dbg_puts("panic during the panic report: ");
+        panic_debug_field(msg);
+        dbg_puts(" at ");
+        panic_debug_field(file);
+        dbg_puts(":");
+        dbg_puts(num);
+        dbg_puts("\n");
+        panic_halted = 1;
+        PAUSE();
+    }
+    panic_in_progress = 1;
     dbg_puts("\33[31m\n");
     dbg_puts("\033[1m[PANIC]: ");
     panic_debug_field(msg);
@@ -103,5 +122,8 @@ void PANIC(const char *msg, const char *file, int line)
             print("\n");
         }
     }
+    // The first line and the screen are out; now the details, which read the stack.
+    panic_report((uintptr_t)__builtin_frame_address(0));
+    panic_halted = 1;
     PAUSE();
 }

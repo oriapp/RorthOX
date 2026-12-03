@@ -437,6 +437,11 @@ class Results:
         self.lines = []
         open(path, "w").close()
 
+    def note(self, text):
+        """A "NOTE <text>" line: a fact the bash test needs, not an assertion."""
+        with open(self.path, "a") as f:
+            f.write("NOTE %s\n" % text)
+
     def add(self, ident, ok, detail=""):
         line = ("PASS %s" % ident) if ok else ("FAIL %s: %s" % (ident, detail))
         self.lines.append(line)

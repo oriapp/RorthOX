@@ -28,9 +28,11 @@ Everything in this list is checked by `make test` or was run in QEMU.
   and SSE (a Pentium III, an Athlon XP or newer); on an older one it stops at boot with a panic that names the
   missing feature.
 - **Exceptions:** a CPU exception in a user program ends only that program and the shell keeps working. An exception
-  in kernel code stops the machine with a panic screen showing the reason and `file:line`, and one line on the debug
-  port. An unmasked x87 error in a program (a division by zero after the program unmasked it in its control word,
-  say) is a #MF (vector 16) at the program's next waiting x87 instruction and ends the program the same way.
+  in kernel code stops the machine with a panic screen showing the reason, `file:line`, the vector and the error
+  code (and CR2 for a page fault), and writes a panic report (registers, backtrace, the last kernel log lines) to the
+  debug port and COM1. An unmasked x87 error in a program (a division by zero after the program unmasked it in its
+  control word, say) is a #MF (vector 16) at the program's next waiting x87 instruction and ends the program the same
+  way.
 - **Memory:** a block allocator for the kernel heap (100 MiB, 4 KiB blocks) that refuses requests it can't satisfy, and
   one paging directory per process. Each process has an 8 MiB allocation budget, counting every `malloc` and copied
   argument allocation rounded up to 4 KiB. User `malloc` clears every byte of its backing pages, including trailing
@@ -144,8 +146,8 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x114B2B | kernel image (`kernel.bin`, 84,780 bytes; the disk reserves 101,888) |
-| 0x115000-0x11664B | kernel `.bss` |
+| 0x100000-0x116B2F | kernel image (`kernel.bin`, 92,976 bytes; the disk reserves 101,888) |
+| 0x117000-0x11C74B | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
@@ -468,7 +470,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (84,780 bytes right now) |
+| `bin/kernel.bin` | the kernel (92,976 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,208,064 bytes) |
 

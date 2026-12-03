@@ -16,8 +16,8 @@ import tarfile
 
 ROOT = pathlib.Path.cwd()
 MANIFEST = 'build/ci-manifest.json'
-REQUIRED = {'bin/boot.bin', 'bin/kernel.bin', 'bin/os.bin', 'bin/rorthox.iso',
-            'build/kernelfull.o', 'build/kernel.map',
+REQUIRED = {'bin/boot.bin', 'bin/kernel.bin', 'bin/kernel.debug', 'bin/os.bin', 'bin/rorthox.iso',
+            'build/kernelfull.o', 'build/kernel.map', 'build/kernel.elf',
             'build/config/rorthox-config.h', 'build/config/rorthox-config.inc',
             'build/config/rorthox-config.ld', 'build/config/rorthox-config.env',
             'programs/stdlib/stdlib.elf',

@@ -25,8 +25,8 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['git', 'init', '-q', str(repo)], check=True)
     subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
                     'commit', '-q', '--allow-empty', '-m', 'fixture'], check=True)
-    required = ('bin/boot.bin', 'bin/kernel.bin', 'bin/os.bin', 'bin/rorthox.iso',
-                'build/kernelfull.o', 'build/kernel.map',
+    required = ('bin/boot.bin', 'bin/kernel.bin', 'bin/kernel.debug', 'bin/os.bin', 'bin/rorthox.iso',
+                'build/kernelfull.o', 'build/kernel.map', 'build/kernel.elf',
                 'build/config/rorthox-config.h', 'build/config/rorthox-config.inc',
                 'build/config/rorthox-config.ld', 'build/config/rorthox-config.env',
                 'programs/stdlib/stdlib.elf', 'out/release/bin/os.bin',

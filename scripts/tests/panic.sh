@@ -10,6 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/halt-state.sh
+. ./scripts/tests/lib/backtrace.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/panic
 mkdir -p "$OUT"
@@ -39,6 +40,8 @@ nmi_eip=$(sed -n 's/^eip=//p' "$OUT/halt-after-nmi.txt")
     echo "panics=$(log_count '\[PANIC\]')"
     echo "located=$(log_count ' at [^ ]+\.c:[0-9]+')"   # PANIC got a file and a line (none pinned)
     [ -n "$nmi_eip" ] && [ -n "$pause" ] && (( 16#$nmi_eip >= pause && 16#$nmi_eip < pause + 8 )) && echo "in PAUSE after nmi"
+    # The report's backtrace, named by symbolize.sh: PANIC was called from kernel_main, so it is a frame.
+    symbolized "$OUT/debugcon.log" "$OUT/frames.txt" && awk '$2 == "kernel_main" { found = 1 } END { exit !found }' "$OUT/frames.txt" && echo "kernel_main in the backtrace"
 } > "$OUT/state.txt" || true
 
 check "panic reported on debugcon"         "$OUT/debugcon.log" "[PANIC]: Failed to load shell.elf"
@@ -50,4 +53,5 @@ check "interrupts off"                     "$OUT/halt.txt"     "interrupts off" 
 check "NMI: CPU halted again"              "$OUT/halt-after-nmi.txt" "halted" line
 check "NMI: interrupts still off"          "$OUT/halt-after-nmi.txt" "interrupts off" line
 check "NMI: back in PAUSE"                 "$OUT/state.txt"    "in PAUSE after nmi" line
+check "backtrace names kernel_main"        "$OUT/state.txt"    "kernel_main in the backtrace" line
 finish panic

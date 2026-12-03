@@ -30,10 +30,10 @@ $(foreach key,$(PROFILE_SWITCHES),$(if $(filter-out y n,$(call profile_value,$(k
 CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
-FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/arch/console.o $(BUILD)/arch/serial.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o $(BUILD)/klog/klog.o
+FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/panic.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/arch/console.o $(BUILD)/arch/serial.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o $(BUILD)/klog/klog.o
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 # -MMD -MP: let the compiler record header dependencies (*.d) so editing a header rebuilds what uses it.
-FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
+FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fno-omit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
 # No compiler-emitted x87/MMX/SSE in supervisor code; the FPU context routines live in assembly.
 KERNEL_FLAGS = $(FLAGS) -mgeneral-regs-only -Wformat-security
 
@@ -76,6 +76,9 @@ $(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'#define USER_PROGRAM_STACK_SIZE $(USER_STACK_SIZE)' \
 		'#define RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START $(USER_STACK_TOP)' \
 		'#define RORTHOX_KERNEL_TSS_STACK_TOP $(KERNEL_TSS_STACK_TOP)' \
+		'#define RORTHOX_KERNEL_TSS_STACK_SIZE $(KERNEL_TSS_STACK_SIZE)' \
+		'#define RORTHOX_KERNEL_BOOT_STACK_TOP $(KERNEL_BOOT_STACK_TOP)' \
+		'#define RORTHOX_KERNEL_LOAD_ADDRESS $(KERNEL_LOAD_ADDRESS)' \
 		'#define KERNEL_CODE_SELECTOR $(KERNEL_CODE_SELECTOR)' \
 		'#define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
 		'#define USER_CODE_SEGMENT $(USER_CODE_SELECTOR)' \
@@ -301,7 +304,7 @@ endif
 
 $(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
 
-all: $(BIN)/os.bin
+all: $(BIN)/os.bin $(BIN)/kernel.debug
 
 $(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string $(BUILD)/klog:
 	@mkdir -p $@
@@ -362,6 +365,17 @@ $(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(CONFIG_LD) config.mk scripts/ch
 		rm -f $@; exit 1; \
 	fi; echo "kernel.bin: $$size of $$max bytes"
 
+# The same link as an ELF file, for gdb and scripts/symbolize.sh. Its bytes must be kernel.bin's,
+# or the addresses in a panic report would name the wrong code.
+$(BUILD)/kernel.elf: $(BIN)/kernel.bin
+	i686-elf-gcc $(KERNEL_FLAGS) -Wl,--oformat,elf32-i386 -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o
+	i686-elf-objcopy -O binary $@ $@.bin
+	@cmp -s $@.bin $(BIN)/kernel.bin || { echo "error: $@ doesn't hold the bytes of $(BIN)/kernel.bin"; rm -f $@ $@.bin $(BIN)/kernel.bin; exit 1; }
+	rm -f $@.bin
+
+$(BIN)/kernel.debug: $(BUILD)/kernel.elf
+	i686-elf-objcopy --only-keep-debug $< $@
+
 $(BIN)/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC)
 	nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $(BIN)/boot.bin
 
@@ -382,6 +396,9 @@ $(BUILD)/arch/serial.o: ./kernel/arch/i686/serial.c
 
 $(BUILD)/arch/sys.o: ./kernel/arch/i686/sys.c
 	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/sys.c -o $(BUILD)/arch/sys.o
+
+$(BUILD)/arch/panic.o: ./kernel/arch/i686/panic.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/panic.c -o $(BUILD)/arch/panic.o
 
 $(BUILD)/arch/pit.o: ./kernel/arch/i686/pit.c
 	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/pit.c -o $(BUILD)/arch/pit.o
@@ -482,6 +499,8 @@ $(BUILD)/disk/disk.o: ./kernel/disk/disk.c
 $(BUILD)/disk/streamer.o: ./kernel/disk/streamer.c
 		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/streamer.c -o $(BUILD)/disk/streamer.o
 
+# -Os lets GCC leave small functions without a frame and set one up only after a first branch
+# (shrink-wrapping), so a panic backtrace through fat16.c can miss a function's direct caller.
 $(BUILD)/fs/fat/fat16.o: ./kernel/fs/fat/fat16.c Makefile
 	i686-elf-gcc $(INCLUDES) -I ./kernel/fs -I ./kernel/fat $(KERNEL_FLAGS) -Os -std=gnu99 -c ./kernel/fs/fat/fat16.c -o $(BUILD)/fs/fat/fat16.o
 
@@ -578,10 +597,10 @@ test: all
 clean: user_programs_clean
 	rm -rf out
 	rm -rf $(BIN)/boot.bin
-	rm -rf $(BIN)/kernel.bin
+	rm -rf $(BIN)/kernel.bin $(BIN)/kernel.debug
 	rm -rf $(BIN)/os.bin $(BIN)/rorthox.iso $(BIN)/rorthox.iso.tmp $(BUILD)/iso
 	rm -rf ${FILES} $(FILES:.o=.d)
-	rm -rf $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests
+	rm -rf $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests
 
 .PHONY: all iso user_programs user_programs_clean smoke test clean
 

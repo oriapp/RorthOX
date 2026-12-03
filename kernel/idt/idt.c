@@ -10,6 +10,7 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
 #include "include/kernel/tty.h"
+#include "include/kernel/panic.h"
 #include "string/string.h"
 #include "isr80h/isr80h.h"
 
@@ -52,30 +53,19 @@ void pic_send_eoi(int interrupt)
     }
 }
 
-// Set once a fatal exception is being reported. Anything that comes in after that just halts.
+// Set once a fatal exception is being reported. Anything that comes in after that halts (a
+// ring 0 NMI only once PANIC has halted).
 static volatile int exception_fatal = 0;
+// Set by the first exception during that report, which writes one line about itself.
+static volatile int exception_nested = 0;
 
-static void exception_put_hex(uint32_t value)
-{
-    for (int shift = 28; shift >= 0; shift -= 4)
-    {
-        dbg_putc("0123456789abcdef"[(value >> shift) & 0xf]);
-    }
-}
+int current_syscall = -1;
 
 static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct interrupt_frame *frame, uint32_t cr2, const char *msg)
 {
     exception_fatal = 1;
-    dbg_puts("exception: vector=0x");
-    exception_put_hex(interrupt);
-    dbg_puts(" error=0x");
-    exception_put_hex(frame->error_code);
-    if (interrupt == 14)
-    {
-        dbg_puts(" cr2=0x");
-        exception_put_hex(cr2);
-    }
-    dbg_puts("\n");
+    // The exception line, and the frame for PANIC's report (registers and backtrace).
+    panic_set_exception(interrupt, frame, cr2);
     PANIC(msg, __FILE__, __LINE__);
 }
 
@@ -87,12 +77,29 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
     // The interrupted code may have had user segments loaded. Don't touch CR3 here: the
     // IDT is live before the kernel page directory exists.
     kernel_registers();
+    int from_user = (frame->cs & 3) == 3;
+    if (from_user)
+    {
+        // Ring 3 was running, so no syscall is: one that left through task_return is over.
+        current_syscall = -1;
+    }
     if (exception_fatal)
     {
+        // An NMI while the report of a fatal exception is still being written goes back to
+        // it (the NMI stub restores the segments), so the report isn't cut short. Once PANIC
+        // has halted, and for anything else, halt here.
+        if (interrupt == 2 && !from_user && !panic_halted)
+        {
+            return;
+        }
+        if (interrupt != 2 && !exception_nested)
+        {
+            exception_nested = 1;
+            panic_nested_exception(interrupt, frame);
+        }
         PAUSE();
     }
 
-    int from_user = (frame->cs & 3) == 3;
     if (interrupt == 2)
     {
         // An NMI is not the task's fault. From ring 3, switch tasks as before. From ring 0,
@@ -153,8 +160,15 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
     // keeps the kernel addressing.
     // Interrupt gates clear IF. Checked before kernel_page(), which needs the kernel page directory.
     KASSERT(irqs_disabled());
-    int from_user = (frame->cs & 3) == 3;
+    // kernel_page() loads the kernel data segments first: ring 3 may have left any selector in
+    // DS, even a null one, and the frame is read through DS.
     kernel_page();
+    int from_user = (frame->cs & 3) == 3;
+    if (from_user)
+    {
+        // Ring 3 was running, so no syscall is: one that left through task_return is over.
+        current_syscall = -1;
+    }
     if (interrupt_callbacks[interrupt] != 0)
     {
         if (from_user)
@@ -223,12 +237,17 @@ int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION i
 
 void *isr80h_handler(int command, struct interrupt_frame *frame)
 {
+    // The kernel data segments and directory before any memory access: ring 3 may have left any
+    // selector in DS, even a null one. Then the syscall for the panic report, before anything
+    // here can panic. eax is the caller's choice: only a number in the table is kept.
+    kernel_page();
+    current_syscall = (uint32_t)command < SYSCALL_COUNT ? command : -1;
     KASSERT(irqs_disabled());
     void *res = 0;
-    kernel_page();
     task_current_save_state(frame); // save the registers from this frame into the task
     struct task *entering = task_current();
     res = (void*)syscall_dispatch(command);
+    current_syscall = -1;
     // A handler that returns ends on the task that entered; the ones that switch tasks leave
     // through task_return and never get here.
     KASSERT(task_current() == entering);

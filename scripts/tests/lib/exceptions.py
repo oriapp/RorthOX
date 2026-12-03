@@ -30,9 +30,12 @@ nmi <socket> <map> <results>
     (it would reach interrupt_handler with its own vector) and no PANIC.
 kpf <socket> <map> <results>
     The shell is idle in its getkey syscall. Break at isr80h_handler, clear the present bit of the
-    PTE for KPF_ADDRESS in the shell's directory and put "mov eax, [KPF_ADDRESS]" at
-    isr80h_handler: #PF stub from ring 0 with error 0 and CR2, interrupt_handler gets vector 14,
+    PTE for KPF_ADDRESS in the shell's directory and put "mov [KPF_ADDRESS], eax" at
+    isr80h_handler: #PF stub from ring 0 with error 2 (write, not present) and CR2, interrupt_handler gets vector 14,
     the CPU's error code and cr2, then PANIC("Kernel exception"), PAUSE, CR3 untouched.
+reentry <socket> <map> <results>
+    QEMU waits at reset, the kernel panics on its own (no shell.elf). At PANIC put a ud2 at the start of
+    panic_report: the second PANIC must end in PAUSE.
 """
 
 import struct
@@ -500,6 +503,9 @@ def early_mode(sock, map_path, result_path, nested=None):
                 "cs %#x cr0 %#x eflags %#x current_task %#x idt %#x" %
                 (r.reg("cs"), cr["cr0"], r.reg("eflags"), r.read32(SYMBOLS["current_task"]), cr["idt_base"]))
         r.write(ret, b"\x0f\x0b")       # ud2
+        RES.note("injected=%#010x" % ret)
+        # idt_init's own return address is the report's #1: [ebp+4] while its frame is the current one.
+        RES.note("caller=%#010x" % r.read32(r.reg("ebp") + 4))
         for addr in (stub(6), SYMBOLS["interrupt_handler"], panic, pause):
             r.add_breakpoint(addr)
 
@@ -587,6 +593,7 @@ def nmi_mode(sock, map_path, result_path):
 
 # --- kpf ---------------------------------------------------------------------------------------
 
+KPF_ERROR = 2              # a write to a page that is not present, from ring 0
 KPF_ADDRESS = 0x07FFF000   # identity-mapped in every directory, above the kernel heap, never touched
 
 
@@ -609,14 +616,15 @@ def kpf_mode(sock, map_path, result_path):
         RES.add("kpf_armed", pde & 1 and pte & 1 and r.read32(SYMBOLS["current_task"]) != 0,
                 "cr3 %#x pde %#x pte %#x" % (cr3, pde, pte))
         r.write(pte_at, struct.pack("<I", pte & ~1))
-        r.write(handler, b"\xa1" + struct.pack("<I", KPF_ADDRESS))   # mov eax, [KPF_ADDRESS]
+        r.write(handler, b"\xa3" + struct.pack("<I", KPF_ADDRESS))   # mov [KPF_ADDRESS], eax
+        RES.note("injected=%#010x" % handler)
         for addr in (stub(14), SYMBOLS["interrupt_handler"], panic, pause):
             r.add_breakpoint(addr)
 
         eip = run_to(r, None, 10)
         frame = struct.unpack("<4I", r.read(r.reg("esp"), 16))
         cr = r.control_registers()
-        RES.add("kpf_stub", eip == stub(14) and frame[0] == 0 and frame[1] == handler and frame[2] == kernel_cs,
+        RES.add("kpf_stub", eip == stub(14) and frame[0] == KPF_ERROR and frame[1] == handler and frame[2] == kernel_cs,
                 "stopped at %s, frame %s" % (where(eip), ["%#x" % w for w in frame]))
         RES.add("kpf_cr2", cr["cr2"] == KPF_ADDRESS, "cr2 %#x" % cr["cr2"])
         if eip != stub(14):
@@ -626,7 +634,7 @@ def kpf_mode(sock, map_path, result_path):
         if eip == SYMBOLS["interrupt_handler"]:
             vector, f, cr2, words = handler_frame(r)
             RES.add("kpf_handler_frame", vector == 14 and f == esp - 32 and cr2 == KPF_ADDRESS and
-                    words[8] == 0 and words[9] == handler,
+                    words[8] == KPF_ERROR and words[9] == handler,
                     "vector %d frame %#x (want %#x) cr2 %#x error %#x ip %#x" % (vector, f, esp - 32, cr2, words[8], words[9]))
             eip = run_to(r, None, 10)
         else:
@@ -643,6 +651,28 @@ def kpf_mode(sock, map_path, result_path):
         fail_session(e)
 
 
+# --- reentry -----------------------------------------------------------------------------------
+
+def reentry_mode(sock, map_path, result_path):
+    setup(map_path, result_path)
+    pause = SYMBOLS["PAUSE"]
+    try:
+        r = connect(sock)
+        r.add_breakpoint(SYMBOLS["PANIC"])
+        eip = r.cont(60)
+        r.remove_breakpoint(SYMBOLS["PANIC"])
+        RES.add("reentry_armed", eip == SYMBOLS["PANIC"], "stopped at %s" % where(eip))
+        if eip != SYMBOLS["PANIC"]:
+            bail()
+        r.write(SYMBOLS["panic_report"], b"\x0f\x0b")     # ud2
+        r.add_breakpoint(pause)
+        eip = run_to(r, None, 10)
+        RES.add("halted_in_pause", eip == pause, "stopped at %s" % where(eip))
+        r.detach()
+    except (RspError, OSError) as e:
+        fail_session(e)
+
+
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
-    {"catch": catch_mode, "list": list_mode, "layout": layout_mode, "early": early_mode, "nmi": nmi_mode, "kpf": kpf_mode}[mode](*args)
+    {"catch": catch_mode, "list": list_mode, "layout": layout_mode, "early": early_mode, "nmi": nmi_mode, "kpf": kpf_mode, "reentry": reentry_mode}[mode](*args)

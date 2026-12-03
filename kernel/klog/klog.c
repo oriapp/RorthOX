@@ -156,6 +156,12 @@ uint32_t klog_copy(uint32_t *cursor, char *out, size_t len)
     {
         return 0;
     }
+    // A damaged ring (the panic report reads it after a fault) could make the searches below
+    // run for up to 2^32 bytes. A valid one never holds more than KLOG_RING_SIZE.
+    if (klog_tail - klog_head > KLOG_RING_SIZE)
+    {
+        return 0;
+    }
 
     uint32_t pos = *cursor;
     if (pos - klog_head > klog_tail - klog_head)
@@ -179,11 +185,17 @@ uint32_t klog_copy(uint32_t *cursor, char *out, size_t len)
     size_t copied = 0;
     while (pos != klog_tail)
     {
-        // The ring holds whole lines only, so every line ends in '\n' before the tail.
+        // The ring holds whole lines only, so every line ends in '\n' before the tail. The
+        // search still stops at the tail: the panic report reads the ring after a fault, when
+        // the kernel's memory may be damaged.
         uint32_t end = pos;
-        while (klog_ring[end % KLOG_RING_SIZE] != '\n')
+        while (end != klog_tail && klog_ring[end % KLOG_RING_SIZE] != '\n')
         {
             end++;
+        }
+        if (end == klog_tail)
+        {
+            break;
         }
         size_t line_len = end - pos + 1;
         if (line_len > len - copied)

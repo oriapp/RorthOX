@@ -5,6 +5,7 @@
 *.bin
 *.elf
 *.map
+*.debug
 *.ppm
 /build/config/
 /build/iso/
