@@ -13,6 +13,7 @@
 #include "loader/formats/elfloader.h" // abstract it like the vfs
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
+#include "include/kernel/klog.h"
 
 // The current process that is running
 struct process *current_process = 0;
@@ -441,6 +442,7 @@ int process_terminate(struct process *process)
 
     // Unlink the process from the processes array
     process_unlink(process);
+    klog_info("proc", "pid %d exit %s", process->id, process->filename);
     // The process is gone: tell the debug log (exit and fault alike)
     if (IS_ENABLED(CONFIG_TEST_HOOKS))
     {
@@ -781,6 +783,11 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     res = process_load_data(filename, _process);
     if (res < 0)
     {
+        // A missing file is not news: bare program names try every search path.
+        if (res != -ENOENT)
+        {
+            klog_warn("proc", "load refused (%d): %s", res, filename);
+        }
         goto out;
     }
 
@@ -823,6 +830,7 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     processes[process_slot] = _process;
     task_publish(_process->task);
     *process = _process;
+    klog_info("proc", "pid %d start %s", process_slot, _process->filename);
 
 out:
     if (res < 0)

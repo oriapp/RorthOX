@@ -40,6 +40,8 @@ check_that "serial and the debug port carry the same protocol lines, in the same
 check_that "every serial line ends in CR LF" test -s "$OUT/serial.log" -a \
     "$(LC_ALL=C grep -acv $'\r$' "$OUT/serial.log" || true)" = 0
 check "no kernel panic (debug log)" "$OUT/debugcon.log" "$Q_PANIC" absent
+klog_lines "$OUT/debugcon.log" > "$OUT/debugcon.klog"
+check_that "the kernel's boot line (info level, subsystem kernel) is on the debug port" grep -qE '^I \[[0-9]+\] kernel: ' "$OUT/debugcon.klog"
 
 echo "serial-console: no serial port (the default path: a missing UART must not hang the boot)"
 Q_SERIAL=none

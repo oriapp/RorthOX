@@ -64,7 +64,10 @@ if wait_shell "$BOOT_TIMEOUT"; then
     tap_check "badname: results and plan agree"
     wait_log '^# end 0:/blank[.]elf//' "$RUN_TIMEOUT" || true
     check_that "badname: the path stays inside one printable \"# end\" line" test \
-        "$(log_count forged)/$(lines "$Q_LOG" forged | LC_ALL=C grep -acE '^# end 0:/blank[.]elf//[[:print:]]*$')" = 1/1
+        "$(log_count '^# end .*forged')/$(lines "$Q_LOG" forged | LC_ALL=C grep -acE '^# end 0:/blank[.]elf//[[:print:]]*$')" = 1/1
+    # The kernel log names the path too (start and exit lines): each of those is one printable log line.
+    check_that "badname: every other line with the path is one printable kernel log line" test \
+        "$(lines "$Q_LOG" forged | LC_ALL=C grep -acvE '^(# end 0:/blank[.]elf//[[:print:]]*|[EWID] \[[0-9]+\] [^ :]+: [[:print:]]*)$')" = 0
 fi
 qemu_stop || true
 check_that "the shell wrote its ready marker" test "$(log_count '^# ready shell$')" -ge 1

@@ -45,6 +45,7 @@
 #   vga_expect <attribute> <text> the cells <text> has in one attribute, in the same form (attribute: 2 hex digits)
 #   vga_changed <dump> <dump>     the numbers (row * 80 + column) of the cells that differ, one per line
 #   protocol_lines <file>         the test protocol lines of a debug or serial log ("# " notes, results, plans), serial CRs removed
+#   klog_lines <file>             the kernel log lines ("I [<ticks>] <subsys>: <text>") of a debug or serial log, serial CRs removed
 #   program_status <name> [file]  the last "# exit <status> <name>" in <file> (default the log): the only reader
 #                                 of that line
 #   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
@@ -250,6 +251,11 @@ wait_shell() {
 # Serial lines end in CR LF, so the CR goes. The kernel's own log lines never start like these.
 protocol_lines() {
     tr -d '\r' < "$1" | grep -aE '^(# |ok |not ok |1\.\.)' || true
+}
+
+# klog_lines <file>: the kernel's log lines of a debug-port or serial log: "<L> [<ticks>] <subsys>: <text>", CRs removed.
+klog_lines() {
+    tr -d '\r' < "$1" | grep -aE '^[EWID] \[[0-9]+\] [^:]+: ' || true
 }
 
 # program_status <name> [file]: the status of the last "# exit <status> <argv0>" in <file> (default the log) whose

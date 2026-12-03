@@ -4,9 +4,12 @@
 #include "task/process.h"
 #include "task/task.h"
 #include "classic.h"
+#include "include/kernel/klog.h"
 
 static struct keyboard *keyboard_list_head = 0;
 static struct keyboard *keyboard_list_last = 0;
+// Set while keys are being dropped, so a full queue is logged once, not once per key.
+static int keyboard_full_logged = 0;
 
 void keyboard_init()
 {
@@ -76,8 +79,14 @@ void keyboard_push(uint16_t c)
     // A full queue drops the new key instead of overwriting one the program hasn't read yet.
     if (process->keyboard.tail - process->keyboard.head >= RORTHOX_KEYBOARD_BUFFER_SIZE)
     {
+        if (!keyboard_full_logged)
+        {
+            klog_warn("keyboard", "pid %d key queue full, dropping keys", process->id);
+            keyboard_full_logged = 1;
+        }
         return;
     }
+    keyboard_full_logged = 0;
 
     int real_index = keyboard_get_tail_index(process);
     process->keyboard.buffer[real_index] = c;

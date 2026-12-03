@@ -10,6 +10,7 @@
 #include "status.h"
 #include "kernel.h"
 #include "include/kernel/err.h"
+#include "include/kernel/klog.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <limits.h>
@@ -1755,6 +1756,7 @@ static int fat16_flush(struct disk *disk)
     struct fat_private *private = disk->fs_private;
     if (disk_flush(disk) < 0)
     {
+        klog_warn("fat16", "disk flush failed, writes are off until reboot");
         private->fat_cache_valid = 0;
         private->mutation_disabled = 1;
         return -EIO;

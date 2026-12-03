@@ -30,12 +30,12 @@ $(foreach key,$(PROFILE_SWITCHES),$(if $(filter-out y n,$(call profile_value,$(k
 CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
-FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/arch/console.o $(BUILD)/arch/serial.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o
+FILES = $(BUILD)/kernel.asm.o $(BUILD)/arch/sys.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/kernel.o $(BUILD)/arch/tty.o $(BUILD)/arch/console.o $(BUILD)/arch/serial.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o $(BUILD)/klog/klog.o
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 # -MMD -MP: let the compiler record header dependencies (*.d) so editing a header rebuilds what uses it.
 FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
 # No compiler-emitted x87/MMX/SSE in supervisor code; the FPU context routines live in assembly.
-KERNEL_FLAGS = $(FLAGS) -mgeneral-regs-only
+KERNEL_FLAGS = $(FLAGS) -mgeneral-regs-only -Wformat-security
 
 # The boot sector occupies the first reserved sector.
 KERNEL_SECTORS := $(shell echo $$(($(RESERVED_SECTORS) - 1)))
@@ -303,10 +303,10 @@ $(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
 
 all: $(BIN)/os.bin
 
-$(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string:
+$(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string $(BUILD)/klog:
 	@mkdir -p $@
 
-$(FILES) $(BIN)/boot.bin: | $(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string
+$(FILES) $(BIN)/boot.bin: | $(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string $(BUILD)/klog
 $(BIN)/kernel.bin: | $(BIN)
 
 # Keep the ATA disk image and GRUB ISO in sync; the raw build needs no GRUB tools.
@@ -496,6 +496,9 @@ $(BUILD)/fs/pparser.o: ./kernel/fs/pparser.c
 
 $(BUILD)/string/string.o: ./kernel/string/string.c
 	i686-elf-gcc $(INCLUDES) -I ./kernel/string $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/string/string.c -o $(BUILD)/string/string.o
+
+$(BUILD)/klog/klog.o: ./kernel/klog/klog.c
+	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/klog/klog.c -o $(BUILD)/klog/klog.o
 
 # Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf, profprobe.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
 user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)

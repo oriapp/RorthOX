@@ -97,6 +97,8 @@ check_that "release: syscall 27 with code 200 is answered like an unused number"
 check_that "release: nothing was written to the debug port" test -f "$OUT/release/debugcon.log" -a ! -s "$OUT/release/debugcon.log"
 check "release: the panic line is on the serial port" "$OUT/release/serial.log" "$Q_PANIC"
 check_that "release: the serial port carries no test protocol lines" test -z "$(protocol_lines "$OUT/release/serial.log")"
+klog_lines "$OUT/release/serial.log" > "$OUT/release/serial.klog"
+check_that "release: the kernel's boot line (info level, subsystem kernel) is on the serial port" grep -qE '^I \[[0-9]+\] kernel: ' "$OUT/release/serial.klog"
 check_that "release: QEMU still ran when the kernel halted (the exit device did not end it)" test "$running" = 1
 check "release: the kernel halted" "$OUT/release/halt.txt" "halted" line
 check "release: the kernel halted with interrupts off" "$OUT/release/halt.txt" "interrupts off" line

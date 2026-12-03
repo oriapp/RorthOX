@@ -9,6 +9,7 @@ static struct task tsk;
 struct process *process_current() { return &proc; }
 struct task *task_current() { return &tsk; }
 struct keyboard *classic_init() { return 0; }
+void klog(int level, const char *subsys, const char *fmt, ...) {}
 
 static int failed;
 static void expect(int ok, const char *what, int i, int got, int want)

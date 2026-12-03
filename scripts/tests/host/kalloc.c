@@ -302,3 +302,7 @@ void dbg_puts_printable(const char *str) {}
 
 // kernel/task/task.c asserts that interrupts are off in task_next, as they are in the kernel.
 int irqs_disabled(void) { return 1; }
+
+// process.c, streamer.c and fat16.c write kernel log lines; the host checks don't need them. Weak, so a
+// check that links the real kernel/klog/klog.c gets that one.
+__attribute__((weak)) void klog(int level, const char *subsys, const char *fmt, ...) {}

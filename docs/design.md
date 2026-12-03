@@ -116,6 +116,32 @@ Rules the kernel relies on are checked with `KASSERT()` and `BUG_ON()`
 (`kernel/include/kernel/assert.h`), in every build: a failed check panics with the
 expression, file and line.
 
+## Kernel log
+
+`klog(level, subsys, fmt, ...)` (`kernel/include/kernel/klog.h`, `kernel/klog/klog.c`)
+writes one line, `<E|W|I|D> [<ticks>] <subsys>: <text>`, with the PIT tick count since
+boot. Use `klog_err`, `klog_warn`, `klog_info` and `klog_debug`; debug lines are compiled in
+only with `CONFIG_KLOG_DEBUG` (debug and test builds). The format is the kernel's bounded
+`vsnprintf`, and the compiler checks it (`format(printf)`, `-Wformat-security`): pass text
+as an argument, `klog_info("proc", "%s", path)`, never as the format. A line is at most 160
+bytes; a longer one is cut and ends in `...`. After formatting, every byte outside
+0x20..0x7E becomes `?`, so a program's path can't start a line of its own or send escapes.
+The text after the subsystem can still hold program text (a path is put last), so a
+reader matches a line by its start, not by a search inside it.
+
+Every line goes into a 16 KiB ring in `.bss` that keeps the newest whole lines;
+`klog_copy()` reads it with a cursor (a byte count since boot) and starts again at the
+oldest line when the cursor fell behind. Lines at or above the console level also go to
+the consoles (debugcon, serial). The level starts at `KLOG_CONSOLE_LEVEL` in `config.mk`
+(debug in the debug build, info in test and release). Protocol lines (`# end`, `# ready`,
+syscall 26) are not log lines: they go to the consoles raw and never into the ring.
+
+klog runs with IF=0 like the rest of the kernel and asserts it, so the ring needs no lock.
+A klog called while one is running (from a console that logs) goes to the
+consoles only. Don't log per interrupt: an IRQ callback logs at most once per event, like
+the keyboard's "queue full". This is Linux's `printk` with its console list and log
+buffer, without the lockless parts.
+
 ## Left out on purpose
 
 Each of these fits better later, when something needs it:
