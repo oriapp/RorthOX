@@ -28,6 +28,7 @@
     "scripts/tests/file-syscalls.sh": 26.4,
     "scripts/tests/formatting.sh": 8.5,
     "scripts/tests/grub-boot.sh": 18.7,
+    "scripts/tests/heap-checks.sh": 1.5,
     "scripts/tests/heap-free.sh": 5.7,
     "scripts/tests/heap-oom.sh": 33.0,
     "scripts/tests/heap.sh": 3.5,

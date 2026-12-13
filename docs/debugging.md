@@ -11,6 +11,16 @@ Debug and test images expose test-only syscalls 26 and 27 and diagnostic I/O por
 0xE9 and 0xF4. Only release images are intended for real hardware. Release has no
 test-only syscall handlers, and unknown syscall numbers currently return zero.
 
+Debug and test images also check the kernel heap. `kfree` fills freed memory with 0x6B
+and `kmalloc` fills the rest of an allocation's last block, after the size it was asked
+for, with 0xCC. A free that finds the 0xCC bytes changed panics with "heap: write past
+the end", and an allocation that finds the 0x6B bytes of a freed block changed panics with
+"heap: write after free". A free of a pointer that doesn't start an allocation logs a
+warning and frees nothing. The checks cost time: each program start and exit checks and
+fills about 4 MiB of page tables, and each program load does the same for the file's
+buffer, all with interrupts off, so timer ticks and keys come late (most of all under
+TCG). Release images leave the checks out.
+
 ## Kernel log
 
 The kernel logs boot steps, each program start and exit, refused program loads and disk

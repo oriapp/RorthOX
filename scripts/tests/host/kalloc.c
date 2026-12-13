@@ -295,6 +295,14 @@ void kfree(void *ptr)
     memset(a->ptr, KALLOC_POISON, a->size);
 }
 
+// The kernel heap records allocation sizes only with CONFIG_HEAP_CHECKS; here every live
+// allocation has its size.
+size_t kheap_allocation_size(void *ptr)
+{
+    struct allocation *a = find(ptr);
+    return a && a->live ? a->size : 0;
+}
+
 // Every host check that links kernel/task/process.c links this file too. process_terminate logs
 // "# end <path>" to the debug port; the host checks don't need the line.
 void dbg_puts(const char *str) {}

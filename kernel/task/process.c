@@ -14,6 +14,7 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/assert.h"
 
 // The current process that is running
 struct process *current_process = 0;
@@ -73,10 +74,23 @@ static uint32_t process_allocation_charge(size_t size)
     return ((size + PAGING_PAGE_SIZE - 1U) / PAGING_PAGE_SIZE) * PAGING_PAGE_SIZE;
 }
 
+// Every heap allocation a program can write is a whole number of pages, so it has no heap slack
+// after its size: the canary of the heap checks never lies in user-writable memory.
 static void *process_zalloc_user(size_t size)
 {
     uint32_t charge = process_allocation_charge(size);
     return charge ? kzalloc(charge) : NULL;
+}
+
+// The same rule for each allocation the mapping paths give to a program (ELF segments come from
+// the loader, not from process_zalloc_user). Only the heap checks record the size.
+static void process_check_user_memory(void *ptr)
+{
+    if (IS_ENABLED(CONFIG_HEAP_CHECKS))
+    {
+        size_t size = kheap_allocation_size(ptr);
+        KASSERT(size && size % PAGING_PAGE_SIZE == 0);
+    }
 }
 
 static void process_uncharge_allocation(struct process *process, size_t size)
@@ -111,6 +125,7 @@ void *process_malloc(struct process *process, size_t size)
         goto out_err;
     }
 
+    process_check_user_memory(ptr);
     int res = paging_map_to(process->task->page_directory, ptr, ptr, paging_align_address(ptr+size), PAGING_IS_WRITEABLE | PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
     if (res < 0)
     {
@@ -621,6 +636,7 @@ static int process_load_data(const char *filename, struct process *process)
 
 int process_map_binary(struct process *process)
 {
+    process_check_user_memory(process->ptr);
     return paging_map_to(process->task->page_directory, (void*) RORTHOX_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address(process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
 }
 
@@ -639,6 +655,7 @@ static int process_map_elf(struct process *process)
             continue;
         }
         void *phdr_phys_address = elf_phdr_phys_address(elf_file, phdr);
+        process_check_user_memory(elf_file->segment_memory[i]);
         int flags = PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL;
         if (phdr->p_flags & PF_W)
         {
@@ -678,6 +695,7 @@ int process_map_memory(struct process *process)
     }
 
     // Finally map the stack
+    process_check_user_memory(process->stack);
     res = paging_map_to(process->task->page_directory, (void*)RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address(process->stack + USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
 
 out:
@@ -791,7 +809,7 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
         goto out;
     }
 
-    _process->stack = kzalloc(USER_PROGRAM_STACK_SIZE);
+    _process->stack = process_zalloc_user(USER_PROGRAM_STACK_SIZE);
     if (!_process->stack)
     {
         res = -ENOMEM;

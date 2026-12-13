@@ -556,9 +556,9 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 118 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 119 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`118 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`119 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -617,7 +617,7 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 | Boot and CPU setup | `smoke`, `boot-segments`, `kernel-bss`, `descriptor-tables`, `idt-load`, `interrupt-count`, `pic`, `pit`, `boot-clock` | the shell starts and runs programs with exit status 0; the boot sector's segments, stack and A20; GDT, IDT, PIC and PIT state |
 | GRUB boot | `multiboot-header`, `grub-boot` | the Multiboot header, and the ISO booting through GRUB into the same shell |
 | Exceptions and privilege | `exception-frames`, `exceptions`, `kernel-exceptions`, `early-fault`, `kassert`, `panic`, `panic-screen`, `task-flags`, `tss-io` | one frame layout; a user fault ends only that program; kernel faults panic, also before the heap exists; the runtime asserts; ring-3 access to ports and flags |
-| Memory | `heap`, `heap-free`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; user and kernel page permissions; the null page |
+| Memory | `heap`, `heap-free`, `heap-checks`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; the debug checks in `kmalloc` and `kfree` (a write past the end or into freed memory panics, bad frees change nothing, the release build leaves them out); user and kernel page permissions; the null page |
 | Programs and processes | `elf-segments`, `elf-unwind`, `elf-limit`, `raw-program`, `load-unwind`, `process-release`, `process-exit`, `task-list`, `program-lookup`, `program-lookup-config`, `config-values`, `program-arguments`, `command-arguments`, `argument-oom`, `fpu-state`, `sleep`, `sleep-idle`, `clock` | loading, refusing and releasing programs; arguments; task switching and sleeping; x87/SSE state per program |
 | Syscall boundary | `syscall-path`, `syscall-table`, `user-pointers` | return values and error codes, syscall table validation, bad user pointers |
 | Console and keyboard | `serial-console`, `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `klog`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; the serial console carrying the same protocol lines as the debug port; the kernel log (levels, the ring, line cuts, control bytes); key handling; the user library's string, line and time helpers; the shell's commands |

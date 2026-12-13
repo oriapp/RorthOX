@@ -180,28 +180,60 @@ void *heap_malloc(struct heap *heap, size_t size)
     return heap_malloc_blocks(heap, total_blocks);
 }
 
-void heap_free(struct heap *heap, void *ptr)
+// The first block of the allocation that starts at ptr, -1 if ptr doesn't start one.
+static int heap_allocation_start(struct heap *heap, void *ptr)
 {
     if (!ptr || !heap_validate_alignment(ptr))
     {
-        return;
+        return -1;
     }
 
     uintptr_t address = (uintptr_t)ptr;
     uintptr_t start = (uintptr_t)heap->saddr;
     if (address < start)
     {
-        return;
+        return -1;
     }
 
     uintptr_t block = (address - start) / RORTHOX_HEAP_BLOCK_SIZE;
     if (block >= heap->table->total)
     {
-        return;
+        return -1;
     }
 
     HEAP_BLOCK_TABLE_ENTRY entry = heap->table->entries[block];
     if (heap_get_entry_type(entry) != HEAP_BLOCK_TABLE_ENTRY_TAKEN || !(entry & HEAP_BLOCK_IS_FIRST))
+    {
+        return -1;
+    }
+
+    return (int)block;
+}
+
+uint32_t heap_allocation_blocks(struct heap *heap, void *ptr)
+{
+    int block = heap_allocation_start(heap, ptr);
+    if (block < 0)
+    {
+        return 0;
+    }
+
+    uint32_t count = 0;
+    for (size_t i = block; i < heap->table->total; i++)
+    {
+        count++;
+        if (!(heap->table->entries[i] & HEAP_BLOCK_HAS_NEXT))
+        {
+            break;
+        }
+    }
+    return count;
+}
+
+void heap_free(struct heap *heap, void *ptr)
+{
+    int block = heap_allocation_start(heap, ptr);
+    if (block < 0)
     {
         return;
     }

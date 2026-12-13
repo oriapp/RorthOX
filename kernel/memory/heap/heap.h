@@ -33,6 +33,9 @@ struct heap
 int heap_create(struct heap *heap, void *ptr, void *end, struct heap_table *table);
 void *heap_malloc(struct heap *heap, size_t size);
 void heap_free(struct heap *heap, void *ptr);
+// Number of blocks in the allocation that starts at ptr, 0 if ptr doesn't start one.
+// Reads the table only.
+uint32_t heap_allocation_blocks(struct heap *heap, void *ptr);
 
 #ifdef __cplusplus
 }
