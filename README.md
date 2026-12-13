@@ -550,15 +550,30 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
     -cdrom bin/rorthox.iso -boot d -debugcon stdio
 ```
 
+### Debugging
+
+```sh
+sudo apt-get install -y gdb-multiarch qemu-utils
+make debug                                # QEMU stops at the first instruction and waits for gdb
+gdb-multiarch -x scripts/gdb/rorthox.gdb  # in a second terminal: symbols, connection, rx-* commands
+```
+
+`make debug` boots the debug image under TCG with the gdbstub on `127.0.0.1:1234`. The gdb script adds
+`rx-tasks`, `rx-current`, `rx-pagewalk <address>`, `rx-log [n]` and `rx-syscalls`, and
+`.vscode/launch.json` is meant to do the same from VS Code (not tried there yet). `make run` boots the debug image without gdb.
+`make debug-faults` logs every interrupt, exception and CPU reset to `build/qemu.log`.
+`make replay-record` records a whole run (keys included) and `make replay` runs it again, instruction for
+instruction, where gdb can also step backwards (`reverse-stepi`). See [debugging](docs/debugging.md).
+
 ## Testing
 
 ```sh
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 119 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 121 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`119 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`121 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -710,12 +725,14 @@ programs/shell/    the shell
 programs/blank/    a small program that prints its arguments
 programs/*/        test-only programs, used by scripts/tests/ on a copy of the disk image
 scripts/           smoke test, test runner, QEMU helpers (qemu-lib.sh), ISO tool check (check-iso-tools.sh)
+scripts/gdb/       gdb commands for the kernel (rorthox.gdb); scripts/debug-qemu.sh starts QEMU for gdb
 scripts/tests/     the tests; host/ has the host C checks, lib/ the Python and gdbstub helpers
 config.mk          shared values: disk layout, addresses, selectors, key codes, program search list, RAM size
 Makefile           builds bin/boot.bin, bin/kernel.bin and bin/os.bin; make iso, make test, make smoke
 configure.sh       builds the i686-elf or x86_64-elf cross toolchain
 build.sh, qemu.sh, clean.sh, uninstall-config.sh   small wrappers
 iso.sh             make iso with the cross compiler on the PATH
+.vscode/           VS Code debugging through make debug
 ```
 
 ## Known limitations

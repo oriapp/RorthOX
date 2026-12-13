@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+#
+# The gdb commands of scripts/gdb/rorthox.gdb, run by a batch gdb against the debug image while the
+# shell waits for keys:
+#   - rx-tasks lists one task, the current one, and it runs 0:/shell.elf;
+#   - rx-log 5 prints the kernel log ring's newest 5 lines: the debug build sends every level to
+#     debugcon too, so they are the last 5 kernel log lines there;
+#   - rx-pagewalk finds the same physical page for the program's first page as QEMU's own walk
+#     (monitor gva2gpa) under the same CR3.
+# gdb reaches the gdbstub's Unix socket through scripts/tests/lib/unix_pipe.py (gdb itself connects only
+# to TCP ports), so tests running side by side don't share port 1234.
+#
+# Needs gdb-multiarch and python3. Without gdb-multiarch the test is skipped (exit 77); with
+# RORTHOX_REQUIRE_GDB=1 (CI) that is a failure instead.
+
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. ./scripts/qemu-lib.sh
+
+OUT=${RORTHOX_TEST_ROOT:-build/tests}/gdb-script
+rm -rf "$OUT"
+mkdir -p "$OUT"
+if ! command -v gdb-multiarch > /dev/null; then
+    if [ "${RORTHOX_REQUIRE_GDB:-0}" = 1 ]; then
+        echo "FAIL gdb-script: gdb-multiarch not found (RORTHOX_REQUIRE_GDB=1)" >&2
+        exit 1
+    fi
+    echo "SKIP gdb-script: gdb-multiarch not found (package gdb-multiarch)"
+    exit 77
+fi
+command -v python3 > /dev/null || { echo "gdb-script: python3 not found" >&2; exit 1; }
+for f in out/debug/bin/os.bin out/debug/bin/kernel.debug; do
+    [ -f "$f" ] || { echo "gdb-script: $f not found, run 'make PROFILE=debug all' first" >&2; exit 1; }
+done
+cp out/debug/bin/os.bin "$OUT/os.bin"
+
+GDB_DIR=
+cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
+Q_CLEANUP=cleanup
+trap qemu_exit EXIT
+GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
+
+fail() {
+    echo "FAIL gdb-script: $*" >&2
+    exit 1
+}
+
+echo "gdb-script: rx-tasks, rx-log and rx-pagewalk with the shell waiting"
+QEMU_FLAGS="-gdb unix:$GDB_DIR/gdb,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
+wait_shell 60 || fail "shell did not start"
+if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
+    RORTHOX_GDB_TARGET="| python3 -B scripts/tests/lib/unix_pipe.py $GDB_DIR/gdb" \
+    timeout 120 gdb-multiarch -nx -batch -x scripts/gdb/rorthox.gdb \
+    -ex 'echo @tasks\n' -ex 'rx-tasks' -ex 'echo @log\n' -ex 'rx-log 5' \
+    -ex 'echo @walk\n' -ex 'rx-pagewalk 0x400000' -ex 'echo @qemu\n' -ex 'monitor gva2gpa 0x400000' \
+    -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
+sed 's/^/  /' "$OUT/gdb.log"
+echo "exit=$status" > "$OUT/gdb-status.txt"
+section() { awk -v start="@$1" '$0 == start { on = 1; next } /^@/ { on = 0 } on' "$OUT/gdb.log"; }
+section tasks > "$OUT/tasks.txt"
+section log > "$OUT/rx-log.txt"
+section walk > "$OUT/walk.txt"
+section qemu > "$OUT/qemu-walk.txt"
+klog_lines "$Q_LOG" | tail -n 5 > "$OUT/klog-tail.txt"
+qemu_stop || :
+
+check "gdb ran the script and the commands"        "$OUT/gdb-status.txt" "exit=0" line
+check "no Python errors from the commands"         "$OUT/gdb.log" "Python Exception" absent
+check_that "rx-tasks lists one task" \
+    test "$(grep -cE '^[* ] task ' "$OUT/tasks.txt")" = 1
+check_that "the current task runs 0:/shell.elf" \
+    grep -qE '^\* task .* 0:/shell\.elf$' "$OUT/tasks.txt"
+check_that "rx-log 5 prints the last 5 kernel log lines" \
+    bash -c '[ "$(wc -l < "$1")" = 5 ] && cmp -s "$1" "$2"' _ "$OUT/klog-tail.txt" "$OUT/rx-log.txt"
+walk=$(sed -n 's/^0x00400000 -> \(0x[0-9a-f]*\).*/\1/p' "$OUT/walk.txt")
+gpa=$(sed -n 's/^gpa: \(0x[0-9a-f]*\).*/\1/p' "$OUT/qemu-walk.txt" | tr -d '\r')
+check_that "rx-pagewalk and QEMU find the same page" \
+    test -n "$walk" -a -n "$gpa" -a "$((walk))" = "$((${gpa:-0}))"
+finish gdb-script

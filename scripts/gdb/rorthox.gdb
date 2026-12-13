@@ -1,0 +1,279 @@
+# gdb commands for RorthOX. Start QEMU with `make debug` (or `make replay`), then from the
+# top of the checkout:
+#
+#   gdb-multiarch -x scripts/gdb/rorthox.gdb
+#
+# This loads the debug kernel's symbols (out/debug/bin/kernel.debug) and connects to QEMU on
+# localhost:1234 (localhost:$GDB_PORT when GDB_PORT is set, as for make debug).
+# RORTHOX_SYMBOLS=<file> and RORTHOX_GDB_TARGET=<host:port> change them;
+# RORTHOX_GDB_TARGET=none only defines the commands. Sourced after a connection (VS Code),
+# it only defines the commands. Needs a gdb with Python (gdb-multiarch on Ubuntu has it).
+#
+#   rx-tasks                    the task list: id, process, state, saved eip, path; * = current task
+#   rx-current                  the current task and process, and where the CPU is
+#   rx-pagewalk <address>       the page directory and page table entries for a virtual address
+#                               under the current CR3, flags decoded
+#   rx-log [n]                  the newest n lines of the kernel log ring (default 10)
+#   rx-syscalls [<number>|off]  print each syscall (or only <number>) as it is called; off stops it
+#
+# QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
+# use `hbreak` for anything set before the kernel is loaded.
+
+set architecture i386
+
+python
+import os
+
+import gdb
+
+
+def rx_read32(address):
+    return int.from_bytes(bytes(gdb.selected_inferior().read_memory(address, 4)), "little")
+
+
+def rx_text(value):
+    """A char array or char * as text, NULL-safe, non-printable bytes as '?'."""
+    try:
+        if value.type.strip_typedefs().code == gdb.TYPE_CODE_PTR and int(value) == 0:
+            return "(null)"
+        raw = value.string(encoding="latin-1", errors="replace")
+    except gdb.error as e:
+        return "(unreadable: %s)" % e
+    return "".join(c if " " <= c <= "~" else "?" for c in raw)
+
+
+def rx_need_target():
+    if gdb.selected_thread() is None:
+        raise gdb.GdbError("not connected to QEMU (make debug, then target remote localhost:1234)")
+
+
+def rx_connected():
+    try:
+        return gdb.selected_inferior().connection is not None
+    except AttributeError:
+        return gdb.selected_inferior().pid != 0
+
+
+def rx_setup():
+    symbols = os.environ.get("RORTHOX_SYMBOLS", "out/debug/bin/kernel.debug")
+    target = os.environ.get("RORTHOX_GDB_TARGET",
+                            "localhost:" + os.environ.get("GDB_PORT", "1234"))
+    if not gdb.objfiles():
+        if os.path.isfile(symbols):
+            gdb.execute("file " + symbols)
+        else:
+            print("rorthox.gdb: %s not found (make PROFILE=debug all)" % symbols)
+    if target != "none" and not rx_connected():
+        gdb.execute("target remote " + target)
+
+
+class RxTasks(gdb.Command):
+    """The task list: id, process id, state, saved eip and program path. * marks the current task."""
+
+    def __init__(self):
+        super().__init__("rx-tasks", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        current = int(gdb.parse_and_eval("current_task"))
+        task = gdb.parse_and_eval("task_head")
+        count = 0
+        # The list is short (one task per process); the bound stops a damaged list going round.
+        while int(task) != 0 and count < 256:
+            t = task.dereference()
+            if int(t["state"]) == int(gdb.parse_and_eval("TASK_SLEEPING")):
+                state = "sleeping until tick %d" % int(t["wake_tick"])
+            else:
+                state = "runnable"
+            process = t["process"]
+            if int(process) != 0:
+                pid = "%d" % int(process["id"])
+                path = rx_text(process["filename"])
+            else:
+                pid, path = "-", "(no process)"
+            print("%s task %-3d pid %-3s eip 0x%08x  %-28s %s" %
+                  ("*" if int(task) == current else " ", int(t["id"]), pid,
+                   int(t["registers"]["ip"]), state, path))
+            task = t["next"]
+            count += 1
+        if count == 0:
+            print("no tasks yet")
+
+
+class RxCurrent(gdb.Command):
+    """The current task, the process that owns the keyboard, and where the CPU is."""
+
+    def __init__(self):
+        super().__init__("rx-current", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        task = gdb.parse_and_eval("current_task")
+        if int(task) == 0:
+            print("current task: none (the kernel is still booting)")
+        else:
+            process = task["process"]
+            path = rx_text(process["filename"]) if int(process) != 0 else "(no process)"
+            print("current task: %d  %s" % (int(task["id"]), path))
+        process = gdb.parse_and_eval("current_process")
+        if int(process) == 0:
+            print("current process: none")
+        else:
+            print("current process: pid %d  %s" % (int(process["id"]), rx_text(process["filename"])))
+        pc = int(gdb.parse_and_eval("$pc"))
+        ring = int(gdb.parse_and_eval("$cs")) & 3
+        where = gdb.execute("info symbol 0x%x" % pc, to_string=True).strip()
+        print("cpu: ring %d  eip 0x%08x  %s" % (ring, pc, where))
+
+
+PAGE_FLAGS = [(0x01, "present"), (0x02, "writable"), (0x04, "user"), (0x08, "write-through"),
+              (0x10, "cache-disabled"), (0x20, "accessed"), (0x40, "dirty"), (0x80, "4MiB"),
+              (0x100, "global")]
+
+
+def rx_flags(entry, directory):
+    names = []
+    for bit, name in PAGE_FLAGS:
+        # Bit 7 is PS in a directory entry and PAT in a table entry.
+        if bit == 0x80 and not directory:
+            name = "pat"
+        if entry & bit:
+            names.append(name)
+    if entry & 0x01:
+        if not entry & 0x02:
+            names.append("read-only")
+        if not entry & 0x04:
+            names.append("supervisor")
+    return " ".join(names) if names else "not present"
+
+
+class RxPagewalk(gdb.Command):
+    """rx-pagewalk <address>: the page directory and page table entry for a virtual address under
+    the current CR3, with their flags. The tables are read through gdb, which reads virtual
+    addresses: that works because every RorthOX page directory maps the kernel heap, where the
+    tables are, one to one."""
+
+    def __init__(self):
+        super().__init__("rx-pagewalk", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        if not arg.strip():
+            raise gdb.GdbError("usage: rx-pagewalk <address>")
+        address = int(gdb.parse_and_eval(arg)) & 0xFFFFFFFF
+        cr0 = int(gdb.parse_and_eval("$cr0")) & 0xFFFFFFFF
+        cr3 = int(gdb.parse_and_eval("$cr3")) & 0xFFFFFFFF
+        cr4 = int(gdb.parse_and_eval("$cr4")) & 0xFFFFFFFF
+        if not cr0 & 0x80000000:
+            print("paging is off (CR0.PG = 0): 0x%08x is the physical address" % address)
+            return
+        directory = cr3 & 0xFFFFF000
+        pde_at = directory + (address >> 22) * 4
+        pde = rx_read32(pde_at)
+        print("CR3 0x%08x" % cr3)
+        print("PDE %4d at 0x%08x = 0x%08x  %s" % (address >> 22, pde_at, pde, rx_flags(pde, True)))
+        if not pde & 0x01:
+            return
+        if pde & 0x80 and cr4 & 0x10:
+            print("0x%08x -> 0x%08x (4 MiB page)" % (address, (pde & 0xFFC00000) | (address & 0x3FFFFF)))
+            return
+        pte_at = (pde & 0xFFFFF000) + ((address >> 12) & 0x3FF) * 4
+        pte = rx_read32(pte_at)
+        print("PTE %4d at 0x%08x = 0x%08x  %s" % ((address >> 12) & 0x3FF, pte_at, pte, rx_flags(pte, False)))
+        if pte & 0x01:
+            print("0x%08x -> 0x%08x" % (address, (pte & 0xFFFFF000) | (address & 0xFFF)))
+
+
+class RxLog(gdb.Command):
+    """rx-log [n]: the newest n lines (default 10) of the kernel log ring."""
+
+    def __init__(self):
+        super().__init__("rx-log", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        n = int(gdb.parse_and_eval(arg)) if arg.strip() else 10
+        if n < 1:
+            raise gdb.GdbError("usage: rx-log [n], n >= 1")
+        ring = gdb.parse_and_eval("klog_ring")
+        size = ring.type.sizeof
+        head = int(gdb.parse_and_eval("klog_head")) & 0xFFFFFFFF
+        tail = int(gdb.parse_and_eval("klog_tail")) & 0xFFFFFFFF
+        # Byte counters since boot; the ring holds the bytes from head to tail.
+        length = (tail - head) & 0xFFFFFFFF
+        if length > size:
+            raise gdb.GdbError("the log ring looks damaged: head %#x tail %#x" % (head, tail))
+        base = int(ring.address)
+        start = head % size
+        first = min(length, size - start)
+        inferior = gdb.selected_inferior()
+        data = bytes(inferior.read_memory(base + start, first)) if first else b""
+        if length > first:
+            data += bytes(inferior.read_memory(base, length - first))
+        # Stopped inside klog_drop_oldest, head is in the middle of a line: drop that part, as
+        # the kernel's reader does for a cursor.
+        if head != 0 and bytes(inferior.read_memory(base + (head - 1) % size, 1)) != b"\n":
+            data = data[data.find(b"\n") + 1:] if b"\n" in data else b""
+        lines = data.decode("latin-1").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        for line in lines[-n:]:
+            print("".join(c if " " <= c <= "~" else "?" for c in line))
+
+
+class RxSyscallTrace(gdb.Breakpoint):
+    def __init__(self, only):
+        super().__init__("syscall_dispatch")
+        self.only = only
+
+    def stop(self):
+        number = int(gdb.parse_and_eval("number"))
+        if self.only is not None and number != self.only:
+            return False
+        names = gdb.parse_and_eval("syscall_names")
+        count = names.type.sizeof // names[0].type.sizeof
+        # number comes straight from the program's eax: only names inside the table, and a
+        # slot this build leaves out is NULL.
+        name = "(unknown)"
+        if 0 <= number < count and int(names[number]) != 0:
+            name = rx_text(names[number])
+        task = gdb.parse_and_eval("current_task")
+        path = "(no task)"
+        if int(task) != 0 and int(task["process"]) != 0:
+            path = rx_text(task["process"]["filename"])
+        print("syscall %d %s  %s" % (number, name, path))
+        return False
+
+
+class RxSyscalls(gdb.Command):
+    """rx-syscalls [<number>|off]: print every syscall (or only <number>) as it is called,
+    with the calling program; off removes the trace. The shell asks for keys in a loop
+    (syscall 2), so tracing everything is busy while it waits."""
+
+    def __init__(self):
+        super().__init__("rx-syscalls", gdb.COMMAND_USER)
+        self.trace = None
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        arg = arg.strip()
+        # gdb's own delete may have removed the breakpoint already.
+        if self.trace is not None and self.trace.is_valid():
+            self.trace.delete()
+        self.trace = None
+        if arg == "off":
+            print("syscall trace off")
+            return
+        only = int(gdb.parse_and_eval(arg)) if arg else None
+        self.trace = RxSyscallTrace(only)
+        print("tracing %s; continue to see them, rx-syscalls off to stop" %
+              ("syscall %d" % only if only is not None else "every syscall"))
+
+
+RxTasks()
+RxCurrent()
+RxPagewalk()
+RxLog()
+RxSyscalls()
+rx_setup()
+end

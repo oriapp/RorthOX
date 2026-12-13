@@ -38,3 +38,70 @@ timer ticks, ticks that pile up are lost, and the clock and sleeps run late for 
 program. QEMU doesn't model the baud rate. In debug and
 test builds, debugcon and serial also carry the lines programs write through syscall 26,
 so only the ring holds kernel lines alone.
+
+## gdb
+
+```sh
+make debug                                # terminal 1: QEMU stopped at the first instruction
+gdb-multiarch -x scripts/gdb/rorthox.gdb  # terminal 2, from the top of the checkout
+```
+
+`make debug` builds the debug profile and starts `scripts/debug-qemu.sh`: QEMU waits at the reset
+vector with its gdbstub on `127.0.0.1:1234`. `GDB_PORT=<port>` picks another port; run gdb with the
+same `GDB_PORT` and the script connects there (`RORTHOX_GDB_TARGET=<host:port>` names any target;
+`.vscode/launch.json` always uses 1234). A triple fault pauses QEMU instead of ending it, so gdb
+still shows the CPU state at the fault. COM1 goes to the terminal and debugcon to
+`out/debug/debugcon.log`. `scripts/gdb/rorthox.gdb` loads the symbols
+from `out/debug/bin/kernel.debug` and connects, so `break kernel_main` and `continue` work straight
+away. QEMU runs under TCG here, never KVM: under KVM a breakpoint set this early is a byte in guest
+memory, the boot sector loads the kernel over it, and it is never hit (`hbreak` works there).
+`make run` builds the debug profile and boots it with `./qemu.sh`, without gdb.
+
+The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multiarch` has it):
+
+| Command | What it shows |
+|---|---|
+| `rx-tasks` | every task: id, process id, saved `eip`, runnable or sleeping, program path; `*` marks the current one |
+| `rx-current` | the current task, the process that has the keyboard, the CPU's ring and `eip` |
+| `rx-pagewalk <address>` | the page directory and page table entries for a virtual address under the current CR3, with their flags |
+| `rx-log [n]` | the newest `n` lines (default 10) of the kernel log ring |
+| `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
+
+The shell asks for a key in a loop (syscall 2), so a trace of every syscall is busy while it waits.
+`.vscode/launch.json` is meant to do the same from VS Code (C/C++ extension): it runs `make debug`
+first and sources the script after connecting. It hasn't been tried in VS Code yet.
+
+## Faults
+
+`make debug-faults` boots the current profile's image (`PROFILE=debug` for the debug one) under TCG
+with `-d int,cpu_reset -no-reboot` and writes QEMU's log to `build/qemu.log`
+(`out/<profile>/build/qemu.log`). Every exception and interrupt is there with the registers, and a
+triple fault ends QEMU instead of rebooting, so the last `check_exception` lines are the ones that
+killed it. Every interrupt and syscall adds a register dump: while the shell waits for keys the log
+grows by about 100 MB a second, so stop QEMU soon after the fault.
+
+## Record and replay
+
+```sh
+make replay-record    # boot the debug image and record everything until QEMU ends
+make replay           # replay it, stopped at the start, waiting for gdb
+```
+
+`make replay-record` runs the debug image like `make run` and records the run, keys included, in
+`out/debug/replay/` until you close QEMU. It keeps its own copy of the disk image, so a later build
+doesn't change the replay. `make replay` runs exactly the same instructions again: same timer ticks,
+same disk data, same output (debugcon goes to `out/debug/replay/debugcon-replay.log`). Keys typed
+during a replay do nothing; the recorded ones come back. With gdb attached
+(`gdb-multiarch -x scripts/gdb/rorthox.gdb`) you can also go backwards:
+
+```
+(gdb) break kernel_main
+(gdb) continue
+(gdb) stepi
+(gdb) reverse-stepi        # back one instruction
+(gdb) reverse-continue     # back to the last breakpoint hit
+```
+
+Both run under TCG with `-icount shift=7`, without a network card, and the disk goes through
+QEMU's `blkreplay` driver, so that disk reads complete at the same instruction in both runs. Extra
+QEMU flags (`QEMU_FLAGS` or after the script) must be the same for both.

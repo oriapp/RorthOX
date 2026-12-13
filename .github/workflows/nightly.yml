@@ -93,6 +93,8 @@ jobs:
           RORTHOX_ACCEL: tcg
         run: |
           ./ci/run.sh make all iso
+          ./ci/run.sh make PROFILE=release all
+          ./ci/run.sh make PROFILE=debug all
           mkdir -p build/ci
           ./ci/run.sh python3 -B scripts/ci-artifact.py create build/ci/production.tar.gz build/ci/production.sha256
           read -r manifest < build/ci/production.sha256
@@ -174,6 +176,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           RORTHOX_ACCEL: ${{ matrix.accel }}
           RORTHOX_REQUIRE_ISO: '1'
+          RORTHOX_REQUIRE_GDB: '1'
           RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
         run: |
           mkdir -p build/ci
@@ -229,6 +232,7 @@ jobs:
           MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
           RORTHOX_ACCEL: tcg
           RORTHOX_REQUIRE_ISO: '1'
+          RORTHOX_REQUIRE_GDB: '1'
           RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
         run: |
           mkdir -p build/ci/nightly/flake

@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 'build/config/rorthox-config.h', 'build/config/rorthox-config.inc',
                 'build/config/rorthox-config.ld', 'build/config/rorthox-config.env',
                 'programs/stdlib/stdlib.elf', 'out/release/bin/os.bin',
-                'out/debug/bin/os.bin', 'out/debug/bin/kernel.bin')
+                'out/debug/bin/os.bin', 'out/debug/bin/kernel.bin', 'out/debug/bin/kernel.debug')
     for name in required:
         p = repo / name
         p.parent.mkdir(parents=True, exist_ok=True)

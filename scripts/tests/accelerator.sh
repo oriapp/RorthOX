@@ -331,6 +331,7 @@ lint() {
         code=$(grep -v '^[[:space:]]*#' "$f")
         case "${f##*/}" in
             qemu-lib.sh | qemu-accel.sh | run-tests.sh | ci-artifact.py) ;;   # QEMU and its version
+            debug-qemu.sh) ;;   # developer launcher: TCG on purpose (record/replay, gdb)
             *) if grep -qE 'qemu-system-|"\$QEMU"|\$\{QEMU[:}]|\$QEMU([^_A-Za-z0-9]|$)' <<< "$code"; then
                    echo "starts QEMU itself: $f"; fi ;;
         esac

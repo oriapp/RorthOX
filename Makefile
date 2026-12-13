@@ -594,14 +594,41 @@ test: all
 	@if ./scripts/check-iso-tools.sh > /dev/null 2>&1; then $(MAKE) --no-print-directory iso; fi
 	./scripts/run-tests.sh -j $(TEST_JOBS)
 
+# Debugging (docs/debugging.md). debug: build the debug profile and boot it stopped at the first
+# instruction, waiting for gdb on localhost:1234 (gdb-multiarch -x scripts/gdb/rorthox.gdb).
+# run: build and boot the debug profile (./qemu.sh). replay-record: boot the debug image and record
+# everything until QEMU ends; replay: replay that recording, waiting for gdb.
+debug:
+	$(MAKE) PROFILE=debug all
+	./scripts/debug-qemu.sh
+
+run:
+	PROFILE=debug ./qemu.sh
+
+replay-record:
+	$(MAKE) PROFILE=debug all
+	./scripts/debug-qemu.sh --record
+
+replay:
+	./scripts/debug-qemu.sh --replay
+
+# Boot this profile's image under TCG and log every interrupt and exception and each CPU reset to
+# $(BUILD)/qemu.log; a triple fault ends QEMU instead of rebooting. Every interrupt and syscall adds a
+# register dump, and the shell makes thousands of syscalls a second while it waits for keys: the log
+# grows by about 100 MB a second, so stop QEMU soon after the fault.
+debug-faults: all
+	qemu-system-i386 -accel tcg -m $(QEMU_RAM_MIB) -no-reboot -d int,cpu_reset -D $(BUILD)/qemu.log \
+		-drive file=$(BIN)/os.bin,format=raw,index=0,media=disk -serial stdio \
+		-debugcon file:$(BUILD)/debugcon.log $(QEMU_FLAGS)
+
 clean: user_programs_clean
 	rm -rf out
 	rm -rf $(BIN)/boot.bin
 	rm -rf $(BIN)/kernel.bin $(BIN)/kernel.debug
 	rm -rf $(BIN)/os.bin $(BIN)/rorthox.iso $(BIN)/rorthox.iso.tmp $(BUILD)/iso
 	rm -rf ${FILES} $(FILES:.o=.d)
-	rm -rf $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests
+	rm -rf $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests $(BUILD)/qemu.log
 
-.PHONY: all iso user_programs user_programs_clean smoke test clean
+.PHONY: all iso user_programs user_programs_clean smoke test clean debug run replay-record replay debug-faults
 
 -include $(FILES:.o=.d)

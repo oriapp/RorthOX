@@ -13,7 +13,7 @@ follows where there is one.
 2. Write the handler with `SYSCALL_DEFINEn` in `kernel/isr80h/`. Its argument count and
    types must match the row, or it doesn't compile; an `all` or `test` row with no handler fails to link.
 3. Add a test that checks the result the syscall returns, through the user wrapper the
-   table generated.
+   table produced.
 4. Run `make syscall-docs` to refresh [the syscall reference](syscalls.md);
    `syscall-table` fails when the committed copy is stale.
 

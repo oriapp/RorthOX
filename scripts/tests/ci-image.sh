@@ -86,7 +86,7 @@ digest=ghcr.io/oriapp/rorthox-build@sha256:1111111111111111111111111111111111111
     cd "$work"
     export PATH="$tmp/bin:$PATH" DOCKER_ARGS="$tmp/argv" DOCKER_EXIT=37
     unset RORTHOX_IN_IMAGE RORTHOX_TEST_ROOT RORTHOX_TEST_TIMEOUT RORTHOX_ACCEL_PROBE_TIMEOUT
-    export RORTHOX_IMAGE_REF="$digest" GITHUB_ACTIONS=true RORTHOX_REQUIRE_ISO=1
+    export RORTHOX_IMAGE_REF="$digest" GITHUB_ACTIONS=true RORTHOX_REQUIRE_GDB=1 RORTHOX_REQUIRE_ISO=1
     export GITHUB_TOKEN=secret ACTIONS_RUNTIME_TOKEN=secret GITHUB_ENV="$tmp/secret"
     export GITHUB_OUTPUT="$tmp/secret" GITHUB_STEP_SUMMARY="$tmp/secret"
     export RORTHOX_ACCEL=tcg
@@ -99,7 +99,7 @@ expected=(run --rm --init --user "$(id -u):$(id -g)" --network none
           --cap-drop ALL --security-opt no-new-privileges --pids-limit 512
           --memory 4g -v "$root:/work" -w "/work/${work#"$root"/}")
 # Forced-TCG candidate jobs must not attach KVM even on a host where it is available.
-expected+=(-e GITHUB_ACTIONS=true -e RORTHOX_ACCEL=tcg -e RORTHOX_REQUIRE_ISO=1
+expected+=(-e GITHUB_ACTIONS=true -e RORTHOX_ACCEL=tcg -e RORTHOX_REQUIRE_GDB=1 -e RORTHOX_REQUIRE_ISO=1
            "$digest" /bin/printf '%s' 'a b')
 [ "${#expected[@]}" = "${#actual[@]}" ] || fail "docker argv length ${#actual[@]}, expected ${#expected[@]}"
 for i in "${!expected[@]}"; do

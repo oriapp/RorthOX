@@ -21,7 +21,8 @@ REQUIRED = {'bin/boot.bin', 'bin/kernel.bin', 'bin/kernel.debug', 'bin/os.bin', 
             'build/config/rorthox-config.h', 'build/config/rorthox-config.inc',
             'build/config/rorthox-config.ld', 'build/config/rorthox-config.env',
             'programs/stdlib/stdlib.elf',
-            'out/release/bin/os.bin', 'out/debug/bin/os.bin', 'out/debug/bin/kernel.bin'}
+            'out/release/bin/os.bin', 'out/debug/bin/os.bin', 'out/debug/bin/kernel.bin',
+            'out/debug/bin/kernel.debug'}
 
 
 def allowed(name):

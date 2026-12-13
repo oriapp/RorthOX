@@ -93,7 +93,7 @@ class Rsp:
         self.sock.sendall(data)
 
     def _send_packet(self, payload):
-        if payload[:1] in ("c", "s", "?", "D"):
+        if payload[:1] in ("c", "s", "?", "D", "b"):
             self._stopped()
         body = payload.encode("latin-1")
         frame = b"$" + body + b"#" + ("%02x" % (sum(body) & 0xFF)).encode()
@@ -249,6 +249,11 @@ class Rsp:
         if self.eip_moved:
             raise RspError("single step after the debugger moved eip from %#x" % self.stop_eip)
         return self._check_stop(self.request("s"))
+
+    def reverse_step(self):
+        """One instruction back ("bs"). QEMU offers it only while it replays a recording (qSupported
+        has ReverseStep+); sent to any other QEMU it trips an assertion."""
+        return self._check_stop(self.request("bs"))
 
     # QEMU (seen with 8.2.2) can end a single step before the instruction ran and still report it
     # as a finished step, with eip unchanged. Stepping off a breakpoint tries again a few times.

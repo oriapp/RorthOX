@@ -180,6 +180,7 @@ jobs:
           MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
           SHARD: ${{ matrix.shard }}
           RORTHOX_REQUIRE_ISO: '1'
+          RORTHOX_REQUIRE_GDB: '1'
           RORTHOX_ACCEL: auto
           RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
           TEST_MODE: ${{ needs.select.outputs.mode }}
@@ -199,6 +200,7 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 1 && steps.image-id.outcome == 'success' }}
         env:
           RORTHOX_REQUIRE_ISO: '1'
+          RORTHOX_REQUIRE_GDB: '1'
           RORTHOX_ACCEL: tcg
           RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
           TEST_MODE: ${{ needs.select.outputs.mode }}

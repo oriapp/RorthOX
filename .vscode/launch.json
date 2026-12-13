@@ -1,0 +1,25 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "RorthOX kernel (make debug)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/out/debug/bin/kernel.debug",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "miDebuggerPath": "gdb-multiarch",
+            "miDebuggerServerAddress": "localhost:1234",
+            "targetArchitecture": "x86",
+            "stopAtConnect": true,
+            "preLaunchTask": "make debug",
+            "postRemoteConnectCommands": [
+                {
+                    "description": "RorthOX gdb commands (rx-tasks, rx-log, ...)",
+                    "text": "source ${workspaceFolder}/scripts/gdb/rorthox.gdb",
+                    "ignoreFailures": true
+                }
+            ]
+        }
+    ]
+}
