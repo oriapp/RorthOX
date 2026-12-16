@@ -10,8 +10,10 @@
  * long. A name that fits but names no file must still reach the loader and fail there (some other
  * error). Syscall 6 (start a program) must return -EINVARG for them too. Results go to the debug
  * log (tap.h), then "# fits <n>" (the longest name that fits) and the plan. Last, the program
- * starts blank.elf by a name of exactly that length, which must run: the kernel's "# end" line
- * for it is what the test script looks for, and for the absence of one for any other length.
+ * starts blank.elf by a name of exactly that length through a chain of directories (see
+ * make_deep_name; the test script makes the same chain in the image). That name opens a file only
+ * when it reaches the loader whole: the test script looks for the kernel's "# end" line for that
+ * path, and counts that blank.elf ran no more often than that.
  */
 #include "rorthox.h"
 #include "stdlib.h"
@@ -26,6 +28,7 @@ int load_start_result(const char *filename) __asm__("rorthox_process_load_start"
 // Longest name that fits after "0:/" with its terminator.
 #define FITS (RORTHOX_MAX_PATH - 4)
 
+_Static_assert(FITS >= 11 && FITS < 9 * 26 + 9, "make_deep_name takes 11..242 characters");
 _Static_assert(RORTHOX_COMMAND_ARGUMENT_SIZE > 300, "pathtest uses names of up to 511 characters");
 
 // One result: passed if <got> is <want>.
@@ -61,6 +64,30 @@ static void make_name(char *out, int length, const char *start, char pad)
         out[i] = pad;
     }
     out[i] = 0;
+}
+
+// A name of <length> characters that ends in blank.elf after a chain of directories: "aaaaaaaa/",
+// "bbbbbbbb/" and so on, each name at most 8 characters, the last ones shorter so the length comes
+// out exact. scripts/tests/syscall-path.sh makes the same chain (deep_name there).
+static void make_deep_name(char *out, int length)
+{
+    int rest = length - 9;
+    int at = 0;
+    for (int depth = 0; rest > 0; depth++)
+    {
+        int n = rest - 1 > 8 ? 8 : rest - 1;
+        if (rest - (n + 1) == 1)
+        {
+            n--;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            out[at++] = 'a' + depth;
+        }
+        out[at++] = '/';
+        rest -= n + 1;
+    }
+    strcpy(out + at, "blank.elf");
 }
 
 int main(int argc, char **argv)
@@ -101,8 +128,8 @@ int main(int argc, char **argv)
     tap_note("fits", FITS);
     int failed = tap_done();
 
-    // blank.elf by a name of FITS characters: it must run.
-    make_name(command->argument, FITS, "blank.elf", '/');
+    // blank.elf by a name of FITS characters: it must run, and only the whole name names it.
+    make_deep_name(command->argument, FITS);
     command->next = 0;
     rorthox_system(command);
     free(command);

@@ -15,6 +15,7 @@
 #include "include/kernel/tty.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/assert.h"
+#include "include/kernel/protocol.h"
 
 // The current process that is running
 struct process *current_process = 0;
@@ -459,12 +460,7 @@ int process_terminate(struct process *process)
     process_unlink(process);
     klog_info("proc", "pid %d exit %s", process->id, process->filename);
     // The process is gone: tell the debug log (exit and fault alike)
-    if (IS_ENABLED(CONFIG_TEST_HOOKS))
-    {
-        dbg_puts("# end ");
-        dbg_puts_printable(process->filename);
-        dbg_puts("\n");
-    }
+    protocol_line(PROTOCOL_END, 0, process->filename);
     kfree(process);
 
     print("Process was terminated\n"); // Replace with something. do something cool
@@ -772,6 +768,27 @@ int process_load_for_slot(const char *filename, struct process **process, int pr
     return process_load_for_slot_with_arguments(filename, process, process_slot, NULL);
 }
 
+// The path as the loader read it, for the lines that name the process ("# end <path>", the
+// kernel log): pathparser_parse stops at the first empty part, so "0:/blank.elf//x" opened
+// 0:/blank.elf, and a trailing '/' ends no part either. Cut there, so a program can't name
+// another program in those lines.
+static void process_cut_filename(char *filename)
+{
+    if (strnlen(filename, RORTHOX_MAX_PATH) < 3)
+    {
+        return;
+    }
+    for (int i = 2; filename[i]; i++)
+    {
+        if (filename[i] == '/' && (filename[i + 1] == '/' || filename[i + 1] == 0))
+        {
+            // Keep the drive's "0:/"
+            filename[i > 2 ? i : 3] = 0;
+            break;
+        }
+    }
+}
+
 static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument)
 {
     int res = 0;
@@ -817,6 +834,8 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     }
 
     strncpy(_process->filename, filename, sizeof(_process->filename));
+    _process->filename[sizeof(_process->filename) - 1] = 0;
+    process_cut_filename(_process->filename);
     _process->id = process_slot;
 
     // Create a task

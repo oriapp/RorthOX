@@ -11,6 +11,7 @@
 #include "include/kernel/assert.h"
 #include "include/kernel/tty.h"
 #include "include/kernel/panic.h"
+#include "include/kernel/protocol.h"
 #include "string/string.h"
 #include "isr80h/isr80h.h"
 #include "isr80h/syscall.h"
@@ -131,14 +132,7 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
 
     // Leave the task's page directory before process_terminate frees it
     kernel_page();
-    if (IS_ENABLED(CONFIG_TEST_HOOKS))
-    {
-        dbg_puts("# fault ");
-        dbg_puts(itoa(interrupt));
-        dbg_puts(" ");
-        dbg_puts_printable(task->process->filename);
-        dbg_puts("\n");
-    }
+    protocol_line(PROTOCOL_FAULT, itoa(interrupt), task->process->filename);
     if (process_terminate(task->process) < 0)
     {
         exception_fatal_stop(interrupt, frame, cr2, "Failed to terminate faulting process");

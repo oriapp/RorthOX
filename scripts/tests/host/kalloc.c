@@ -308,6 +308,9 @@ size_t kheap_allocation_size(void *ptr)
 // capture the lines with its own.
 __attribute__((weak)) void dbg_puts(const char *str) {}
 __attribute__((weak)) void dbg_puts_printable(const char *str) {}
+// The same for the protocol lines ("# end <path>", "# exit", "# fault"): a check that reads them
+// links the real kernel/klog/protocol.c. (The kind is enum protocol_kind, an int.)
+__attribute__((weak)) void protocol_line(int kind, const char *value, const char *text) {}
 
 // kernel/task/task.c asserts that interrupts are off in task_next, as they are in the kernel.
 int irqs_disabled(void) { return 1; }

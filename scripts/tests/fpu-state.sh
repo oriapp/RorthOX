@@ -296,7 +296,7 @@ disk_case() {
     check "$C: afterexit got the task block of the program that exited" "$D/reuse-exit.txt" same line
     check "$C: afterfault got the task block of the program that faulted" "$D/reuse-fault.txt" same line
     saw "fputest mf error pending"
-    check "$C: mf: the x87 error ended the program at FWAIT (#MF, vector 16)" "$D/mf.log" "# fault 16 "
+    check_that "$C: mf: the x87 error ended the program at FWAIT (#MF, vector 16)" test -n "$(kernel_lines 'fault 16' "$D/mf.log")"
     no_failed_result
     check "$C: no kernel panic" "$Q_LOG" "$Q_PANIC" absent
 }
@@ -393,7 +393,7 @@ pending_case() {
         [[ $how =~ ^(preempt|sleep|syscall)$ ]] || continue
         local r="$D/catch-$how.txt"
         saw "fputest P $how"
-        check "$C $how: P ended with a fault, vector 16" "$D/p-$how.log" "# fault 16 "
+        check_that "$C $how: P ended with a fault, vector 16" test -n "$(kernel_lines 'fault 16' "$D/p-$how.log")"
         check "$C $how: the exception is #MF (vector 16)" "$r" "PASS stub_vector" line
         check "$C $how: from ring 3" "$r" "PASS cpu_ring3" line
         check "$C $how: at FWAIT" "$r" "PASS faulting_instruction" line

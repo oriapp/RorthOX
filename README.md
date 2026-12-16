@@ -585,6 +585,9 @@ Tests read results from the debug log, not from the screen. A program writes eac
 `not ok <n> <name> # <reason>` for a check, `1..<n>` as its last line, and `# <text> <value>` for notes. The kernel
 adds `# exit <status> <path>` when a program ends through syscall 9 (the user library passes `main`'s return
 value), and `# end <path>` when a process is gone (after `# fault <vector> <path>` if a CPU exception ended it).
+Syscall 26 refuses any program line that the harness could take for one of these kernel lines (`#` and a kernel
+line's word as its first two words, `Bail out!`, or what looks like a kernel log line), wherever its spaces are.
+The path in the kernel's lines is the one the loader read: `blank.elf//x` runs blank.elf and is logged as `0:/blank.elf`.
 Syscall 27 ends QEMU through the `isa-debug-exit` device that only the test harness adds. A test waits for these
 lines (`wait_shell`, `run_program`, `wait_ready`,
 `tap_check`, `qemu_wait_exit` in `scripts/qemu-lib.sh`), never for a number of screen rows or a fixed time, and prints

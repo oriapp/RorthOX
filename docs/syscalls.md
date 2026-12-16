@@ -145,7 +145,7 @@ opens an absolute 0:/ ASCII long name (path up to 259 characters), returning a n
 
 ### 26 debug_write
 
-writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line starting with `# end `, `# fault `, `# exit `, or `# debug-exit `). The kernel's panic line starts with ESC, so no program can write one
+writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line the test harness could take for a kernel line: after leading spaces, `#` and a kernel line's word (`end`, `fault`, `exit`, `debug-exit`, `profile`) as the first two words, `Bail out!` in any case, or a kernel log level letter (`E`, `W`, `I`, `D`) followed by a word starting with `[`). The kernel's panic line starts with ESC, so no program can write one
 
 ### 27 debug_exit
 

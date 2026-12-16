@@ -13,6 +13,7 @@
 #include "include/kernel/tty.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/kconfig.h"
+#include "include/kernel/protocol.h"
 
 static const char *const program_search_paths[] = { RORTHOX_PROGRAM_SEARCH_PATHS };
 
@@ -195,14 +196,7 @@ SYSCALL_DEFINE1(exit, int, status)
     process->exit_status = status;
     klog_info("proc", "pid %d status %d", process->id, status);
     // The status for the debug log, before process_terminate's "# end <path>"
-    if (IS_ENABLED(CONFIG_TEST_HOOKS))
-    {
-        dbg_puts("# exit ");
-        dbg_puts(itoa(status));
-        dbg_puts(" ");
-        dbg_puts_printable(process->filename);
-        dbg_puts("\n");
-    }
+    protocol_line(PROTOCOL_EXIT, itoa(status), process->filename);
     int res = process_terminate(process);
     if (res < 0)
     {

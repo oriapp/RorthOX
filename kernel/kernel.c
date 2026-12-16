@@ -7,6 +7,7 @@
 #include "include/kernel/fpu.h"
 #include "include/kernel/serial.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/protocol.h"
 #include "boot/args.h"
 #include "idt/idt.h"
 #include "io/io.h"
@@ -92,10 +93,7 @@ void kernel_main()
     fpu_init();             // before the first task_switch, which process_load_switch below runs (FXRSTOR faults with CR0.EM or TS set); keeps PG/WP
     keyboard_init();        // IRQ1 callback; IRQ1 waits in the PIC until IF=1
 
-    if (IS_ENABLED(CONFIG_TEST_HOOKS))
-    {
-        dbg_puts("# profile " RORTHOX_PROFILE "\n");
-    }
+    protocol_line(PROTOCOL_PROFILE, RORTHOX_PROFILE, 0);
 
     // Needs the heap, fs, disk and paging
     struct process *process = 0;

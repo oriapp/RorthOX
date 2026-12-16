@@ -27,6 +27,6 @@ host_begin process-exit "$BLANK_ELF"
 host_check process-exit -rdynamic -Wl,--wrap=PANIC -- \
     scripts/tests/host/process-exit.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
     kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
-    kernel/string/string.c kernel/memory/memory.c -- "$BLANK_ELF"
+    kernel/klog/protocol.c kernel/string/string.c kernel/memory/memory.c -- "$BLANK_ELF"
 check "host check: every case passed" "$HOST_LOG" "process-exit host check: 0 of"
 host_end

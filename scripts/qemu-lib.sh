@@ -12,7 +12,9 @@
 #                                 one check; every check is one TAP result line on stdout, "ok <n> <description>" or
 #                                 "not ok <n> <description>" (n counts the checks of this script, from 1); the
 #                                 failures are counted in $failures. A program's own TAP lines are in the debug log
-#                                 and are read with tap_check; they are never printed here with their own numbers
+#                                 and are read with tap_check; they are never printed here with their own numbers.
+#                                 The default mode is a substring match: read kernel lines with kernel_lines,
+#                                 program_status or Q_END_ERE (or check's "line" mode), never with it
 #   finish <name>                 print the screen (as "# " lines), the plan "1..<n>" and the verdict; exits 1 if a check failed
 #   qemu_require_tcg              skip the test (exit 77) under KVM, for checks that only hold under TCG
 #   host_begin, host_check, host_cases, host_end   host checks (a C file built with kernel sources, run on the host); see the end of this file
@@ -46,6 +48,10 @@
 #   vga_changed <dump> <dump>     the numbers (row * 80 + column) of the cells that differ, one per line
 #   protocol_lines <file>         the test protocol lines of a debug or serial log ("# " notes, results, plans), serial CRs removed
 #   klog_lines <file>             the kernel log lines ("I [<ticks>] <subsys>: <text>") of a debug or serial log, serial CRs removed
+#   kernel_lines <words> [file]   the kernel's "# <words> ..." lines ("fault 16", "profile test") in <file> (default the
+#                                 log), serial CRs removed; syscall 26 refuses every program line this would print
+#   debug_exit_code [file]        the code of the last "# debug-exit <code>" line in <file> (default the log) that no
+#                                 "# end" or "# exit" line follows, or nothing
 #   program_status <name> [file]  the last "# exit <status> <path>" (written by the kernel) in <file> (default the
 #                                 log) whose path ends in <name>: the only reader of that line
 #   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
@@ -264,6 +270,20 @@ protocol_lines() {
 # klog_lines <file>: the kernel's log lines of a debug-port or serial log: "<L> [<ticks>] <subsys>: <text>", CRs removed.
 klog_lines() {
     tr -d '\r' < "$1" | grep -aE '^[EWID] \[[0-9]+\] [^:]+: ' || true
+}
+
+# kernel_lines <words> [file]: the kernel's test protocol lines that start with "# <words>" (a whole word: "# end" and
+# "# end 0:/x", never "# endless") in <file>, default the log, CRs removed. Use it, not a grep of its own, for any
+# read of a kernel line: syscall 26 refuses every program line that starts like one of these.
+kernel_lines() {
+    tr -d '\r' 2> /dev/null < "${2:-$Q_LOG}" | grep -aE -- "^# $1( |\$)" || true
+}
+
+# debug_exit_code [file]: the code of the last "# debug-exit <code> <path>" line in <file> (default the log), unless a
+# "# end" or "# exit" line follows it (then that write did not end QEMU); nothing if there is none.
+debug_exit_code() {
+    awk '/^# debug-exit [0-9]+ / { code = $3; next } /^# (end|exit) / { code = "" }
+        END { print code }' "${1:-$Q_LOG}" 2> /dev/null
 }
 
 # program_status <name> [file]: the status of the last "# exit <status> <path>" in <file> (default the log) whose
@@ -509,8 +529,7 @@ qemu_wait_exit() {
     rm -rf "$Q_TMP"
     # The last "# debug-exit" line counts only if the guest didn't carry on after it: a later "# end" or "# exit"
     # line means that write did not end QEMU. Other lines after it (the shell, say) are allowed.
-    code=$(awk '/^# debug-exit [0-9]+ / { code = $3; next } /^# (end|exit) / { code = "" }
-        END { print code }' "$Q_LOG" 2> /dev/null)
+    code=$(debug_exit_code "$Q_LOG")
     if [ $((rc % 2)) -ne 1 ] || [ -z "$code" ] || [ $(((rc - 1) / 2)) -ne "$code" ]; then
         check_failed "QEMU ended through the exit device (status $rc, last \"# debug-exit\": ${code:-none})"
         return 1

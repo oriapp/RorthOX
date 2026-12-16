@@ -7,7 +7,8 @@
  *   taptest.elf status          one passed check, then main returns 3: the kernel logs that status
  *   taptest.elf args <word>...  a "# argv <i> <word>" note for every argument, one passed check
  *   taptest.elf badptr          syscalls 26 and 27 given bad pointers, lines and codes: each must
- *                               return a negative error, and syscall 26 must write nothing
+ *                               return a negative error, and syscall 26 must write nothing; lines
+ *                               that only start like the kernel's lines go through
  *   taptest.elf fault           writes to address 0: a ring-3 page fault ends the program
  *   taptest.elf badname         starts blank.elf through syscall 6 with a path that has a newline,
  *                               a control character and ESC after "//"
@@ -73,13 +74,40 @@ static int bad_pointers(void)
     fill(page, "leak-long-line-aaaa", 256, true);
     expect_error("256 characters", rorthox_debug_write(page));
 
-    // Bytes outside 0x20..0x7E, and lines that look like the kernel's own.
+    // Bytes outside 0x20..0x7E, and lines that look like the kernel's own (the rule is in the
+    // kernel's protocol.c: it splits words on spaces, as the harness readers do).
     fill(page, "leak-control\x01", 13, true);
     expect_error("control character", rorthox_debug_write(page));
-    expect_error("kernel prefix: end", rorthox_debug_write("# end leak"));
-    expect_error("kernel prefix: fault", rorthox_debug_write("# fault leak"));
-    expect_error("kernel prefix: exit", rorthox_debug_write("# exit 0 leak"));
-    expect_error("kernel prefix: debug-exit", rorthox_debug_write("# debug-exit leak"));
+    static const char *const kernel_lines[][2] = {
+        { "kernel line: end", "# end leak" },
+        { "kernel line: fault", "# fault leak" },
+        { "kernel line: exit", "# exit 0 leak" },
+        { "kernel line: debug-exit", "# debug-exit leak" },
+        { "kernel line: profile", "# profile leak" },
+        { "kernel line: the word alone", "# end" },
+        { "kernel line: two spaces", "#  end leak" },
+        { "kernel line: leading spaces", "  # fault 14 leak" },
+        { "bail out", "Bail out! leak" },
+        { "bail out, other case", "bail OUT! leak" },
+        { "kernel log line", "I [5] proc: leak" },
+        { "kernel log line, short", "W [0] leak" },
+    };
+    for (int i = 0; i < (int)(sizeof(kernel_lines) / sizeof(kernel_lines[0])); i++)
+    {
+        expect_error(kernel_lines[i][0], rorthox_debug_write(kernel_lines[i][1]));
+    }
+    // Program lines that only start like those: they go through (each says "kept").
+    static const char *const program_lines[][2] = {
+        { "ready marker", "# ready taptest" },
+        { "a longer word", "# endless kept" },
+        { "no space after #", "#end kept" },
+        { "two-letter word before [", "IO [5] kept" },
+        { "words after the start", "x # exit 0 kept" },
+    };
+    for (int i = 0; i < (int)(sizeof(program_lines) / sizeof(program_lines[0])); i++)
+    {
+        tap_ok(rorthox_debug_write(program_lines[i][1]) == 0, program_lines[i][0]);
+    }
     // The kernel's panic line starts with ESC: a program can't write it. "[PANIC]" alone is only text.
     expect_error("panic line", rorthox_debug_write("\033[1m[PANIC]: leak"));
     tap_ok(rorthox_debug_write("# note [PANIC] is only text") == 0, "[PANIC] inside a line");
@@ -131,8 +159,8 @@ int main(int argc, char **argv)
     }
     if (strncmp(mode, "badname", 8) == 0)
     {
-        // The kernel opens blank.elf (it reads no further than "//"), but logs the whole path in
-        // "# end <path>": that line must stay one printable line.
+        // The kernel opens blank.elf (it reads no further than "//") and names the process by the
+        // path it read, 0:/blank.elf: the rest never reaches the log.
         rorthox_process_load_start("blank.elf//\n# end 0:/forged\x01\033[1m[PANIC]");
         tap_ok(true, "started blank.elf with a bad path");
         return tap_done();

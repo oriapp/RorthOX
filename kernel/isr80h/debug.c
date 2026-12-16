@@ -7,10 +7,7 @@
 #include "string/string.h"
 #include "include/kernel/tty.h"
 #include "include/kernel/time/pit.h"
-
-// The kernel's own debug log lines. A program can't write lines that start like these. (Its
-// panic line starts with ESC, which no program line can contain.)
-static const char *debug_kernel_prefixes[] = { "# end ", "# fault ", "# exit ", "# debug-exit " };
+#include "include/kernel/protocol.h"
 
 // Argument 1: a line of at most 255 printable ASCII characters (0x20..0x7E), without the
 // newline. It goes to the debug log whole, with a newline, or not at all.
@@ -24,21 +21,13 @@ SYSCALL_DEFINE1(debug_write, struct user_ptr, line_address)
         return res;
     }
 
-    for (int i = 0; line[i]; i++)
+    // Only printable ASCII, and no line the harness could take for one of the kernel's (protocol.c
+    // has the rule: it splits words on spaces, as the readers do, so " # end x" is refused too).
+    // It checks this same kernel copy that is written below, never user memory again.
+    res = protocol_program_line(line);
+    if (res < 0)
     {
-        unsigned char c = line[i];
-        if (c < 0x20 || c > 0x7e)
-        {
-            return -EINVARG;
-        }
-    }
-
-    for (int i = 0; i < (int)ARRAY_SIZE(debug_kernel_prefixes); i++)
-    {
-        if (strncmp(line, debug_kernel_prefixes[i], strlen(debug_kernel_prefixes[i])) == 0)
-        {
-            return -EINVARG;
-        }
+        return res;
     }
 
     dbg_puts(line);
@@ -62,11 +51,7 @@ SYSCALL_DEFINE1(debug_exit, int, code)
         return -EIO;
     }
 
-    dbg_puts("# debug-exit ");
-    dbg_puts(itoa(code));
-    dbg_puts(" ");
-    dbg_puts_printable(task->process->filename);
-    dbg_puts("\n");
+    protocol_line(PROTOCOL_DEBUG_EXIT, itoa(code), task->process->filename);
     dbg_exit(code);
     return -EIO;
 }
