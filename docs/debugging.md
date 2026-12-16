@@ -90,7 +90,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-current` | the current task, the process that has the keyboard, the CPU's ring and `eip` |
 | `rx-pagewalk <address>` | the page directory and page table entries for a virtual address under the current CR3, with their flags |
 | `rx-log [n]` | the newest `n` lines (default 10) of the kernel log ring |
-| `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
+| `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name, its argument registers in hex and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
 
 The shell asks for a key in a loop (syscall 2), so a trace of every syscall is busy while it waits.
 `.vscode/launch.json` is meant to do the same from VS Code (C/C++ extension): it runs `make debug`

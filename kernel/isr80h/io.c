@@ -22,7 +22,7 @@ SYSCALL_DEFINE1(print, struct user_ptr, message)
 
 SYSCALL_DEFINE2(printc, struct user_ptr, message, size_t, color)
 {
-    // The colour is an integer (stack item 1). Only the 16 foreground colours are valid.
+    // The colour is an integer (argument 2). Only the 16 foreground colours are valid.
     if (color > VGA_COLOR_WHITE)
     {
         return -EINVARG;

@@ -57,7 +57,7 @@ negative() { [ -n "$1" ] && [ "$1" -lt 0 ]; }
 # The symbols a build has for the two test-only calls: kernel handlers and entries, user stubs.
 debug_symbols() {
     local names
-    names=$(awk '$3 == "test" { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $5; sep="|" }' include/rorthox/syscalls.tbl)
+    names=$(awk '$3 == "test" { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $4; sep="|" }' include/rorthox/syscalls.tbl)
     i686-elf-nm "$@" | awk '{ print $NF }' | grep -E "^($names)$" || true
 }
 

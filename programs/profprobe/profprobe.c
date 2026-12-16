@@ -16,11 +16,10 @@
 static int raw_syscall(int number, uint32_t argument)
 {
     int result;
-    __asm__ volatile("pushl %2\n\t"
-                     "int $0x80\n\t"
-                     "addl $4, %%esp"
+    // The argument goes in ebx; the kernel gives back every register but eax.
+    __asm__ volatile("int $0x80"
                      : "=a"(result)
-                     : "0"(number), "r"(argument)
+                     : "0"(number), "b"(argument)
                      : "memory", "cc");
     return result;
 }

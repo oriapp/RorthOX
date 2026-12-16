@@ -157,7 +157,7 @@ struct user_ptr
 {
     uint32_t addr;
 };
-_Static_assert(sizeof(struct user_ptr) == 4, "a user pointer is one stack word");
+_Static_assert(sizeof(struct user_ptr) == 4, "a user pointer is one argument word");
 // Takes a uint32_t so that passing a pointer is a compile error; a raw pointer field
 // is cast by its caller where it can be seen.
 static inline struct user_ptr user_ptr_from_word(uint32_t word)
@@ -175,7 +175,6 @@ int task_copy_to_user(struct task *task, struct user_ptr destination, const void
 int task_validate_user_span(struct task *task, struct user_ptr address, uint32_t size, int write);
 int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t size);
 int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max);
-int task_get_stack_item(struct task *task, int index, uint32_t *value);
 void *task_virtual_address_to_physical(struct task *task, void *virtual_address);
 
 #ifdef __cplusplus

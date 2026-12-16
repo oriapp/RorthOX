@@ -12,7 +12,7 @@
 // panic line starts with ESC, which no program line can contain.)
 static const char *debug_kernel_prefixes[] = { "# end ", "# fault ", "# debug-exit " };
 
-// Stack item 0: a line of at most 255 printable ASCII characters (0x20..0x7E), without the
+// Argument 1: a line of at most 255 printable ASCII characters (0x20..0x7E), without the
 // newline. It goes to the debug log whole, with a newline, or not at all.
 SYSCALL_DEFINE1(debug_write, struct user_ptr, line_address)
 {
@@ -46,7 +46,7 @@ SYSCALL_DEFINE1(debug_write, struct user_ptr, line_address)
     return 0;
 }
 
-// Stack item 0: an exit code, 0..127 (QEMU exits with (code << 1) | 1, and an exit status has
+// Argument 1: an exit code, 0..127 (QEMU exits with (code << 1) | 1, and an exit status has
 // 8 bits). Logs "# debug-exit <code> <path>" first, so the harness can tell this exit from
 // QEMU's own error exit. If it returns at all there is no exit device: -EIO.
 SYSCALL_DEFINE1(debug_exit, int, code)

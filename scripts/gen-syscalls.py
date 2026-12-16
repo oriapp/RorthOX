@@ -10,7 +10,7 @@ SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char'}
 RESULT = {'void', 'int', 'uint32_t', 'void *'}
 POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
 SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
-ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
+ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
 # The most arguments a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
 MAX_ARGS = 6
 
@@ -78,8 +78,8 @@ def parse(table):
         description_allowed = False
         match = ROW.fullmatch(text)
         if not match:
-            fail(line, 'expected number name profile bad-args function signature')
-        nr, name, profile, bad, function, sig = match.groups()
+            fail(line, 'expected number name profile function signature')
+        nr, name, profile, function, sig = match.groups()
         if not re.fullmatch(r'0|[1-9][0-9]*', nr):
             fail(line, 'invalid syscall number')
         nr = int(nr)
@@ -97,10 +97,8 @@ def parse(table):
             functions.add(function)
         if profile not in ('all', 'test', 'none'):
             fail(line, f'unknown profile {profile}')
-        if bad not in ('-EINVARG', '0'):
-            fail(line, f'invalid bad-args {bad}')
         result, params = signature(sig, line)
-        rows.append(dict(nr=nr, name=name, line=line, profile=profile, bad=bad,
+        rows.append(dict(nr=nr, name=name, line=line, profile=profile,
                          function=function, result=result, params=params, description=''))
         description_allowed = True
     if not rows:
@@ -112,7 +110,7 @@ def parse(table):
 
 
 def kernel_header(rows, profiles):
-    """The kernel's view: the handler list, argument counts, bad-args values and prototypes."""
+    """The kernel's view: the handler list, argument counts and prototypes."""
     # Rows with profile none have no handler: their slots stay empty.
     built = [row for row in rows if row['profile'] in profiles]
     lines = [
@@ -128,14 +126,13 @@ def kernel_header(rows, profiles):
     ]
     lines += [f"    X({row['nr']}, {row['name']}) \\" for row in built]
     for row in built:
-        name, bad, params = row['name'], row['bad'], row['params']
+        name, params = row['name'], row['params']
         # A user pointer reaches the kernel as struct user_ptr; scalars keep their table type.
         args = ', '.join(('struct user_ptr' if '__user' in kind else kind) + ' ' + arg
                          for kind, arg in params) or 'void'
         lines += [
             '',
             f'#define SYSCALL_NARGS_{name} {len(params)}',
-            f'#define SYSCALL_BAD_ARGS_{name} ({bad})',
             f'intptr_t sys_{name}({args});',
             f'intptr_t syscall_entry_{name}(const struct syscall_args *args);',
         ]
@@ -166,36 +163,49 @@ def user_header(rows, profiles):
     return '\n'.join(lines + ['', '#endif', ''])
 
 
+# The registers that carry arguments 1-6 on i686 (kernel/arch/i686/syscall.c reads them).
+ARG_REGISTERS = ('ebx', 'ecx', 'edx', 'esi', 'edi', 'ebp')
+# The ones of them a cdecl function must give back unchanged; ecx and edx are the caller's.
+SAVED_REGISTERS = ('ebx', 'esi', 'edi')
+
+
 def user_asm(rows, profiles):
+    """One stub per user function: arguments from the cdecl stack into the syscall registers.
+
+    ebp is the frame pointer until the last load, which reads argument 6 through it; the final
+    pop restores it. A stub without arguments is push ebp, mov ebp esp, mov eax, int, pop, ret.
+    """
     lines = ['; Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
              '%include "rorthox-config.inc"', '[BITS 32]', '', 'section .asm', '']
     for row in rows:
         if row['profile'] not in profiles or row['function'] == '-':
             continue
         name, count = row['function'], len(row['params'])
+        used = ARG_REGISTERS[:count]
+        saved = [reg for reg in SAVED_REGISTERS if reg in used]
         lines += [f'global {name}:function', f'{name}:', '    push ebp', '    mov ebp, esp']
-        for index in reversed(range(count)):
-            lines.append(f'    push dword [ebp + {8 + 4 * index}]')
+        lines += [f'    push {reg}' for reg in saved]
+        lines += [f'    mov {reg}, [ebp + {8 + 4 * index}]' for index, reg in enumerate(used)]
         lines += [f"    mov eax, SYSCALL_{row['name'].upper()}", '    int SYSCALL_VECTOR']
-        if count:
-            lines.append(f'    add esp, {4 * count}')
+        lines += [f'    pop {reg}' for reg in reversed(saved)]
         lines += ['    pop ebp', '    ret', '']
     return '\n'.join(lines)
 
 
 def docs(rows):
-    lines = ['# Syscalls', '', 'The user library calls `int 0x80` with the syscall number in `eax`.',
-             'Arguments are 32-bit stack words in declaration order; returning calls leave the result in `eax`.',
+    lines = ['# Syscalls', '',
+             'A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.',
+             'A call that returns leaves the result in `eax`; every other general register comes back as it was.',
              'Unless a row says otherwise, a negative result is an error (see `include/rorthox/status.h`).',
              'Calls with the `test` profile exist in debug and test builds; the release build answers them like an unknown number.', '',
-             '| Number | Name | Profile | User function | Signature | Bad arguments |',
-             '| ---: | --- | --- | --- | --- | --- |']
+             '| Number | Name | Profile | User function | Signature |',
+             '| ---: | --- | --- | --- | --- |']
     for row in rows:
         args = ', '.join(f"{kind.replace('__user ', '')}{name}" if kind.endswith('*')
                          else f'{kind} {name}' for kind, name in row['params']) or 'void'
         sig = f"{row['result']} ({args})"
         lines.append(f"| {row['nr']} | `{row['name']}` | `{row['profile']}` | "
-                     f"`{row['function']}` | `{sig}` | `{row['bad']}` |")
+                     f"`{row['function']}` | `{sig}` |")
     lines += ['', '## Details', '']
     for row in rows:
         lines += [f"### {row['nr']} {row['name']}", '', row['description'] or 'No description.', '']

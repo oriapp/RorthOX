@@ -81,15 +81,12 @@ static int bad_mode(const char *dir)
     return 0;
 }
 
-int bad_stack(int command, unsigned int sp);
-
 static int open_long_test(void)
 {
     int fd = 0, failed = 1;
     int handles[RORTHOX_FILE_MAX_OPEN] = {0};
     char path[260], unterminated[260], text[9] = {0};
     char *span = 0;
-    unsigned int *operands = 0;
     struct rorthox_file_stat stat;
 #define EXPECT(test, label) do { if (!(test)) { printf("fstest: open-long FAIL %s\n", label); tap_fail("open-long", label); goto out; } } while (0)
     fd = rorthox_open_long("0:/Mixed.txt", RORTHOX_FILE_WRITE);
@@ -138,17 +135,12 @@ static int open_long_test(void)
     EXPECT(rorthox_open_long("0:/RORTHOX", RORTHOX_FILE_WRITE) == -EISTKN && rorthox_open_long("0:/rorthox", RORTHOX_FILE_APPEND) == -EISTKN, "label create");
     EXPECT(rorthox_open_long("0:/RO.TXT", RORTHOX_FILE_WRITE) == -ERDONLY &&
         rorthox_open_long("0:/RO.TXT", RORTHOX_FILE_APPEND) == -ERDONLY, "read-only target");
-    operands = malloc(sizeof(*operands));
     span = malloc(4097);
-    EXPECT(operands && span, "allocations");
-    *operands = (unsigned int)"0:/Mixed.txt";
-    EXPECT(bad_stack(SYSCALL_OPEN_LONG, 0x100000) == -EINVARG, "bad first operand");
-    EXPECT(bad_stack(SYSCALL_OPEN_LONG, (unsigned int)operands) == -EINVARG, "unowned second operand");
+    EXPECT(span, "allocations");
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 13; i++) span[4096 + i] = "0:/Mixed.txt"[i];
     EXPECT(rorthox_open_long(span + 4096, 0) == -EINVARG, "partial path ownership");
     free(span); span = 0;
-    free(operands); operands = 0;
     for (int i = 0; i < RORTHOX_FILE_MAX_OPEN; i++)
     {
         handles[i] = rorthox_open_long("0:/Mixed.txt", RORTHOX_FILE_READ);
@@ -174,7 +166,6 @@ out:
     if (fd > 0) rorthox_close(fd);
     for (int i = 0; i < RORTHOX_FILE_MAX_OPEN; i++) if (handles[i] > 0) rorthox_close(handles[i]);
     if (span) free(span);
-    if (operands) free(operands);
     printf("fstest: open-long %s\n", failed ? "FAIL" : "PASS");
     if (!failed) tap_ok(true, "open-long: every call gave what the contract says");
 #undef EXPECT
@@ -228,7 +219,6 @@ static int unlink_test(void)
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_unlink(unterminated) == -EINVARG, "unterminated path");
     EXPECT(rorthox_unlink(0) == -EINVARG && rorthox_unlink((char *)0x100000) == -EINVARG, "bad path pointers");
-    EXPECT(bad_stack(SYSCALL_UNLINK, 0x100000) == -EINVARG, "bad operand");
     span = malloc(4097);
     EXPECT(span, "allocation");
     // Mapped padding is writable, but not owned for syscall copying.
@@ -319,7 +309,6 @@ static int mkdir_test(void)
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_mkdir(unterminated) == -EINVARG, "unterminated path");
     EXPECT(rorthox_mkdir(0) == -EINVARG && rorthox_mkdir((char *)0x100000) == -EINVARG, "bad path pointers");
-    EXPECT(bad_stack(SYSCALL_MKDIR, 0x100000) == -EINVARG, "bad operand");
     span = malloc(4097);
     EXPECT(span, "allocation");
     // Mapped padding is writable, but not owned for syscall copying.
@@ -388,7 +377,6 @@ static int rmdir_test(void)
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_rmdir(unterminated) == -EINVARG, "unterminated path");
     EXPECT(rorthox_rmdir(0) == -EINVARG && rorthox_rmdir((char *)0x100000) == -EINVARG, "bad path pointers");
-    EXPECT(bad_stack(SYSCALL_RMDIR, 0x100000) == -EINVARG, "bad operand");
     span = malloc(4097);
     EXPECT(span, "allocation");
     // Mapped padding is writable, but not owned for syscall copying.
@@ -442,7 +430,6 @@ static int rename_test(void)
     int fd = 0, failed = 1;
     char unterminated[260];
     char *span = 0;
-    unsigned int *operands = 0;
 #define EXPECT(test, label) do { if (!(test)) { printf("fstest: rename FAIL %s\n", label); tap_fail("rename", label); goto out; } } while (0)
     // The root has two free slots: a name of four slots doesn't fit, one of one slot does.
     EXPECT(rorthox_rename("0:/SHORT.TXT", "0:/A short file with a long name.txt") == -ENOSPC &&
@@ -508,17 +495,12 @@ static int rename_test(void)
     EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
         rorthox_rename("0:/KEEP.TXT", unterminated) == -EINVARG, "unterminated second path");
     span = malloc(4097);
-    operands = malloc(sizeof(*operands));
-    EXPECT(span && operands, "allocations");
+    EXPECT(span, "allocations");
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 10; i++) span[4096 + i] = "0:/K3.TXT"[i];
     EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
         rorthox_rename("0:/KEEP.TXT", span + 4096) == -EINVARG && rorthox_rename(span + 4096, "0:/K4.TXT") == -EINVARG,
         "partial path ownership");
-    *operands = (unsigned int)"0:/KEEP.TXT";
-    EXPECT(bad_stack(SYSCALL_RENAME, 0x100000) == -EINVARG, "bad first operand");
-    EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
-        bad_stack(SYSCALL_RENAME, (unsigned int)operands) == -EINVARG, "unowned second operand");
     EXPECT(holds("0:/KEEP.TXT", "keep", 4) && listed_as("0:/", "KEEP.TXT") && absent("0:/Fresh name.txt") &&
         absent("0:/K2.TXT") && absent("0:/K3.TXT") && absent("0:/K4.TXT") && absent("0:/rodir/K.TXT") &&
         holds("0:/RO.TXT", "ro", 2) && holds("0:/rodir/R.TXT", "r", 1), "refused calls changed nothing");
@@ -526,7 +508,6 @@ static int rename_test(void)
 out:
     if (fd > 0) rorthox_close(fd);
     if (span) free(span);
-    if (operands) free(operands);
     printf("fstest: rename %s\n", failed ? "FAIL" : "PASS");
     if (!failed) tap_ok(true, "rename: every call gave what the contract says");
 #undef EXPECT

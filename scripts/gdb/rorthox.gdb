@@ -235,20 +235,24 @@ class RxSyscallTrace(gdb.Breakpoint):
         # number comes straight from the program's eax: only names inside the table, and a
         # slot this build leaves out is NULL.
         name = "(unknown)"
+        words = []
         if 0 <= number < count and int(names[number]) != 0:
             name = rx_text(names[number])
+            # The argument registers this syscall reads, as arch_syscall_args put them in args.
+            nargs = int(gdb.parse_and_eval("syscall_nargs")[number])
+            words = ["%#x" % int(gdb.parse_and_eval("args->arg[%d]" % i)) for i in range(nargs)]
         task = gdb.parse_and_eval("current_task")
         path = "(no task)"
         if int(task) != 0 and int(task["process"]) != 0:
             path = rx_text(task["process"]["filename"])
-        print("syscall %d %s  %s" % (number, name, path))
+        print("syscall %d %s(%s)  %s" % (number, name, ", ".join(words), path))
         return False
 
 
 class RxSyscalls(gdb.Command):
     """rx-syscalls [<number>|off]: print every syscall (or only <number>) as it is called,
-    with the calling program; off removes the trace. The shell asks for keys in a loop
-    (syscall 2), so tracing everything is busy while it waits."""
+    with its argument words and the calling program; off removes the trace. The shell asks for
+    keys in a loop (syscall 2), so tracing everything is busy while it waits."""
 
     def __init__(self):
         super().__init__("rx-syscalls", gdb.COMMAND_USER)

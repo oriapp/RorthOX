@@ -14,7 +14,7 @@
  *                          bytes name an existing file), pointers to kernel memory, freed memory,
  *                          read-only memory and past the end of an allocation or the stack
  *                          (nothing is read, written or moved), a buffer across two
- *                          allocations, a bad second or third stack operand, wrong modes,
+ *                          allocations, a bad argument in the second or third argument register, wrong modes,
  *                          the 17th open (-EMFILE, its WRITE target not truncated), mode -1 with
  *                          every handle open (-EINVARG, for 13 and 25), a read-only
  *                          file, a directory, missing files and parents.
@@ -51,7 +51,7 @@
 #include "string.h"
 #include "memory.h"
 #include "tap.h"
-int bad_stack(int command, unsigned int sp);
+#include "rawcall.h"
 
 #define DATA_SIZE 70000
 #define BUF_SIZE 8192
@@ -347,60 +347,33 @@ static void release_held(void)
     }
 }
 
-// The word after a 4096-byte allocation, made unowned by freeing the allocation behind it. The
-// supervisor-only freed page keeps the given value, which an unchecked kernel read would see.
-static unsigned int edge(char **keep, unsigned int fill)
+// One file syscall through raw_syscall, with garbage in the argument registers it doesn't use.
+static int raw_file_call(uint32_t number, uint32_t ebx, uint32_t ecx, uint32_t edx)
 {
-    char *a;
-    char *b;
-    if (!adjacent_pair(&a, &b))
-    {
-        return 0;
-    }
-    for (int i = 0; i < 4096 / 4; i++)
-    {
-        ((unsigned int *)b)[i] = fill;
-    }
-    free(b);
-    *keep = a;
-    return (unsigned int)a + 4096;
+    struct raw_call call = { .eax = number, .ebx = ebx, .ecx = ecx, .edx = edx,
+                             .esi = 0xdead0001U, .edi = 0xdead0002U, .ebp = 0xdead0003U };
+    return raw_syscall(&call);
 }
 
 static int errors_mode(void)
 {
     struct rorthox_file_stat st;
-    // Operands: the first one(s) valid, the next one past the caller's memory.
-    char *a;
-    unsigned int end = edge(&a, 0);
-    CHECK(end, "malloc", 0);
-    ((unsigned int *)(end - 4))[0] = (unsigned int)"0:/KEEP.TXT";
-    CHECK(bad_stack(SYSCALL_FILE_OPEN, end - 4) == -EINVARG, "open with an unowned mode operand", 0);
-    free(a);
+    // Arguments in registers: the bad value is in the register of its argument, the registers the
+    // call doesn't use hold garbage. A refused open takes no handle: the next open gets 1.
+    CHECK(raw_file_call(SYSCALL_FILE_OPEN, (uint32_t)"0:/KEEP.TXT", 0xffffffffU, 0xdead0004U) == -EINVARG,
+          "open with mode -1 in ecx", 0);
     int fd = rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_READ);
     CHECK(fd == 1, "open KEEP.TXT", fd);
-    unsigned int *w;
-    end = edge(&a, 0);
-    w = (unsigned int *)(end - 8);
-    w[0] = fd;
-    w[1] = (unsigned int)buf;
-    CHECK(bad_stack(SYSCALL_FILE_READ, end - 8) == -EINVARG, "read with an unowned count operand", 0);
-    w[1] = 0;
-    CHECK(bad_stack(SYSCALL_FILE_SEEK, end - 8) == -EINVARG, "seek with an unowned origin operand", 0);
-    free(a);
-    end = edge(&a, (unsigned int)&st);
-    w = (unsigned int *)(end - 4);
-    w[0] = fd;
-    CHECK(bad_stack(SYSCALL_FILE_STAT, end - 4) == -EINVARG, "stat with an unowned buffer operand", 0);
-    free(a);
+    CHECK(raw_file_call(SYSCALL_FILE_READ, fd, (uint32_t)buf, 0x80000000U) == -EINVARG,
+          "read with count 0x80000000 in edx", 0);
+    CHECK(raw_file_call(SYSCALL_FILE_SEEK, fd, 0, 7) == -EINVARG, "seek with origin 7 in edx", 0);
+    CHECK(raw_file_call(SYSCALL_FILE_STAT, fd, 0x100000, 0xdead0004U) == -EINVARG,
+          "stat with buffer 0x100000 in ecx", 0);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_CUR) == 0, "position moved", 0);
     int wfd = rorthox_open("0:/SCRATCH.TXT", RORTHOX_FILE_WRITE);
     CHECK(wfd == 2, "open SCRATCH.TXT", wfd);
-    end = edge(&a, 0);
-    w = (unsigned int *)(end - 8);
-    w[0] = wfd;
-    w[1] = (unsigned int)"stack";
-    CHECK(bad_stack(SYSCALL_FILE_WRITE, end - 8) == -EINVARG, "write with an unowned count operand", 0);
-    free(a);
+    CHECK(raw_file_call(SYSCALL_FILE_WRITE, wfd, (uint32_t)"stack", 0x80000000U) == -EINVARG,
+          "write with count 0x80000000 in edx", 0);
 
     // Handles.
     CHECK(rorthox_close(0) == -EBADF && rorthox_close(17) == -EBADF && rorthox_close(-1) == -EBADF, "close of a bad handle", 0);

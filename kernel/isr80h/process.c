@@ -198,7 +198,7 @@ SYSCALL_DEFINE0(exit)
     return 0;
 }
 
-// Stack item 0: milliseconds, 0..INT32_MAX. 0 returns 0 at once; a negative value gives
+// Argument 1: milliseconds, 0..INT32_MAX. 0 returns 0 at once; a negative value gives
 // -EINVARG. Otherwise the caller sleeps for at least that long (pit_ms_to_ticks) while other
 // tasks run, and gets 0.
 SYSCALL_DEFINE1(sleep, int, milliseconds)

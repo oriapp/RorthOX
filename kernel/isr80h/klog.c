@@ -7,7 +7,7 @@
 #define KLOG_READ_MAX 256
 _Static_assert(KLOG_READ_MAX >= KLOG_LINE_MAX + 1, "a whole line and its NUL must fit");
 
-// Stack items: the cursor's address (in/out), the buffer and its length. Both user spans are
+// Arguments: the cursor's address (in/out), the buffer and its length. Both user spans are
 // checked before the ring is read, so a bad buffer is refused even at the end of the log, and
 // nothing is written on an error. IF=0 and kernel CR3 keep the checked spans stable.
 SYSCALL_DEFINE3(klog_read, struct user_ptr, cursor_address, struct user_ptr, buffer, unsigned int, len)

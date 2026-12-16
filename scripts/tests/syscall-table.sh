@@ -64,8 +64,6 @@ elif name == 'duplicate-function':
     rows[b] = rows[b].replace('rorthox_write', 'rorthox_read', 1)
 elif name == 'unknown-profile':
     rows[b] = rows[b].replace(' all ', ' strange ', 1)
-elif name == 'bad-args':
-    rows[b] = rows[b].replace('-EINVARG', '-EIO', 1)
 elif name == 'seven-arguments':
     rows[b] = rows[b].replace('unsigned int count)', 'unsigned int count, int x, int y, int z, int w)', 1)
 elif name == 'unmarked-pointer':
@@ -95,7 +93,7 @@ import pathlib, sys
 root = pathlib.Path(sys.argv[1])
 table = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else 'include/rorthox/syscalls.tbl').read_text().splitlines()
 expected = {(fields[1].upper(), fields[0]) for row in table if row and row[0].isdigit()
-            if len(fields := row.split()) >= 6}
+            if len(fields := row.split()) >= 5}
 # Existing numbers are an ABI. New rows may only append after this frozen prefix.
 frozen = '''
 0 sum
@@ -149,10 +147,10 @@ check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'pytho
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
 # The next number after the last row of the table.
 next_number=$(awk '$1 ~ /^[0-9]+$/ { n = $1 } END { print n + 1 }' include/rorthox/syscalls.tbl)
-printf '%s  future_call  none -EINVARG - int (void)\n    appended entry\n' "$next_number" >> "$OUT/table.tbl"
+printf '%s  future_call  none - int (void)\n    appended entry\n' "$next_number" >> "$OUT/table.tbl"
 check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
 # Retired numbers remain in the ABI, but a retired user function must not be callable.
-printf '%s  retired  none -EINVARG rorthox_retired int (void)\n    retired entry\n' "$next_number" > "$OUT/retired-row"
+printf '%s  retired  none rorthox_retired int (void)\n    retired entry\n' "$next_number" > "$OUT/retired-row"
 cat include/rorthox/syscalls.tbl "$OUT/retired-row" > "$OUT/table.tbl"
 check_that 'a retired row has no user declaration or stub' bash -c '
     python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test &&
@@ -163,13 +161,13 @@ check_release_stubs() {
     sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/all-stubs.txt"
     python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --out "$OUT/headers" --profiles all || return 1
     sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/release-stubs.txt"
-    awk '$3 == "test" && $5 != "-" { print $5 }' "$OUT/table.tbl" | sort > "$OUT/test-stubs.txt"
+    awk '$3 == "test" && $4 != "-" { print $4 }' "$OUT/table.tbl" | sort > "$OUT/test-stubs.txt"
     [ -s "$OUT/all-stubs.txt" ] && [ -s "$OUT/test-stubs.txt" ] &&
         diff -u "$OUT/test-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/release-stubs.txt") &&
         diff -u "$OUT/release-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/test-stubs.txt")
 }
 check_that 'release profile omits exactly the test-only syscall stubs' check_release_stubs
-for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args seven-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
+for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile seven-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
     mutate "$case_name"
     check_that "invalid table refused: $case_name" refused
 done
@@ -180,8 +178,10 @@ check_that 'a duplicated table row stops make before writing the header' make_re
 # The probe row belongs to this test, so changes to real rows don't touch it.
 cp include/rorthox/syscalls.tbl "$OUT/probe.tbl"
 probe_nr=$(awk '/^[0-9]/ { n = $1 } END { print n + 1 }' "$OUT/probe.tbl")
-printf '%s  probe_call  all -EINVARG - int (int fd, void __user *buffer, unsigned int count)\n    test row\n' \
+printf '%s  probe_call  all - int (int fd, void __user *buffer, unsigned int count)\n    test row\n' \
     "$probe_nr" >> "$OUT/probe.tbl"
+printf '%s  probe_six  all - int (int a, int b, unsigned int c, uint32_t d, size_t e, void __user *f)\n    test row\n' \
+    "$((probe_nr + 1))" >> "$OUT/probe.tbl"
 python3 scripts/gen-syscalls.py --table "$OUT/probe.tbl" --out "$OUT/kernel" --profiles all,test > "$OUT/kernel.log" 2>&1
 handler_compiles() {
     printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/handler.c"
@@ -195,11 +195,29 @@ check_that 'a handler with one argument fewer than its row is refused' handler_r
     'SYSCALL_DEFINE2(probe_call, int, fd, struct user_ptr, buffer) { return 0; }'
 check_that 'a handler that takes a user pointer as a plain word is refused' handler_refused \
     'SYSCALL_DEFINE3(probe_call, int, fd, uint32_t, buffer, unsigned int, count) { return 0; }'
+check_that 'a handler of a six-argument row compiles' handler_compiles \
+    'SYSCALL_DEFINE6(probe_six, int, a, int, b, unsigned int, c, uint32_t, d, size_t, e, struct user_ptr, f) { return 0; }'
+# The user stubs for rows of 0 to 6 arguments (every register path of the template) assemble.
+stubs_assemble() {
+    local n i args
+    mkdir -p "$OUT/stubs"
+    : > "$OUT/stubs.tbl"
+    for ((n = 0; n <= 6; n++)); do
+        args=
+        for ((i = 0; i < n; i++)); do args="${args:+$args, }int a$i"; done
+        printf '%s  stub%s  all user_stub%s int (%s)\n' "$n" "$n" "$n" "${args:-void}" >> "$OUT/stubs.tbl"
+    done
+    python3 scripts/gen-syscalls.py --table "$OUT/stubs.tbl" --out "$OUT/stubs" --profiles all,test > "$OUT/stubs.log" 2>&1 &&
+        nasm -f elf32 -I "$OUT/stubs/" -I build/config/ "$OUT/stubs/rorthox-syscalls.asm" -o "$OUT/stubs/stubs.o" \
+            >> "$OUT/stubs.log" 2>&1 &&
+        [ "$(i686-elf-nm -g --defined-only "$OUT/stubs/stubs.o" | grep -c ' user_stub[0-6]$')" = 7 ]
+}
+check_that 'user stubs of 0 to 6 arguments assemble' stubs_assemble
 # Check the linked library's exported function symbols, not implementation text.
 check_user_symbols() {
     i686-elf-nm -P -g --defined-only programs/stdlib/stdlib.elf > "$OUT/symbols"
     i686-elf-readelf -Ws programs/stdlib/stdlib.elf > "$OUT/symbol-types"
-    awk '$1 ~ /^[0-9]+$/ && $3 != "none" && $5 != "-" { print $5 }' "${1:-include/rorthox/syscalls.tbl}" > "$OUT/user-functions"
+    awk '$1 ~ /^[0-9]+$/ && $3 != "none" && $4 != "-" { print $4 }' "${1:-include/rorthox/syscalls.tbl}" > "$OUT/user-functions"
     [ -s "$OUT/user-functions" ] || return 1
     while IFS= read -r function; do
         awk -v name="$function" '$1 == name && $2 ~ /^[TR]$/ { found=1 } END { exit !found }' \
@@ -214,7 +232,7 @@ check_docs() {
         cmp -s docs/syscalls.md "$OUT/expected.md"
 }
 check_that 'user library exports a function for each table user entry' check_user_symbols
-printf '0 sum all -EINVARG - int (void)\n' > "$OUT/no-user-functions.tbl"
+printf '0 sum all - int (void)\n' > "$OUT/no-user-functions.tbl"
 no_user_symbols() { ! check_user_symbols "$OUT/no-user-functions.tbl"; }
 check_that 'symbol check refuses a table without user functions' no_user_symbols
 check_that 'committed syscall reference matches the table' check_docs

@@ -1,4 +1,4 @@
-FILES=./build/filetest.o ./build/stack.asm.o
+FILES=./build/filetest.o ./build/rawcall.asm.o
 CONFIG_DIR ?= $(abspath ../../build/config)
 # Only the user library headers and the build config are needed.
 INCLUDES= -I ../stdlib/src -I$(CONFIG_DIR)
@@ -11,8 +11,8 @@ all: ./build/filetest.elf
 ./build/filetest.o: ./filetest.c $(CONFIG_DIR)/rorthox-config.h
 	i686-elf-gcc ${INCLUDES} -I./ $(FLAGS) -std=gnu99 -c ./filetest.c -o ./build/filetest.o
 
-./build/stack.asm.o: ./stack.asm $(CONFIG_DIR)/rorthox-config.inc
-	nasm -f elf -I$(CONFIG_DIR)/ ./stack.asm -o ./build/stack.asm.o
+./build/rawcall.asm.o: ./rawcall.asm $(CONFIG_DIR)/rorthox-config.inc
+	nasm -f elf -I$(CONFIG_DIR)/ ./rawcall.asm -o ./build/rawcall.asm.o
 
 .PHONY: all clean
 

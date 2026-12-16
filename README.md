@@ -67,10 +67,11 @@ Everything in this list is checked by `make test` or was run in QEMU.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 27 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
-  from user memory goes through a checked copy: only memory the program owns and has mapped, so a bad pointer can't
-  crash the kernel. The call fails instead and the program carries on. A file read or write checks the whole buffer
-  before it touches the disk.
+- **Syscalls:** 27 calls through `int 0x80` (table below), with the number in `eax` and the arguments in `ebx`, `ecx`,
+  `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. Every string or
+  list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
+  a bad pointer can't crash the kernel. The call fails instead and the program carries on. A file read or write
+  checks the whole buffer before it touches the disk.
 - **Console:** 80x25 VGA text with colours, scrolling and backspace across rows, and a kernel `printf`. Programs can
   move the cursor back and forth across rows without changing the text (syscall 11); a move off the visible page is
   refused. Kernel debug output also goes to COM1 (16550) and, in the debug and test profiles, to port 0xE9 (QEMU's `debugcon`). Buffer formatting uses `snprintf` and
@@ -250,7 +251,7 @@ in `include/rorthox/status.h`. Errors come back as negative numbers.
 - **Handles** are 1 to 16, per process. 0 is never a handle; there's no stdin or stdout. The lowest free number is
   used, a 17th open gives `-EMFILE` (and truncates nothing), and a child process doesn't inherit its parent's
   handles. When a process exits or is ended by a fault, the kernel closes everything it left open.
-- **Open-25 error order:** checked stack operands, mode and the bounded user-path copy come first. Bad pointers
+- **Open-25 error order:** the mode and the bounded user-path copy come first. Bad pointers
   or an unterminated 260-byte path give `-EINVARG` even with all handles in use. Then a handle is reserved: the 17th
   open gives `-EMFILE` for either a valid or a malformed copied path. With a free handle, complete path syntax is
   checked before filesystem lookup. A failed open releases its reserved slot and never truncates on `-EMFILE`.
@@ -574,9 +575,9 @@ instruction, where gdb can also step backwards (`reverse-stepi`). See [debugging
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 122 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 124 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`122 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`124 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -637,7 +638,7 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 | Exceptions and privilege | `exception-frames`, `exceptions`, `kernel-exceptions`, `early-fault`, `kassert`, `panic`, `panic-screen`, `task-flags`, `tss-io` | one frame layout; a user fault ends only that program; kernel faults panic, also before the heap exists; the runtime asserts; ring-3 access to ports and flags |
 | Memory | `heap`, `heap-free`, `heap-checks`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; the debug checks in `kmalloc` and `kfree` (a write past the end or into freed memory panics, bad frees change nothing, the release build leaves them out); user and kernel page permissions; the null page |
 | Programs and processes | `elf-segments`, `elf-unwind`, `elf-limit`, `raw-program`, `load-unwind`, `process-release`, `process-exit`, `task-list`, `program-lookup`, `program-lookup-config`, `config-values`, `program-arguments`, `command-arguments`, `argument-oom`, `fpu-state`, `sleep`, `sleep-idle`, `clock` | loading, refusing and releasing programs; arguments; task switching and sleeping; x87/SSE state per program |
-| Syscall boundary | `syscall-path`, `syscall-table`, `user-pointers` | return values and error codes, syscall table validation, bad user pointers |
+| Syscall boundary | `syscall-path`, `syscall-table`, `syscall-registers`, `user-pointers` | return values and error codes, syscall table validation, arguments in registers (a bad `esp` or null data selectors are harmless, every register but `eax` comes back), bad user pointers |
 | Console and keyboard | `serial-console`, `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `klog`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; the serial console carrying the same protocol lines as the debug port; the kernel log (levels, the ring, line cuts, control bytes); key handling; the user library's string, line and time helpers; the shell's commands |
 | Disk and FAT16 reading | `disk-read`, `fat-chain`, `fat-directory`, `fat-entry`, `fat-lookup`, `fat-fixtures`, `fat-cache`, `fat-cursor`, `fat-vfat-read`, `fs-path`, `file-descriptors`, `file-read`, `path-release`, `open-oom` | ATA errors, chains, directories, lookups, long names, path rules, sector reads per operation, open files |
 | Writing files | `fat-write`, `fat-write-cursor`, `fat-image-model`, `fat-vfat-name`, `fat-vfat-write`, `fat-directory-grow`, `fat-rename`, `fat-random`, `file-open-long`, `file-unlink`, `file-mkdir`, `file-rmdir`, `file-rename`, `file-readdir`, `file-syscalls` | creating, growing, truncating, removing and renaming files and directories, on the host against a disk model and from ring 3 through syscalls 20 to 25; both FATs stay equal and `fsck.fat` agrees |

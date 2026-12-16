@@ -19,14 +19,12 @@ cat > "$OUT/raw.asm" <<'ASM'
 BITS 32
 %include "rorthox-config.inc"
 ORG PROGRAM_LOAD_ADDRESS
-push ok_line
+mov ebx, ok_line
 mov eax, SYSCALL_DEBUG_WRITE
 int SYSCALL_VECTOR
-add esp, 4
-push plan_line
+mov ebx, plan_line
 mov eax, SYSCALL_DEBUG_WRITE
 int SYSCALL_VECTOR
-add esp, 4
 mov eax, SYSCALL_EXIT
 int SYSCALL_VECTOR
 jmp $

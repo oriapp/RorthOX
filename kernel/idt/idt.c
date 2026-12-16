@@ -236,6 +236,18 @@ int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION i
     return 0;
 }
 
+// The arguments live in this callee's frame, not in isr80h_handler's: a local array there would
+// make -fstack-protector-strong read the guard in its prologue, through the user's DS, before
+// kernel_page(). noinline keeps it that way at -O2.
+static intptr_t __attribute__((noinline)) isr80h_dispatch(int command, const struct interrupt_frame *frame)
+{
+    struct syscall_args args;
+    arch_syscall_args(frame, &args);
+    // The wrapper pushed the same eax that pushad saved in the frame.
+    KASSERT(args.nr == (uint32_t)command);
+    return syscall_dispatch(&args);
+}
+
 void *isr80h_handler(int command, struct interrupt_frame *frame)
 {
     // The kernel data segments and directory before any memory access: ring 3 may have left any
@@ -247,18 +259,14 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     void *res = 0;
     task_current_save_state(frame); // save the registers from this frame into the task
     struct task *entering = task_current();
-    // Declared here, after kernel_page(), and filled by assignment: nothing touches memory
-    // through the user's DS/ES before it.
-    struct syscall_args args;
-    args.nr = (uint32_t)command;
-    res = (void*)syscall_dispatch(&args);
+    res = (void*)isr80h_dispatch(command, frame);
     current_syscall = -1;
     // A handler that returns ends on the task that entered; the ones that switch tasks leave
     // through task_return and never get here.
     KASSERT(task_current() == entering);
-    // The result goes back to the caller through its saved eax. Store it before task_page(), while the
+    // The result goes back to the caller through its frame. Store it before task_page(), while the
     // kernel page directory is still loaded. Only a handler that returns gets here, so frame is the caller's.
-    frame->eax = (uint32_t)res;
+    arch_syscall_set_return(frame, (intptr_t)res);
     task_page();
     return res;
 }

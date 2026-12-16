@@ -571,23 +571,6 @@ int task_init(struct task *task, struct process *process)
     return 0;
 }
 
-// Reads syscall argument `index` (a 32-bit word above the saved user esp) through a checked copy.
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    if (!task || index < 0 || !value)
-    {
-        return -EINVARG;
-    }
-
-    uint32_t offset = (uint32_t)index * sizeof(uint32_t);
-    if (offset > UINT32_MAX - task->registers.esp)
-    {
-        return -EINVARG;
-    }
-
-    return task_copy_from_user(task, value, user_ptr_from_word(task->registers.esp + offset), sizeof(*value));
-}
-
 // Unchecked translation: use checked copies for user pointers, not this helper.
 void *task_virtual_address_to_physical(struct task *task, void *virtual_address)
 {

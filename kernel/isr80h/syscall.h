@@ -12,14 +12,20 @@
 //     SYSCALL_DEFINE2(file_open, struct user_ptr, path, int, mode) { ... }
 // which defines sys_file_open(path, mode) and syscall_entry_file_open(args), the function in the
 // dispatch table: it takes the arguments from args->arg[] (argument i is word i) and calls
-// sys_file_open() with them. Where the words come from is syscall_dispatch()'s business. The
-// argument count and types must match the table's row: the prototypes scripts/gen-syscalls.py
-// writes from the table make a difference a compile error.
+// sys_file_open() with them. The argument count and types must match the table's row: the
+// prototypes scripts/gen-syscalls.py writes from the table make a difference a compile error.
+//
+// Where the words come from is the architecture's business, in kernel/arch/<arch>/syscall.c
+// (arch_syscall_args below). On i686 a program puts the number in eax and arguments 1-6 in ebx,
+// ecx, edx, esi, edi, ebp, and gets the result in eax; every other general register comes back
+// as it was. The kernel never reads the user stack for an argument, so a bad esp can't make an
+// argument unreadable.
 //
 // Handlers run with IF=0, kernel CR3, on the TSS entry stack, after task_current_save_state().
 // They may not block; a syscall that waits ends in a continuation (see sys_sleep).
 //
-// Results: a handler that returns gives its value to the caller through frame->eax (isr80h_handler).
+// Results: a handler that returns gives its value to the caller through arch_syscall_set_return()
+// (isr80h_handler).
 // A handler that leaves through task_next()/task_return() instead never returns here; if its caller
 // resumes later, the handler must set task->registers.eax first (sys_sleep sets 0). Today 6 and 7
 // don't on success, so their caller resumes with eax = the syscall number (6 or 7).
@@ -39,22 +45,13 @@ struct syscall_args
 };
 _Static_assert(SYSCALL_MAX_ARGS == 6, "struct syscall_args holds six arguments");
 
-// Reads the first count words above the caller's saved esp (word i is argument i) and stops at
-// the first one it can't read. The one place that knows how arguments are passed.
-static inline int syscall_get_args(struct task *task, int count, uintptr_t *words)
-{
-    for (int i = 0; i < count; i++)
-    {
-        uint32_t word;
-        int res = task_get_stack_item(task, i, &word);
-        if (res < 0)
-        {
-            return res;
-        }
-        words[i] = word;
-    }
-    return 0;
-}
+// The per-arch interface (kernel/arch/<arch>/syscall.c). Both read or write the interrupt frame
+// only, never user memory or task->registers.
+struct interrupt_frame;
+// The number and all SYSCALL_MAX_ARGS argument words of the syscall that made frame.
+void arch_syscall_args(const struct interrupt_frame *frame, struct syscall_args *args);
+// Puts value where the caller finds the result when it resumes from frame.
+void arch_syscall_set_return(struct interrupt_frame *frame, intptr_t value);
 
 // Every argument travels as one 32-bit word (4 bytes on i686; the host checks build 64-bit,
 // where size_t is 8 bytes but still gets its value from one word).
@@ -63,7 +60,7 @@ static inline int syscall_get_args(struct task *task, int count, uintptr_t *word
     _Static_assert(SYSCALL_NARGS_##name == (n), #name ": argument count differs from syscalls.tbl")
 #define SYSCALL_WORDS_MESSAGE(name) #name ": every argument must be one 32-bit word"
 
-// No argument read and no task lookup.
+// args is not used.
 #define SYSCALL_DEFINE0(name) \
     SYSCALL_CHECK_NARGS(name, 0); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \

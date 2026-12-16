@@ -41,7 +41,7 @@ read_outside() {
 
 QEMU_FLAGS="${QEMU_FLAGS:-} -device loader,addr=0x800000,data=0x8877665544332211,data-len=8"
 syscheck_boot
-for mode in ${PROGRAM_CASES:-get badsp freeget freesp}; do
+for mode in ${PROGRAM_CASES:-get freeget}; do
     if [ "$mode" = get ]; then
         rm -f "$OUT"/outside-*.txt
         SYSCHECK_DURING=read_outside syscheck_run "$mode" "$mode" || true

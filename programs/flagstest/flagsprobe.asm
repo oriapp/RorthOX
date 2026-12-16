@@ -59,12 +59,12 @@ flags_after_timer:
     ret
 
 ; uint32_t flags_after_syscall(uint32_t flags, uint32_t *before)
-; The same around a syscall (sum of two zeroes), which returns through the CPU's own frame.
+; The same around a syscall (sum of two zeroes in ebx and ecx), which returns through the CPU's
+; own frame.
 flags_after_syscall:
     push ebp
     mov ebp, esp
-    push dword 0
-    push dword 0
+    push ebx                    ; the caller's, and sum's first argument register
     pushfd
     pop ecx
     and ecx, ~TESTED_FLAGS
@@ -76,14 +76,16 @@ flags_after_syscall:
     popfd
     pushfd
     pop edx
+    mov ebx, 0                  ; mov, not xor: the flags are set now
+    mov ecx, 0
     int SYSCALL_VECTOR
     pushfd
     cld
     pop eax
-    add esp, 8
     mov ecx, [ebp+12]
     mov [ecx], edx
     push dword 0x202
     popfd
+    pop ebx
     pop ebp
     ret

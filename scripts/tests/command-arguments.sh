@@ -19,8 +19,8 @@ cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
 syscheck_boot
 # Lists that must be refused end once; the ones that fit start a child, so syscheck.elf ends twice.
-for mode in ${COMMAND_CASES:-self two bad badsp7 freeroot freenext freesp one mixed readnode max boundary}; do
-    case "$mode" in self|two|bad|badsp7|free*) ends=1;; *) ends=2;; esac
+for mode in ${COMMAND_CASES:-self two bad freeroot freenext one mixed readnode max boundary}; do
+    case "$mode" in self|two|bad|free*) ends=1;; *) ends=2;; esac
     syscheck_run "cmd$mode" "cmd$mode" "$ends" || true
     check_that "cmd$mode: status 0" test "${Q_STATUS:-}" = 0
 done

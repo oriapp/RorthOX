@@ -1,41 +1,41 @@
 # Syscalls
 
-The user library calls `int 0x80` with the syscall number in `eax`.
-Arguments are 32-bit stack words in declaration order; returning calls leave the result in `eax`.
+A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.
+A call that returns leaves the result in `eax`; every other general register comes back as it was.
 Unless a row says otherwise, a negative result is an error (see `include/rorthox/status.h`).
 Calls with the `test` profile exist in debug and test builds; the release build answers them like an unknown number.
 
-| Number | Name | Profile | User function | Signature | Bad arguments |
-| ---: | --- | --- | --- | --- | --- |
-| 0 | `sum` | `all` | `-` | `int (int a, int b)` | `-EINVARG` |
-| 1 | `print` | `all` | `print` | `void (const char *message)` | `-EINVARG` |
-| 2 | `getkey` | `all` | `rorthox_getkey` | `int (void)` | `-EINVARG` |
-| 3 | `putchar` | `all` | `rorthox_putchar` | `void (char c)` | `-EINVARG` |
-| 4 | `malloc` | `all` | `rorthox_malloc` | `void * (size_t size)` | `0` |
-| 5 | `free` | `all` | `rorthox_free` | `void * (void *ptr)` | `-EINVARG` |
-| 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (const char *filename)` | `0` |
-| 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (struct command_argument *arguments)` | `-EINVARG` |
-| 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (struct process_arguments *arguments)` | `-EINVARG` |
-| 9 | `exit` | `all` | `rorthox_exit` | `void (void)` | `-EINVARG` |
-| 10 | `printc` | `all` | `printc` | `void (const char *str, size_t color)` | `-EINVARG` |
-| 11 | `terminal_move_cursor` | `all` | `rorthox_terminal_move_cursor` | `int (int delta)` | `-EINVARG` |
-| 12 | `sleep` | `all` | `sleep` | `int (int milliseconds)` | `-EINVARG` |
-| 13 | `file_open` | `all` | `rorthox_open` | `int (const char *path, int mode)` | `-EINVARG` |
-| 14 | `file_read` | `all` | `rorthox_read` | `int (int fd, void *buffer, unsigned int count)` | `-EINVARG` |
-| 15 | `file_write` | `all` | `rorthox_write` | `int (int fd, const void *buffer, unsigned int count)` | `-EINVARG` |
-| 16 | `file_seek` | `all` | `rorthox_seek` | `int (int fd, int offset, int whence)` | `-EINVARG` |
-| 17 | `file_stat` | `all` | `rorthox_stat` | `int (int fd, struct rorthox_file_stat *out)` | `-EINVARG` |
-| 18 | `file_close` | `all` | `rorthox_close` | `int (int fd)` | `-EINVARG` |
-| 19 | `get_ticks` | `all` | `rorthox_get_ticks` | `uint32_t (void)` | `-EINVARG` |
-| 20 | `unlink` | `all` | `rorthox_unlink` | `int (const char *path)` | `-EINVARG` |
-| 21 | `rename` | `all` | `rorthox_rename` | `int (const char *oldpath, const char *newpath)` | `-EINVARG` |
-| 22 | `mkdir` | `all` | `rorthox_mkdir` | `int (const char *path)` | `-EINVARG` |
-| 23 | `rmdir` | `all` | `rorthox_rmdir` | `int (const char *path)` | `-EINVARG` |
-| 24 | `readdir` | `all` | `rorthox_readdir` | `int (const char *path, uint32_t cursor, struct rorthox_dirent *out)` | `-EINVARG` |
-| 25 | `open_long` | `all` | `rorthox_open_long` | `int (const char *path, int mode)` | `-EINVARG` |
-| 26 | `debug_write` | `test` | `rorthox_debug_write` | `int (const char *line)` | `-EINVARG` |
-| 27 | `debug_exit` | `test` | `rorthox_debug_exit` | `int (int code)` | `-EINVARG` |
-| 28 | `klog_read` | `all` | `rorthox_klog_read` | `int (uint32_t *cursor, char *buf, unsigned int len)` | `-EINVARG` |
+| Number | Name | Profile | User function | Signature |
+| ---: | --- | --- | --- | --- |
+| 0 | `sum` | `all` | `-` | `int (int a, int b)` |
+| 1 | `print` | `all` | `print` | `void (const char *message)` |
+| 2 | `getkey` | `all` | `rorthox_getkey` | `int (void)` |
+| 3 | `putchar` | `all` | `rorthox_putchar` | `void (char c)` |
+| 4 | `malloc` | `all` | `rorthox_malloc` | `void * (size_t size)` |
+| 5 | `free` | `all` | `rorthox_free` | `void * (void *ptr)` |
+| 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (const char *filename)` |
+| 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (struct command_argument *arguments)` |
+| 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (struct process_arguments *arguments)` |
+| 9 | `exit` | `all` | `rorthox_exit` | `void (void)` |
+| 10 | `printc` | `all` | `printc` | `void (const char *str, size_t color)` |
+| 11 | `terminal_move_cursor` | `all` | `rorthox_terminal_move_cursor` | `int (int delta)` |
+| 12 | `sleep` | `all` | `sleep` | `int (int milliseconds)` |
+| 13 | `file_open` | `all` | `rorthox_open` | `int (const char *path, int mode)` |
+| 14 | `file_read` | `all` | `rorthox_read` | `int (int fd, void *buffer, unsigned int count)` |
+| 15 | `file_write` | `all` | `rorthox_write` | `int (int fd, const void *buffer, unsigned int count)` |
+| 16 | `file_seek` | `all` | `rorthox_seek` | `int (int fd, int offset, int whence)` |
+| 17 | `file_stat` | `all` | `rorthox_stat` | `int (int fd, struct rorthox_file_stat *out)` |
+| 18 | `file_close` | `all` | `rorthox_close` | `int (int fd)` |
+| 19 | `get_ticks` | `all` | `rorthox_get_ticks` | `uint32_t (void)` |
+| 20 | `unlink` | `all` | `rorthox_unlink` | `int (const char *path)` |
+| 21 | `rename` | `all` | `rorthox_rename` | `int (const char *oldpath, const char *newpath)` |
+| 22 | `mkdir` | `all` | `rorthox_mkdir` | `int (const char *path)` |
+| 23 | `rmdir` | `all` | `rorthox_rmdir` | `int (const char *path)` |
+| 24 | `readdir` | `all` | `rorthox_readdir` | `int (const char *path, uint32_t cursor, struct rorthox_dirent *out)` |
+| 25 | `open_long` | `all` | `rorthox_open_long` | `int (const char *path, int mode)` |
+| 26 | `debug_write` | `test` | `rorthox_debug_write` | `int (const char *line)` |
+| 27 | `debug_exit` | `test` | `rorthox_debug_exit` | `int (int code)` |
+| 28 | `klog_read` | `all` | `rorthox_klog_read` | `int (uint32_t *cursor, char *buf, unsigned int len)` |
 
 ## Details
 
@@ -61,7 +61,7 @@ allocates zeroed kernel heap memory and maps it into the process; charges the si
 
 ### 5 free
 
-frees an allocation of the process; if the argument cannot be read, returns -EINVARG as a pointer (0xFFFFFFFE)
+frees an allocation of the process; returns NULL
 
 ### 6 process_load_start
 

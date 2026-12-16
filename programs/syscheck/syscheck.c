@@ -4,21 +4,23 @@
 #include "string.h"
 #include "memory.h"
 #include "tap.h"
+#include "../filetest/rawcall.h"
 
 /*
  * Ring-3 probe for the syscall tests (user-pointers, command-arguments, program-arguments,
- * raw-program, elf-limit). Each mode reports on the debug log (tap.h) and ends with main's status
- * (0 if every check passed). A mode that starts a child through syscall 7 writes no results itself:
- * the child's own results (and its "# end") are the proof that it ran, and the parent's and
- * the child's lines would otherwise interleave.
+ * raw-program, elf-limit, syscall-registers). Each mode reports on the debug log (tap.h) and ends with
+ * main's status (0 if every check passed). A mode that starts a child through syscall 7 writes no
+ * results itself: the child's own results (and its "# end") are the proof that it ran, and the
+ * parent's and the child's lines would otherwise interleave.
  *
- *   syscheck.elf ptr        bad stack and string pointers for the syscalls that read them; ends with
+ *   syscheck.elf ptr        bad string pointers for the syscalls that read them; ends with
  *                           "# ready syscheck" (after a long print, for the screen) and waits for a key
  *   syscheck.elf cmd<case>  syscall 7 given bad, cyclic, freed or fitting argument lists
  *   syscheck.elf get        syscall 8 into owned, read-only and unowned memory ("# ready syscheck" and a
  *                           wait for a key before and after the unowned call)
- *   syscheck.elf free...    syscall 8 into freed memory, or with a freed stack
- *   syscheck.elf badsp      syscall 8 with a bad stack
+ *   syscheck.elf freeget    syscall 8 into freed memory
+ *   syscheck.elf regs       the register ABI: arguments in ebx..ebp, every register but eax kept, a bad
+ *                           esp or null data selectors harmless; ends by starting blank.elf through 7
  *   syscheck.elf <file> <n> syscall 7 starting <file>, which must return <n>
  *   syscheck.elf <file>     syscall 7 starting <file>, which must start (it writes its own results)
  *   syscheck.elf            (and "child" arguments) a child: checks its own arguments
@@ -34,7 +36,6 @@ int load_result(const char *) __asm__("rorthox_process_load_start");
 static struct process_arguments writable = {123, (void *)456};
 static struct process_arguments zeroed;
 static const unsigned char readonly[16] = "do not overwrite";
-int bad_stack(int command, unsigned int sp);
 
 /* One result: passed if <got> is <want>, else failed with both values. */
 static void expect(const char *name, int got, int want)
@@ -111,23 +112,21 @@ static int arguments_test(int argc, char **argv)
     int untouched = 1;
     for (int i = 0; i < 4; i++) untouched &= tiny[i] == 0x5a;
     tap_ok(untouched, "the four owned bytes are unchanged");
+    expect("syscall 8 into the end of the address space is refused", get_arguments((void *)0xfffffffcU), -2);
     tap_ok(arguments_ok(&stack, argc, argv), "arguments into the stack again");
     free(tiny); free(heap);
     return tap_done();
 }
 
-static int freed_arguments_test(const char *mode, int argc, char **argv)
+static int freed_arguments_test(int argc, char **argv)
 {
     unsigned char *memory = malloc(8192);
     struct process_arguments stack;
     if (!memory) return no_memory();
-    /* Keep the operand in the second page, away from one-block print buffers. */
+    /* Keep the target in the second page, away from one-block print buffers. */
     unsigned int address = (unsigned int)(memory + 4096);
-    *(unsigned int *)(memory + 4096) = (unsigned int)&stack;
     free(memory);
-    int freesp = !strncmp(mode, "freesp", 7);
-    int rc = freesp ? bad_stack(SYSCALL_GET_PROGRAM_ARGUMENTS, address) : get_arguments((void *)address);
-    expect(freesp ? "a freed stack is refused" : "a freed target is refused", rc, -2);
+    expect("a freed target is refused", get_arguments((void *)address), -2);
     tap_ok(arguments_ok(&stack, argc, argv), "arguments into the stack afterwards");
     return tap_done();
 }
@@ -154,15 +153,9 @@ static int command_refused(const char *mode)
         struct command_argument *stale = (void *)address;
         memset(stale, 0, sizeof(*stale));
         strcpy(stale->argument, !strncmp(mode, "freenext", 9) ? "child" : "syscheck.elf");
-        if (!strncmp(mode, "freesp", 7)) *(unsigned int *)stale = (unsigned int)&root;
         free(memory);
-        int rc;
-        if (!strncmp(mode, "freesp", 7)) rc = bad_stack(SYSCALL_INVOKE_SYSTEM_COMMAND, address);
-        else
-        {
-            if (!strncmp(mode, "freenext", 9)) root.next = stale;
-            rc = rorthox_system(root.next ? &root : stale);
-        }
+        if (!strncmp(mode, "freenext", 9)) root.next = stale;
+        int rc = rorthox_system(root.next ? &root : stale);
         expect("freed memory is refused", rc, -2);
         free(guard);
         return tap_done();
@@ -204,7 +197,7 @@ static int command_refused(const char *mode)
     }
     else
     {
-        expect("a bad stack is refused", bad_stack(SYSCALL_INVOKE_SYSTEM_COMMAND,0xfffffffeU), -2);
+        tap_fail(mode, "unknown mode");
     }
     free(memory);
     return tap_done();
@@ -238,8 +231,7 @@ static void command_child(const char *mode)
     free(memory);
 }
 
-/* Syscalls 0, 1, 3, 4, 5, 6, 10, 11, 12, 13-18, 26 and 27 read their stack arguments through a
-   checked copy, and 1, 6, 10 and 26 their string too: a freed stack, and freed, unowned and
+/* Syscalls 1, 6, 10 and 26 read their string through a checked copy: freed, unowned and
    unterminated-at-the-end string pointers give an error instead of a kernel fault or an
    overread. */
 static int pointer_test(void)
@@ -249,33 +241,6 @@ static int pointer_test(void)
     if (!freed || !end) return no_memory();
     strcpy(freed, "syscheck: stale\n");
     free(freed);
-    /* ESP in the freed page (supervisor-only now): every syscall must refuse its arguments.
-       malloc and load return 0 on any error. */
-    unsigned int sp = (unsigned int)freed + 64;
-    expect("freed stack: syscall 0 (sum)", bad_stack(SYSCALL_SUM, sp), -2);
-    expect("freed stack: syscall 3 (putchar)", bad_stack(SYSCALL_PUTCHAR, sp), -2);
-    expect("freed stack: syscall 1 (print)", bad_stack(SYSCALL_PRINT, sp), -2);
-    expect("freed stack: syscall 10 (printc)", bad_stack(SYSCALL_PRINTC, sp), -2);
-    expect("freed stack: syscall 5 (free)", bad_stack(SYSCALL_FREE, sp), -2);
-    expect("freed stack: syscall 4 (malloc) returns 0", bad_stack(SYSCALL_MALLOC, sp), 0);
-    expect("freed stack: syscall 6 (load) returns 0", bad_stack(SYSCALL_PROCESS_LOAD_START, sp), 0);
-    expect("freed stack: syscall 11 (move cursor)", bad_stack(SYSCALL_TERMINAL_MOVE_CURSOR, sp), -2);
-    expect("freed stack: syscall 12 (sleep)", bad_stack(SYSCALL_SLEEP, sp), -2);
-    expect("freed stack: syscall 13 (open)", bad_stack(SYSCALL_FILE_OPEN, sp), -2);
-    expect("freed stack: syscall 14 (read)", bad_stack(SYSCALL_FILE_READ, sp), -2);
-    expect("freed stack: syscall 15 (write)", bad_stack(SYSCALL_FILE_WRITE, sp), -2);
-    expect("freed stack: syscall 16 (seek)", bad_stack(SYSCALL_FILE_SEEK, sp), -2);
-    expect("freed stack: syscall 17 (stat)", bad_stack(SYSCALL_FILE_STAT, sp), -2);
-    expect("freed stack: syscall 18 (close)", bad_stack(SYSCALL_FILE_CLOSE, sp), -2);
-    expect("freed stack: syscall 26 (debug write)", bad_stack(SYSCALL_DEBUG_WRITE, sp), -2);
-    expect("freed stack: syscall 27 (debug exit)", bad_stack(SYSCALL_DEBUG_EXIT, sp), -2);
-    /* Numbers past the table, negative ones included, run nothing and return 0 (the stack is
-       owned, so only the number can be refused). */
-    unsigned int owned = (unsigned int)&sp;
-    expect("unknown syscall SYSCALL_COUNT returns 0", bad_stack(SYSCALL_COUNT, owned), 0);
-    expect("unknown syscall 0x3ff returns 0", bad_stack(0x3ff, owned), 0);
-    expect("unknown syscall 0x80000000 returns 0", bad_stack((int)0x80000000U, owned), 0);
-    expect("unknown syscall 0xffffffff returns 0", bad_stack((int)0xffffffffU, owned), 0);
     expect_error("freed string: syscall 1 (print)", print_result(freed));
     expect_error("unowned string: syscall 1 (print)", print_result((void *)0x800000));
     expect_error("unowned string: syscall 10 (printc)", printc_result((void *)0x800000, 2));
@@ -314,6 +279,163 @@ static int number(const char *text)
     return sign * value;
 }
 
+/* syscheck.elf regs: syscall arguments in registers. Every call goes through raw_syscall, so the
+   test picks every register: arguments in ebx, ecx, edx, esi, edi, ebp, the rest garbage, and esp
+   anywhere, since the kernel never reads the user stack. */
+static uint32_t regs_stack[64]; /* an owned stack for the calls that need a good one */
+#define GOOD_ESP ((uint32_t)&regs_stack[64])
+
+/* Every register but eax comes back as it went in. */
+static int kept(const struct raw_call *in, const struct raw_call *out)
+{
+    return out->ebx == in->ebx && out->ecx == in->ecx && out->edx == in->edx && out->esi == in->esi &&
+           out->edi == in->edi && out->ebp == in->ebp && out->esp == in->esp;
+}
+
+/* One call of *in with its esp; *out gets what the registers held afterwards. Returns eax. */
+static int raw_run(const struct raw_call *in, struct raw_call *out)
+{
+    *out = *in;
+    out->flags |= RAW_CALL_ESP;
+    return raw_syscall(out);
+}
+
+/* A call that must return want and keep every other register. */
+static void expect_kept(const char *name, const struct raw_call *in, int want)
+{
+    struct raw_call out;
+    int got = raw_run(in, &out);
+    if (!kept(in, &out))
+    {
+        tap_fail(name, "a register other than eax changed");
+        return;
+    }
+    expect(name, got, want);
+}
+
+static uint32_t seed = 0x5eed2026;
+static uint32_t next_random(void)
+{
+    seed = seed * 1664525U + 1013904223U;
+    return seed;
+}
+
+static int registers_test(int argc, char **argv)
+{
+    unsigned char *memory = malloc(8192);
+    if (!memory) return no_memory();
+    free(memory);
+    /* An esp in the second page of a freed allocation (not present now), and one at the very top. */
+    const uint32_t freed_esp = (uint32_t)memory + 4096 + 64, top_esp = 0xfffffff0U;
+
+    struct raw_call sum = { .eax = SYSCALL_SUM, .ebx = 2, .ecx = 3, .edx = 0x11111111U,
+                            .esi = 0x22222222U, .edi = 0x33333333U, .ebp = 0x44444444U, .esp = GOOD_ESP };
+    struct raw_call out;
+    int got = raw_run(&sum, &out);
+    expect("sum(2, 3) in ebx and ecx returns 5", got, 5);
+    tap_ok(kept(&sum, &out), "sum keeps ebx, ecx, edx, esi, edi, ebp and esp");
+    sum.esp = freed_esp;
+    expect_kept("sum with esp in a freed page", &sum, 5);
+    sum.esp = top_esp;
+    expect_kept("sum with esp 0xfffffff0", &sum, 5);
+    sum.esp = GOOD_ESP;
+    sum.flags = RAW_CALL_NULL_SEGMENTS;
+    got = raw_run(&sum, &out);
+    expect("sum with null ds, es, fs and gs returns 5", got, 5);
+    tap_ok(kept(&sum, &out) && out.ds == USER_DATA_SEGMENT && out.es == USER_DATA_SEGMENT &&
+           out.fs == USER_DATA_SEGMENT && out.gs == USER_DATA_SEGMENT,
+           "null selectors come back as the user data selector");
+
+    struct raw_call garbage = { .ebx = 0xdeadbeefU, .ecx = 0x800000U, .edx = 0xffffffffU, .esi = 0x100000U,
+                                .edi = 0x80000000U, .ebp = 0xfffffffcU, .esp = freed_esp };
+    garbage.eax = SYSCALL_GET_TICKS;
+    uint32_t before = rorthox_get_ticks();
+    got = raw_run(&garbage, &out);
+    uint32_t after = rorthox_get_ticks();
+    tap_ok(kept(&garbage, &out) && (uint32_t)got - before <= after - before,
+           "get_ticks with garbage in every argument register");
+    garbage.eax = SYSCALL_GETKEY;
+    expect_kept("getkey with garbage in every argument register gives no key", &garbage, 0);
+
+    /* A seeded run of sums with random registers and a random esp. */
+    int first = -1;
+    for (int i = 0; i < 500; i++)
+    {
+        int a = (int)(next_random() >> 2) - 0x20000000, b = (int)(next_random() >> 2) - 0x20000000;
+        struct raw_call in = { .eax = SYSCALL_SUM, .ebx = (uint32_t)a, .ecx = (uint32_t)b,
+                               .edx = next_random(), .esi = next_random(), .edi = next_random(),
+                               .ebp = next_random(), .esp = next_random() };
+        if (first < 0 && (raw_run(&in, &out) != a + b || !kept(&in, &out)))
+        {
+            first = i;
+        }
+    }
+    expect("500 seeded sums with random registers and esp (first failure)", first, -1);
+
+    /* A bad pointer in each argument position reaches that argument's check, and nothing changes. */
+    struct raw_call bad = { .eax = SYSCALL_PRINT, .ebx = 0x800000U, .ecx = 0x55555555U, .edx = 0x66666666U,
+                            .esi = 0x77777777U, .edi = 0x88888888U, .ebp = 0x99999999U, .esp = GOOD_ESP };
+    expect_kept("print with 0x800000 in ebx", &bad, -2);
+    bad.eax = SYSCALL_RENAME;
+    bad.ebx = (uint32_t)"0:/blank.elf";
+    bad.ecx = 0x100000U;
+    expect_kept("rename with 0x100000 in ecx", &bad, -2);
+    int fd = rorthox_open("0:/blank.elf", RORTHOX_FILE_READ);
+    tap_ok(fd > 0, "the old name still opens");
+    if (fd > 0) rorthox_close(fd);
+    bad.eax = SYSCALL_READDIR;
+    bad.ebx = (uint32_t)"0:/";
+    bad.ecx = 0;
+    bad.edx = 0xfffffffcU;
+    expect_kept("readdir with 0xfffffffc in edx", &bad, -2);
+    unsigned char copy[16];
+    for (int i = 0; i < 16; i++) copy[i] = ((volatile unsigned char *)readonly)[i];
+    bad.edx = (uint32_t)readonly;
+    expect_kept("readdir into read-only memory in edx", &bad, -2);
+    tap_ok(same(readonly, copy, 16), "the read-only memory is unchanged");
+    uint32_t cursor = 0;
+    bad.eax = SYSCALL_KLOG_READ;
+    bad.ebx = (uint32_t)&cursor;
+    bad.ecx = 0x100000U;
+    bad.edx = 64;
+    expect_kept("klog_read with 0x100000 in ecx", &bad, -2);
+    expect("the klog cursor is unchanged", (int)cursor, 0);
+
+    /* Syscall 8 with esp in a freed page writes argc and argv to the struct in ebx. */
+    struct process_arguments arguments = { 0, 0 };
+    struct raw_call get = { .eax = SYSCALL_GET_PROGRAM_ARGUMENTS, .ebx = (uint32_t)&arguments,
+                            .ecx = 0xdead0001U, .edx = 0xdead0002U, .esp = freed_esp };
+    expect_kept("syscall 8 with esp in a freed page", &get, 0);
+    tap_ok(arguments.argc == argc && arguments.argv == argv, "syscall 8 wrote argc and argv");
+
+    /* Numbers past the table, negative ones included, run nothing and return 0. */
+    static const uint32_t unknown[] = { SYSCALL_COUNT, 0x3ff, 0x80000000U, 0xffffffffU };
+    static const char *const unknown_names[] = { "unknown syscall SYSCALL_COUNT returns 0",
+        "unknown syscall 0x3ff returns 0", "unknown syscall 0x80000000 returns 0",
+        "unknown syscall 0xffffffff returns 0" };
+    for (int i = 0; i < 4; i++)
+    {
+        garbage.eax = unknown[i];
+        expect_kept(unknown_names[i], &garbage, 0);
+    }
+
+    /* The calls that come back through task_return: a sleep (argument in ebx) and syscall 7,
+       whose caller resumes with eax = 7 once blank.elf has started. */
+    struct raw_call nap = { .eax = SYSCALL_SLEEP, .ebx = 10, .ecx = 0x12345678U, .edx = 0x23456789U,
+                            .esi = 0x3456789aU, .edi = 0x456789abU, .ebp = 0x56789abcU, .esp = top_esp };
+    expect_kept("sleep(10) in ebx", &nap, 0);
+    struct command_argument *node = malloc(sizeof(*node));
+    if (!node) return no_memory();
+    memset(node, 0, sizeof(*node));
+    strcpy(node->argument, "blank.elf");
+    struct raw_call system = { .eax = SYSCALL_INVOKE_SYSTEM_COMMAND, .ebx = (uint32_t)node,
+                               .ecx = 0xcafe0001U, .edx = 0xcafe0002U, .esi = 0xcafe0003U,
+                               .edi = 0xcafe0004U, .ebp = 0xcafe0005U, .esp = GOOD_ESP };
+    expect_kept("syscall 7 starting blank.elf", &system, SYSCALL_INVOKE_SYSTEM_COMMAND);
+    free(node);
+    return tap_done();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 1 || (argc >= 2 && (!strncmp(argv[1],"child",6) || argv[1][0]=='x')))
@@ -349,15 +471,10 @@ int main(int argc, char **argv)
         }
         return command_refused(mode);
     }
-    if (!strncmp(argv[1], "free", 4)) return freed_arguments_test(argv[1], argc, argv);
+    if (!strncmp(argv[1], "freeget", 8)) return freed_arguments_test(argc, argv);
     if (!strncmp(argv[1], "get", 4)) return arguments_test(argc, argv);
     if (!strncmp(argv[1], "ptr", 4)) return pointer_test();
-    if (!strncmp(argv[1], "badsp", 6))
-    {
-        expect("syscall 8 with a bad stack is refused", bad_stack(SYSCALL_GET_PROGRAM_ARGUMENTS, 0xfffffffeU), -2);
-        expect("syscall 8 into the end of the address space is refused", get_arguments((void *)0xfffffffcU), -2);
-        return tap_done();
-    }
+    if (!strncmp(argv[1], "regs", 5)) return registers_test(argc, argv);
     /* syscheck.elf <file>: a file that starts; it writes the results. */
     struct command_argument *node = malloc(sizeof(*node));
     if (!node) return 1;

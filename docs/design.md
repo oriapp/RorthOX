@@ -8,8 +8,8 @@ follows where there is one.
 ## Adding a syscall
 
 1. Append a row to `include/rorthox/syscalls.tbl`: the next free number, the name, the
-   profile, the value returned when the arguments can't be read, the user function name,
-   the C signature and a one-line description. Numbers are never reused.
+   profile, the user function name, the C signature (at most six arguments) and a one-line
+   description. Numbers are never reused.
 2. Write the handler with `SYSCALL_DEFINEn` in `kernel/isr80h/`. Its argument count and
    types must match the row, or it doesn't compile; an `all` or `test` row with no handler fails to link.
 3. Add a test that checks the result the syscall returns, through the user wrapper the
@@ -19,7 +19,7 @@ follows where there is one.
 
 ## Syscall table
 
-`include/rorthox/syscalls.tbl` defines the ABI numbers, profiles, failure values and
+`include/rorthox/syscalls.tbl` defines the ABI numbers, profiles and
 signatures. `scripts/gen-syscalls.py` validates it and writes the C and NASM number
 headers used by the build, and the kernel's handler header. Number gaps and duplicates fail the build; old numbers
 are not reused. This follows the table-driven scheme used by Linux
@@ -30,8 +30,9 @@ are not reused. This follows the table-driven scheme used by Linux
 Each handler is written with a `SYSCALL_DEFINEn` macro (`kernel/isr80h/syscall.h`),
 for example `SYSCALL_DEFINE2(file_open, struct user_ptr, path, int, mode)`. The macro
 defines `sys_file_open(path, mode)` and the entry the dispatch table calls, which takes
-the arguments from a `struct syscall_args`; `syscall_dispatch()` fills it from the
-caller's stack and returns the row's failure value when it can't. The header
+the arguments from a `struct syscall_args`; `isr80h_handler` fills it from the caller's
+registers through `arch_syscall_args()` (see "Syscall ABI"), so an argument can't fail to
+arrive. The header
 gen-syscalls.py writes declares every handler from its table row, so a
 handler whose argument count or types differ from the table doesn't compile, and
 `kernel/isr80h/isr80h.c` builds the dispatch table from that header's list. A number
@@ -41,8 +42,9 @@ past the table, or a retired row (profile `none`), returns 0. This is the scheme
 ## User syscall wrappers
 
 The syscall table also generates the user declarations and NASM entry wrappers.
-Each wrapper pushes its arguments last-to-first so the first argument is the first
-stack word read by the handler. For calls without arguments the wrapper keeps the
+Each wrapper loads its arguments from the C stack into the syscall registers, the
+first into `ebx`, and saves the ones C expects back (`ebx`, `esi`, `edi`, `ebp`). For
+calls without arguments the wrapper keeps the
 same six instructions as the original hand-written code. The table descriptions
 also generate the [syscall reference](syscalls.md), checked against the committed
 copy by `syscall-table`. This follows glibc, which builds its syscall stubs from a list
@@ -58,7 +60,7 @@ reaches its bytes only through the checked copies in `kernel/task/task.c`
 `task_copy_path_from_user`, `task_copy_string_from_user`). Because it is a struct,
 the compiler refuses to dereference it, to pass it where a count or a kernel pointer
 is expected, or to swap the two pointer arguments of a copy. A handler gets it as a
-typed argument: its `SYSCALL_DEFINEn` turns the stack word into a `struct user_ptr`
+typed argument: its `SYSCALL_DEFINEn` turns the argument word into a `struct user_ptr`
 before the handler runs (raw pointer fields use `user_ptr_from_word()`, which takes a
 `uint32_t`, so a pointer can't be passed by mistake).
 `.addr` is a public field, but only `kernel/task/task.c` and the one commented
@@ -82,10 +84,41 @@ parses the path, finds the disk and runs the operation. Array lengths come from
 `kernel/idt/idt.c`. This is Linux's `static const struct file_operations` and its
 `ARRAY_SIZE` (`include/linux/array_size.h`).
 
+## Syscall ABI
+
+The number and the arguments travel in registers, the way Linux passes them
+(syscall(2), "Architecture calling conventions"). The generic code sees only
+`struct syscall_args` (`kernel/isr80h/syscall.h`): the number and up to six argument
+words. One per-architecture file fills it from the interrupt frame and puts the result
+back, `kernel/arch/i686/syscall.c` (`arch_syscall_args`, `arch_syscall_set_return`); it is
+the only code that names the registers.
+
+| arch | instruction | number | arguments 1-6 | result | state |
+| --- | --- | --- | --- | --- | --- |
+| i686 | `int 0x80` | `eax` | `ebx`, `ecx`, `edx`, `esi`, `edi`, `ebp` | `eax` | built |
+| x86-64 | `syscall` | `rax` | `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9` | `rax` | planned; `r10` because `syscall` takes `rcx` (and `r11`) |
+| arm64 | `svc #0` | `x8` | `x0`-`x5` | `x0` | not planned yet |
+| RISC-V | `ecall` | `a7` | `a0`-`a5` | `a0` | not planned yet |
+
+On i686 every general register but `eax` comes back as it was, on both ways out:
+`isr80h_wrapper`'s `popad` from the frame, or `task_return` from the registers saved at
+entry (a sleep that waited, a program start). The data selectors come back as the user
+data selector. From ring 3, `int` changes no general register but `esp`: the CPU loads
+`esp` from the TSS and saves the user's `ss:esp` in its frame (Intel SDM Vol. 3A 6.12.1).
+The other seven are untouched, and the wrapper's `pushad` holds them. The kernel never
+reads the user stack to get an
+argument: a bad `esp` can't make a syscall fail, and user memory is touched only through
+the checked copies, for what a `struct user_ptr` argument points at.
+
+Before, the wrappers pushed the arguments and the kernel copied them from the user
+stack, one checked word at a time (the way xv6's `argint` reads them). That needed a
+failure value per syscall for an argument it couldn't read; registers can't fail.
+
 ## Syscall results
 
 A handler that returns gives its value to the caller through the saved frame:
-`isr80h_handler` (`kernel/idt/idt.c`) stores it in `frame->eax` before switching back to the
+`isr80h_handler` (`kernel/idt/idt.c`) stores it with `arch_syscall_set_return()` (the frame's
+`eax` on i686) before switching back to the
 program's page directory, and `isr80h_wrapper` restores eax from the frame on the way
 out. No global holds the result in between. A handler that doesn't return (`exit`, a
 sleep that waits, a program start) leaves through the scheduler, so the frame is never
@@ -164,5 +197,5 @@ Each of these fits better later, when something needs it:
 - **`-EFAULT` and POSIX error numbers**: they would change results programs already see.
 - **Syscall tracing, a syscall fuzzer**: they need a debug build
   profile; the table already gives them the names and argument counts.
-- **Arguments in registers instead of the stack, `-ENOSYS` for unknown numbers**: both
-  change the syscall ABI, so they need a deliberate decision.
+- **`-ENOSYS` for unknown numbers**: it changes the syscall ABI, so it needs a deliberate
+  decision.
