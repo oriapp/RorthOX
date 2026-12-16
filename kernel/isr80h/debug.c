@@ -10,7 +10,7 @@
 
 // The kernel's own debug log lines. A program can't write lines that start like these. (Its
 // panic line starts with ESC, which no program line can contain.)
-static const char *debug_kernel_prefixes[] = { "# end ", "# fault ", "# debug-exit " };
+static const char *debug_kernel_prefixes[] = { "# end ", "# fault ", "# exit ", "# debug-exit " };
 
 // Argument 1: a line of at most 255 printable ASCII characters (0x20..0x7E), without the
 // newline. It goes to the debug log whole, with a newline, or not at all.

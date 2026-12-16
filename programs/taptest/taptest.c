@@ -4,6 +4,7 @@
  *
  *   taptest.elf pass            two passed checks
  *   taptest.elf fail            one passed check and one failed one (status 1)
+ *   taptest.elf status          one passed check, then main returns 3: the kernel logs that status
  *   taptest.elf args <word>...  a "# argv <i> <word>" note for every argument, one passed check
  *   taptest.elf badptr          syscalls 26 and 27 given bad pointers, lines and codes: each must
  *                               return a negative error, and syscall 26 must write nothing
@@ -77,6 +78,7 @@ static int bad_pointers(void)
     expect_error("control character", rorthox_debug_write(page));
     expect_error("kernel prefix: end", rorthox_debug_write("# end leak"));
     expect_error("kernel prefix: fault", rorthox_debug_write("# fault leak"));
+    expect_error("kernel prefix: exit", rorthox_debug_write("# exit 0 leak"));
     expect_error("kernel prefix: debug-exit", rorthox_debug_write("# debug-exit leak"));
     // The kernel's panic line starts with ESC: a program can't write it. "[PANIC]" alone is only text.
     expect_error("panic line", rorthox_debug_write("\033[1m[PANIC]: leak"));
@@ -107,6 +109,12 @@ int main(int argc, char **argv)
         tap_ok(true, "first check");
         tap_fail("second check", "failed on purpose");
         return tap_done();
+    }
+    if (strncmp(mode, "status", 7) == 0)
+    {
+        tap_ok(true, "first check");
+        tap_done();
+        return 3;
     }
     if (strncmp(mode, "args", 5) == 0)
     {

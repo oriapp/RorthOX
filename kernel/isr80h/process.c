@@ -10,6 +10,9 @@
 #include "memory/heap/kheap.h"
 #include "include/kernel/time/pit.h"
 #include "include/kernel/sys.h"
+#include "include/kernel/tty.h"
+#include "include/kernel/klog.h"
+#include "include/kernel/kconfig.h"
 
 static const char *const program_search_paths[] = { RORTHOX_PROGRAM_SEARCH_PATHS };
 
@@ -177,7 +180,8 @@ SYSCALL_DEFINE1(get_program_arguments, struct user_ptr, destination)
     return 0;
 }
 
-SYSCALL_DEFINE0(exit)
+// Argument 1: the exit status, recorded whole in the process and logged (nothing reads it back).
+SYSCALL_DEFINE1(exit, int, status)
 {
     // Like the fault path: only end a process that still owns this task and its slot.
     struct task *task = task_current();
@@ -188,6 +192,17 @@ SYSCALL_DEFINE0(exit)
     }
 
     struct process *process = task->process;
+    process->exit_status = status;
+    klog_info("proc", "pid %d status %d", process->id, status);
+    // The status for the debug log, before process_terminate's "# end <path>"
+    if (IS_ENABLED(CONFIG_TEST_HOOKS))
+    {
+        dbg_puts("# exit ");
+        dbg_puts(itoa(status));
+        dbg_puts(" ");
+        dbg_puts_printable(process->filename);
+        dbg_puts("\n");
+    }
     int res = process_terminate(process);
     if (res < 0)
     {

@@ -83,6 +83,10 @@ struct process
 
     // Page-rounded charges for live process allocations, including argv.
     uint32_t heap_used_bytes;
+
+    // The status the process passed to syscall 9 (0 until then; a fault leaves it 0).
+    // process_terminate frees the process right after, so nothing reads it: a later wait must copy it first.
+    int exit_status;
 };
 
 int process_switch(struct process *process);

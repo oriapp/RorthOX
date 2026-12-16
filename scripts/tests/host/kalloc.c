@@ -304,9 +304,10 @@ size_t kheap_allocation_size(void *ptr)
 }
 
 // Every host check that links kernel/task/process.c links this file too. process_terminate logs
-// "# end <path>" to the debug port; the host checks don't need the line.
-void dbg_puts(const char *str) {}
-void dbg_puts_printable(const char *str) {}
+// "# end <path>" to the debug port; most host checks don't need the line. Weak, so a check can
+// capture the lines with its own.
+__attribute__((weak)) void dbg_puts(const char *str) {}
+__attribute__((weak)) void dbg_puts_printable(const char *str) {}
 
 // kernel/task/task.c asserts that interrupts are off in task_next, as they are in the kernel.
 int irqs_disabled(void) { return 1; }

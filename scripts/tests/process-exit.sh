@@ -11,6 +11,7 @@
 #   process ends normally once the type is put back;
 # - process_terminate (the fault path) and syscall 9 (exit) give back the whole heap, destroy the
 #   page directory before any memory it maps, and syscall 9 runs the caller next;
+# - syscall 9 with a status logs "# exit <status> <path>" before "# end <path>"; a fault logs no "# exit";
 # - syscall 9 with an invalid file type stops the kernel (PANIC) with nothing changed;
 # - when revoking an allocation fails, at exit or while a launch gives back its argument copies,
 #   the allocation is still freed once the page directory is gone.

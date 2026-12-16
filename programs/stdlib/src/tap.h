@@ -10,9 +10,9 @@
 //   not ok <n> <name> # <reason>     one failed check
 //   1..<n>                           the plan: this program's results are complete
 //   # <text> <value>                 a note (key codes, arguments, counts)
-//   # exit <status> <argv0>          main returned <status> (written by the start code)
-// The kernel adds "# end <path>" when a process is gone and "# fault <vector> <path>" before
-// that when a CPU exception ended it. Lines are cut at 255 characters, and bytes outside
+// The kernel adds "# exit <status> <path>" when a process ends through syscall 9 (main's return
+// value, through the start code), "# end <path>" when a process is gone and "# fault <vector> <path>"
+// before that when a CPU exception ended it. Lines are cut at 255 characters, and bytes outside
 // 0x20..0x7E become '?'. The count is per program.
 
 void tap_ready(const char *who);

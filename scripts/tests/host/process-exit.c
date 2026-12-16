@@ -9,8 +9,9 @@
  *            (the process, its task in the list, the current task, its page directory and user
  *            mappings, its allocations, open files, stack and program memory, the slots, the
  *            keyboard process, the heap); with the type put back it ends normally
- *   fault    process_terminate as a ring-3 fault calls it
- *   exit     syscall 9: the child ends and the caller runs
+ *   fault    process_terminate as a ring-3 fault calls it: "# end <path>" and no "# exit" line
+ *   exit     syscall 9 with status 0, 7 and -1: the child ends and the caller runs, and the debug
+ *            log has "# exit <status> <path>", then "# end <path>", and nothing else
  *   stop     syscall 9 with an invalid file type stops the kernel (PANIC) with nothing changed and
  *            never runs another task
  *   orphan   syscall 9 from a task its process doesn't own any more (the process's slot holds
@@ -26,6 +27,7 @@
  * was printed. Every case runs in its own process.
  * Prints "process-exit host check: <failed> of <cases> cases failed".
  */
+#include <limits.h>
 #include <setjmp.h>
 #include "host.h"
 #include "kalloc.h"
@@ -80,6 +82,41 @@ static void copy_text(char *to, const char *from)
 {
     while ((*to++ = *from++))
         ;
+}
+
+// The debug-port lines the kernel writes ("# exit", "# end"), in order.
+static char debug_log[600];
+static size_t debug_length;
+
+void dbg_puts(const char *str)
+{
+    while (*str && debug_length + 1 < sizeof(debug_log))
+    {
+        debug_log[debug_length++] = *str++;
+    }
+    debug_log[debug_length] = 0;
+}
+
+void dbg_puts_printable(const char *str)
+{
+    for (; *str; str++)
+    {
+        char c[2] = { *str >= 0x20 && *str <= 0x7e ? *str : '?', 0 };
+        dbg_puts(c);
+    }
+}
+
+// The debug lines since the last call are exactly <want>.
+static int debug_lines(const char *what, const char *want)
+{
+    int bad = strncmp(debug_log, want, sizeof(debug_log)) != 0;
+    if (bad)
+    {
+        printf("%s: debug log \"%s\", expected \"%s\"\n", what, debug_log, want);
+    }
+    debug_length = 0;
+    debug_log[0] = 0;
+    return bad;
 }
 
 // The arguments of a launch: "child one" (or "child one two").
@@ -240,28 +277,38 @@ static int refused_case(int elf)
 
 static int fault_case(int elf)
 {
-    char what[80];
+    char what[80], want[300];
     host_snprintf(what, sizeof(what), "fault (%s)", kind(elf));
     struct process *child = setup(elf);
+    host_snprintf(want, sizeof(want), "# end %s\n", child->filename);
+    debug_lines("fault: before", "");
     int res = process_terminate(child);
     if (res != 0)
     {
         printf("%s: process_terminate returned %d\n", what, res);
         return 1;
     }
+    // A fault leaves no exit status: only "# end".
+    if (debug_lines(what, want))
+    {
+        return 1;
+    }
     return ended(what);
 }
 
-static int exit_case(int elf)
+static int exit_case(int elf, int status)
 {
-    char what[80];
-    host_snprintf(what, sizeof(what), "exit (%s)", kind(elf));
-    setup(elf);
+    char what[80], want[300];
+    host_snprintf(what, sizeof(what), "exit %d (%s)", status, kind(elf));
+    struct process *child = setup(elf);
+    // "# exit <status> <path>" before "# end <path>", once.
+    host_snprintf(want, sizeof(want), "# exit %d %s\n# end %s\n", status, child->filename, child->filename);
+    debug_lines("exit: before", "");
     struct task *next = caller->task;
     host_task_return_armed = 1;
     if (!setjmp(host_task_return_jump))
     {
-        HOST_SYSCALL(exit);
+        HOST_SYSCALL(exit, status);
         printf("%s: syscall 9 returned\n", what);
         return 1;
     }
@@ -269,6 +316,10 @@ static int exit_case(int elf)
         host_switches[host_switch_count - 1] != next->page_directory)
     {
         printf("%s: the caller does not run next\n", what);
+        return 1;
+    }
+    if (debug_lines(what, want))
+    {
         return 1;
     }
     return ended(what);
@@ -410,7 +461,7 @@ static void run(int (*fn)(int, int), int a, int b, int want, const char *name)
 
 static int refused(int elf, int unused) { return refused_case(elf); }
 static int fault(int elf, int unused) { return fault_case(elf); }
-static int exit_(int elf, int unused) { return exit_case(elf); }
+static int exit_(int elf, int status) { return exit_case(elf, status); }
 static int stop(int elf, int unused) { return stop_case(elf); }
 
 int main(int argc, char **argv)
@@ -430,6 +481,9 @@ int main(int argc, char **argv)
         run(refused, elf, 0, 0, "refused");
         run(fault, elf, 0, 0, "fault");
         run(exit_, elf, 0, 0, "exit");
+        run(exit_, elf, 7, 0, "exit");
+        run(exit_, elf, -1, 0, "exit");
+        run(exit_, elf, INT_MIN, 0, "exit");
         run(stop, elf, 0, 3, "stop");
         run(orphan_case, elf, 0, 3, "orphan");
         run(orphan_case, elf, 1, 3, "orphan");

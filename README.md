@@ -582,10 +582,11 @@ failure and prints a summary (`124 passed, 0 failed, 0 skipped`). `make smoke` r
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
-`not ok <n> <name> # <reason>` for a check, `1..<n>` as its last line, and `# <text> <value>` for notes. The user
-library adds `# exit <status> <program>` when `main` returns, and the kernel `# end <path>` when a process is gone
-(after `# fault <vector> <path>` if a CPU exception ended it). Syscall 27 ends QEMU through the `isa-debug-exit`
-device that only the test harness adds. A test waits for these lines (`wait_shell`, `run_program`, `wait_ready`,
+`not ok <n> <name> # <reason>` for a check, `1..<n>` as its last line, and `# <text> <value>` for notes. The kernel
+adds `# exit <status> <path>` when a program ends through syscall 9 (the user library passes `main`'s return
+value), and `# end <path>` when a process is gone (after `# fault <vector> <path>` if a CPU exception ended it).
+Syscall 27 ends QEMU through the `isa-debug-exit` device that only the test harness adds. A test waits for these
+lines (`wait_shell`, `run_program`, `wait_ready`,
 `tap_check`, `qemu_wait_exit` in `scripts/qemu-lib.sh`), never for a number of screen rows or a fixed time, and prints
 its own result as TAP too (`check`, `check_that`, `finish`). `programs/taptest` shows every line. The screen is read
 only where it is the feature (console, panic screen, GRUB menu); the gdbstub and the QEMU monitor only for hardware

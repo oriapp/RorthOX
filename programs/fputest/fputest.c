@@ -461,7 +461,7 @@ static int dirty(const char *who, int fault)
         tap_fail(who, "no page fault");
     }
     __asm__ volatile("movups (%0), %%xmm7\n\tmov %1, %%eax\n\tint %2"
-                     : : "r"(exit_state), "i"(SYSCALL_EXIT), "i"(RORTHOX_SYSCALL_VECTOR) : "eax", "memory");
+                     : : "r"(exit_state), "i"(SYSCALL_EXIT), "i"(RORTHOX_SYSCALL_VECTOR), "b"(0) : "eax", "memory");
     return 0;
 }
 

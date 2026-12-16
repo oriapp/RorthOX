@@ -1,15 +1,11 @@
 #include "rorthox.h"
-#include "tap.h"
 
 extern int main(int argc, char **argv);
 
-void c_start()
+// Returns main's status; _start passes it to syscall 9, and the kernel logs it.
+int c_start(void)
 {
     struct process_arguments arguments;
     rorthox_process_get_arguments(&arguments);
-    
-
-    // Syscall 9 takes no status, so the status goes to the debug log: "# exit <status> <argv0>".
-    int res = main(arguments.argc, arguments.argv);
-    tap_note_string("exit", res, arguments.argc > 0 ? arguments.argv[0] : "?");
+    return main(arguments.argc, arguments.argv);
 }

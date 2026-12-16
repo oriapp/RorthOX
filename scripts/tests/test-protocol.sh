@@ -3,7 +3,8 @@
 # The test protocol (README "Testing"): what a test program, the shell and the kernel write to the debug
 # log, and the harness that reads it. Boots a copy of bin/os.bin with programs/taptest added and runs
 # taptest.elf in modes: two passed checks (plan complete, status 0), a failed check (status 1, the harness
-# says so), arguments, bad pointers to syscalls 26 and 27 (every one refused, nothing written), a ring-3
+# says so), main returning 3 (the kernel logs status 3 once, before "# end"), arguments, bad pointers to
+# syscalls 26 and 27 (every one refused, nothing written), a ring-3
 # page fault (exactly one "# fault", then one "# end", and the shell still starts programs), and a child started
 # through syscall 6 with control bytes in its path (its "# end" line stays one printable line). Two more boots
 # end QEMU through the exit device: the guest's status 0 and 1 must come back as the QEMU status.
@@ -41,6 +42,12 @@ if wait_shell "$BOOT_TIMEOUT"; then
     check "fail: the plan still counts both checks" "$Q_RUN_LOG" "1..2" line
     check_that "fail: status 1" test "${Q_STATUS:-}" = 1
 
+    run_program "taptest.elf status" "$RUN_TIMEOUT" || true
+    tap_check "status: results and plan agree"
+    check_that "status: main's return value 3 is the exit status" test "${Q_STATUS:-}" = 3
+    check_that "status: one \"# exit\" line for the run, before its \"# end\"" test \
+        "$(lines "$Q_RUN_LOG" '^# (exit|end) ' | sed -E 's/ [^ ]*taptest[.]elf$//' | tr '\n' '|')" = "# exit 3|# end|"
+
     run_program "taptest.elf args a b" "$RUN_TIMEOUT" || true
     check_that "args: every argument, in order" test \
         "$(lines "$Q_RUN_LOG" '^# argv ' | tr '\n' '|')" = "# argv 0 taptest.elf|# argv 1 args|# argv 2 a|# argv 3 b|"
@@ -65,9 +72,9 @@ if wait_shell "$BOOT_TIMEOUT"; then
     wait_log '^# end 0:/blank[.]elf//' "$RUN_TIMEOUT" || true
     check_that "badname: the path stays inside one printable \"# end\" line" test \
         "$(log_count '^# end .*forged')/$(lines "$Q_LOG" forged | LC_ALL=C grep -acE '^# end 0:/blank[.]elf//[[:print:]]*$')" = 1/1
-    # The kernel log names the path too (start and exit lines): each of those is one printable log line.
-    check_that "badname: every other line with the path is one printable kernel log line" test \
-        "$(lines "$Q_LOG" forged | LC_ALL=C grep -acvE '^(# end 0:/blank[.]elf//[[:print:]]*|[EWID] \[[0-9]+\] [^ :]+: [[:print:]]*)$')" = 0
+    # The kernel log and the kernel's "# exit" line name the path too: each of those is one printable line.
+    check_that "badname: every other line with the path is one printable kernel line" test \
+        "$(lines "$Q_LOG" forged | LC_ALL=C grep -acvE '^(# (end|exit 0) 0:/blank[.]elf//[[:print:]]*|[EWID] \[[0-9]+\] [^ :]+: [[:print:]]*)$')" = 0
 fi
 qemu_stop || true
 check_that "the shell wrote its ready marker" test "$(log_count '^# ready shell$')" -ge 1

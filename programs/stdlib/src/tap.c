@@ -129,7 +129,6 @@ void tap_exit(void)
 #if CONFIG_TEST_HOOKS
     rorthox_debug_exit(tap_done());
 #else
-    (void)tap_done();
-    rorthox_exit();
+    rorthox_exit(tap_done());
 #endif
 }

@@ -13,8 +13,8 @@ host_check raw-program -rdynamic -Wl,--wrap=kzalloc -- \
 IMAGE="$OUT/os.bin"
 cp bin/os.bin "$IMAGE"
 mcopy -o -i "$IMAGE" programs/syscheck/build/syscheck.elf ::syscheck.elf
-# Tiny executable raw file: print its marker, then syscall exit; pad to exact window. It writes its own
-# result line to the debug log (syscall 26), which proves it ran.
+# Tiny executable raw file: print its marker, then syscall exit with status 42; pad to exact window. It writes
+# its own result line to the debug log (syscall 26), which proves it ran; the kernel logs the status.
 cat > "$OUT/raw.asm" <<'ASM'
 BITS 32
 %include "rorthox-config.inc"
@@ -25,6 +25,7 @@ int SYSCALL_VECTOR
 mov ebx, plan_line
 mov eax, SYSCALL_DEBUG_WRITE
 int SYSCALL_VECTOR
+mov ebx, 42
 mov eax, SYSCALL_EXIT
 int SYSCALL_VECTOR
 jmp $
@@ -45,6 +46,8 @@ syscheck_boot
 for f in ${RAW_CASES:-empty big full}; do
     if [ "$f" = full ]; then
         syscheck_run "$f.bin" "$f.bin" 1 "$f.bin" || true
+        check_that "$f.bin: exit status 42 (from ebx, no user library)" \
+            test "$(program_status "$f.bin" "$Q_RUN_LOG" || true)" = 42
     else
         syscheck_run "$f.bin" "$f.bin -2" || true
     fi

@@ -26,8 +26,8 @@
 #                                 the first time). The shell also says so while a program it started still runs:
 #                                 that is not "the program ended", "# end" is (run_program waits for it)
 #   run_program <command> [secs]  type <command> at the shell and wait for the program's "# end <path>" line. Sets
-#                                 Q_STATUS (its "# exit" status; empty if it wrote none, e.g. after a fault, or if it
-#                                 never ended) and
+#                                 Q_STATUS (the status the kernel logged in "# exit"; empty if there is none, e.g.
+#                                 after a fault, or if it never ended) and
 #                                 Q_RUN_LOG (the log lines written during the run). Call wait_shell first.
 #   start_program <command>       the first half of run_program, for a program that waits for keys: type <command>
 #                                 and note where its log lines start (track_program <name> only notes it, for
@@ -46,8 +46,8 @@
 #   vga_changed <dump> <dump>     the numbers (row * 80 + column) of the cells that differ, one per line
 #   protocol_lines <file>         the test protocol lines of a debug or serial log ("# " notes, results, plans), serial CRs removed
 #   klog_lines <file>             the kernel log lines ("I [<ticks>] <subsys>: <text>") of a debug or serial log, serial CRs removed
-#   program_status <name> [file]  the last "# exit <status> <name>" in <file> (default the log): the only reader
-#                                 of that line
+#   program_status <name> [file]  the last "# exit <status> <path>" (written by the kernel) in <file> (default the
+#                                 log) whose path ends in <name>: the only reader of that line
 #   tap_check <label> [file]      one check: the TAP lines in <file> (default $Q_RUN_LOG, else $Q_LOG) have no
 #                                 "not ok", and every run of results ends in a matching plan "1..n" (n >= 1)
 #   check_that <description> <command...>   one check that passes when the command succeeds
@@ -266,13 +266,14 @@ klog_lines() {
     tr -d '\r' < "$1" | grep -aE '^[EWID] \[[0-9]+\] [^:]+: ' || true
 }
 
-# program_status <name> [file]: the status of the last "# exit <status> <argv0>" in <file> (default the log) whose
-# argv0 ends in <name>.
+# program_status <name> [file]: the status of the last "# exit <status> <path>" in <file> (default the log) whose
+# path ends in <name>: the kernel writes that line when a process ends through syscall 9. The whole rest of the
+# line is the path (a long file name may hold spaces), matched like the "# end" line of track_program.
 # Returns 1 if there is none.
 program_status() {
-    awk -v name="$1" '$1 == "#" && $2 == "exit" && $3 ~ /^-?[0-9]+$/ {
-            a = $4; sub(/^.*\//, "", a)
-            if (a == name) { status = $3; found = 1 }
+    awk -v name="$1" 'match($0, /^# exit -?[0-9]+ /) {
+            a = substr($0, RLENGTH + 1); sub(/^[^ ]*\//, "", a)
+            if (a == name) { split($0, f, " "); status = f[3]; found = 1 }
         }
         END { if (!found) exit 1; print status }' "${2:-$Q_LOG}" 2> /dev/null
 }

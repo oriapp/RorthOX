@@ -203,7 +203,7 @@ tap_check "crash: 16 handles opened"                  "$OUT/crash.log"
 for t in write copy errors nospace fullroot hold after; do
     check "$t: exited with status 0" "$OUT/$t.status" "status=0" line
 done
-check_that "parent and child both exited with status 0" test "$(grep -c '^# exit 0 filetest.elf$' "$OUT/parent.log")" = 2
+check_that "parent and child both exited with status 0" test "$(grep -cE '^# exit 0 ([^ ]*/)?filetest[.]elf$' "$OUT/parent.log")" = 2
 check_that "crash: the #UD ended the program (# fault 6)" grep -q '^# fault 6 ' "$OUT/crash.log"
 check "kernel table empty at the idle shell"          "$OUT/open-files.txt"     "open=0" line
 grep -c '^open=16$' "$OUT/open-files.txt" > "$OUT/held.txt" || true

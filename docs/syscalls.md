@@ -16,7 +16,7 @@ Calls with the `test` profile exist in debug and test builds; the release build 
 | 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (const char *filename)` |
 | 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (struct command_argument *arguments)` |
 | 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (struct process_arguments *arguments)` |
-| 9 | `exit` | `all` | `rorthox_exit` | `void (void)` |
+| 9 | `exit` | `all` | `rorthox_exit` | `void (int status)` |
 | 10 | `printc` | `all` | `printc` | `void (const char *str, size_t color)` |
 | 11 | `terminal_move_cursor` | `all` | `rorthox_terminal_move_cursor` | `int (int delta)` |
 | 12 | `sleep` | `all` | `sleep` | `int (int milliseconds)` |
@@ -77,7 +77,7 @@ writes `argc`/`argv` into a writable struct the process owns
 
 ### 9 exit
 
-ends the process
+ends the process with `status`, which the kernel records in the process and writes to the kernel log (no call reads it back); debug and test builds also log `# exit <status> <path>` before `# end <path>`
 
 ### 10 printc
 
@@ -145,7 +145,7 @@ opens an absolute 0:/ ASCII long name (path up to 259 characters), returning a n
 
 ### 26 debug_write
 
-writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line starting with `# end `, `# fault `, or `# debug-exit `). The kernel's panic line starts with ESC, so no program can write one
+writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line starting with `# end `, `# fault `, `# exit `, or `# debug-exit `). The kernel's panic line starts with ESC, so no program can write one
 
 ### 27 debug_exit
 
