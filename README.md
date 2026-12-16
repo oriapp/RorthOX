@@ -67,7 +67,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 27 calls through `int 0x80` (table below), with the number in `eax` and the arguments in `ebx`, `ecx`,
+- **Syscalls:** 29 calls through `int 0x80` (table below), with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or
   list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
@@ -151,7 +151,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x116B33 | kernel image (`kernel.bin`, 92,980 bytes; the disk reserves 101,888) |
+| 0x100000-0x116B27 | kernel image (`kernel.bin`, 92,968 bytes; the disk reserves 101,888) |
 | 0x117000-0x1363EB | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
@@ -475,7 +475,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (92,980 bytes right now) |
+| `bin/kernel.bin` | the kernel (92,968 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf`, `blank.elf` and `dmesg.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,216,256 bytes) |
 

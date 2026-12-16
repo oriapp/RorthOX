@@ -11,7 +11,6 @@ extern multiboot_info_addr
 extern kernel_main
 extern __bss_start
 extern __bss_end
-extern cas
 CODE_SEG equ KERNEL_CODE_SELECTOR
 DATA_SEG equ KERNEL_DATA_SELECTOR
 
@@ -81,7 +80,6 @@ kernel_boot_init:
     out 0x80, al
     ; End remap of the PICs
 
-    ; call cas ; Enable when debung = True
     call kernel_main
 
     jmp $

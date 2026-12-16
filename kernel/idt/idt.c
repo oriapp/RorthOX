@@ -31,14 +31,7 @@ extern void *interrupt_pointer_table[RORTHOX_TOTAL_INTERRUPTS];
 static INTERRUPT_CALLBACK_FUNCTION interrupt_callbacks[RORTHOX_TOTAL_INTERRUPTS];
 
 extern void idt_load(struct idtr_desc *ptr);
-extern void int21h();
-extern void no_interrupt();
 extern void isr80h_wrapper();
-
-void no_interrupt_handler()
-{
-    outb(PIC_MASTER_COMMAND, PIC_EOI);
-}
 
 // EOI the slave first, then the master. Exceptions and syscalls outside both ranges get no EOI.
 void pic_send_eoi(int interrupt)
@@ -181,11 +174,6 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
     pic_send_eoi(interrupt);
 }
 
-void idt_zero()
-{
-    print("Devide by zero error\n");
-}
-
 void idt_set(int interrupt_no, void *address)
 {
     struct idt_desc *desc = &idt_descriptors[interrupt_no];
@@ -212,7 +200,6 @@ void idt_init()
         idt_set(i, interrupt_pointer_table[i]);
     }
 
-    // idt_set(0, idt_zero);
     idt_set(RORTHOX_SYSCALL_VECTOR, isr80h_wrapper);
 
     // Load the interrupt descriptor table

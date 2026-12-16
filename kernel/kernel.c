@@ -29,8 +29,6 @@
 #include "status.h"
 #include "time/rtc/rtc.h"
 
-// #define UNUSED(x) (void)(x)
-
 static struct paging_4gb_chunk *kernel_chunk = 0;
 
 void panic(const char *msg)
@@ -46,20 +44,11 @@ void kernel_page()
     paging_switch(kernel_chunk);
 }
 
-void cas()
-{
-    kernel_main();
-}
-
 // Both boot paths (the boot sector and GRUB) reach this from _start in kernel.asm.
 // Runs with IF=0. No step may enable interrupts: the first IRQ arrives at the iret into the shell.
 void kernel_main()
 {
     terminal_initialize(KERNEL_BACKGROUND_COLOR); // first: panic() and every later step print through it
-    // print("Hello World!\n");
-    // video_mem[0] = 0x0341;  // This is reversed because endianness
-    // video_mem[0] = terminal_make_char('B', 15);
-    // Read mote about endianness: https://en.wikipedia.org/wiki/Endianness
 
     gdt_init();             // kernel GDT with the TSS slot; tss_init's ltr needs it (#GP past the GDT limit)
     idt_init();             // needs only selector 0x08 and static tables; a fault from here on reaches the panic report
@@ -103,24 +92,10 @@ void kernel_main()
         panic("Failed to load shell.elf\n");
     }
 
-    // int fd = fopen("0:/hello.txt", "r");
-    // if (fd)
-    // {
-    //     struct file_stat s;
-    //     char buff[26];
-    //     fread(buff, 26, 1, fd);
-    //     print(buff);
-    //     print("Lol\n");
-    //     fstat(fd, &s);
-    //     fclose(fd);
-    // }
-
     printc(";- >", VGA_COLOR_LIGHT_CYAN);
     printf("%s", __TIMESTAMP__);
     printc("< -;\n", VGA_COLOR_LIGHT_MAGENTA);
     printtime();
-
-    // print(gettime());
 
     task_run_first_ever_task(); // last: the iret into the shell sets IF=1; never returns
 }

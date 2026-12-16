@@ -3,8 +3,6 @@
 #include "rorthox-config.h"
 
 
-#define IODBG false // System I/O Debug
-
 // 100MB heap size
 #define RORTHOX_HEAP_SIZE_BYTES 104857600
 // 1024*1024 = 1048576*100 = 104857600 (100 MB)

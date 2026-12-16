@@ -4,13 +4,10 @@
 %endif
 section .asm
 
-extern int21h_handler
-extern no_interrupt_handler
 extern isr80h_handler
 extern interrupt_handler
 
 global idt_load
-global no_interrupt
 global enable_interrupts
 global disable_interrupts
 global isr80h_wrapper
@@ -38,12 +35,6 @@ idt_load:
     pop ebp
     ret
 
-
-no_interrupt:
-    pushad
-    call no_interrupt_handler
-    popad
-    iret 
 
 ; Vectors where the CPU pushes an error code after EIP (Intel SDM Vol 3A, Table 6-1:
 ; #DF 8, #TS 10, #NP 11, #SS 12, #GP 13, #PF 14, #AC 17, #CP 21; AMD APM Vol 2: #VC 29, #SX 30).

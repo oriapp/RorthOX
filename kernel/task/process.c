@@ -211,19 +211,6 @@ int process_user_span(struct process *process, uint32_t address, int write, uint
     return -EINVARG;
 }
 
-static bool process_is_process_pointer(struct process *process, void *ptr)
-{
-    for (int i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)
-    {
-        if (process->allocations[i].ptr == ptr)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 static void process_allocation_unjoin(struct process *process, void *ptr)
 {
     for (int i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)

@@ -212,43 +212,19 @@ void terminal_initialize(vga_color_t bg_colour)
         }
     }
 
-    // if (!terminal_init)
-    // {
-    //     // print("At First\n");
-    //     enable_cursor(0, 0);
-    // } else {
-    //     // Fix printc
-    //     // print("At second!\n");
-    //     console_sync_cursor();
-    // }
-
     terminal_count++; // 0 = First init
-
-    // console_sync_cursor();
-    // update_cursor(0, 0);
 }
 
 /// @brief prints a string to the screen
 /// @param str string
 void print(const char *str)
 {
-#if IODBG
-    dbg_puts("\33[31m");
-    dbg_puts("DBG I/O: ");
-    dbg_puts("\033[0m");
-#endif
     size_t len = strlen(str);
     int i;
     for (i = 0; i < len; i++)
     {
-#if IODBG
-        dbg_putc(str[i]);
-#endif
         terminal_writechar(str[i], 15);
     }
-#if IODBG
-    dbg_puts("\n");
-#endif
 }
 
 /// @brief prints in a specific color
