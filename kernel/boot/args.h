@@ -1,0 +1,56 @@
+#ifndef _KERNEL_BOOT_ARGS_H
+#define _KERNEL_BOOT_ARGS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Bytes of the boot loader's command line the kernel keeps, the terminating NUL included.
+#define BOOT_ARGS_SIZE 128
+
+// Multiboot 1 information (spec 0.6.96, 3.3): flags at offset 0, cmdline at offset 16.
+// Flags bit 2 says cmdline holds the physical address of a NUL-terminated string.
+#define MULTIBOOT_INFO_FLAGS 0
+#define MULTIBOOT_INFO_CMDLINE_FIELD 4
+#define MULTIBOOT_INFO_CMDLINE (1u << 2)
+
+// What the command line asked for.
+struct boot_args
+{
+    int loglevel;     // KLOG_ERR .. KLOG_DEBUG from the last valid loglevel= word, or -1: none
+    int bad_loglevel; // loglevel= words whose value is none of err warn info debug 0 1 2 3
+};
+
+// The physical address of the Multiboot information, 0 when there is none (boot sector path).
+// kernel.asm's multiboot_entry writes it before .bss is cleared; only boot_args_init reads it.
+extern uint32_t multiboot_info_addr;
+
+// Copies the command line at src into dst (size bytes) and NUL-terminates it (size 0: returns 1
+// and touches neither). Reads
+// at most size bytes of src and stops at its NUL or at the first byte outside 0x20..0x7E.
+// Returns 0 when the whole line fit, 1 when it was cut (too long, or a byte that isn't printable
+// ASCII); a word the cut went through is dropped, so a cut never makes a new valid word.
+int boot_args_copy(char *dst, size_t size, const char *src);
+
+// Reads the words of cmdline (NUL-terminated, split on spaces, quotes are ordinary characters).
+// Every word counts, the first one too: QEMU's -kernel puts the kernel path there, GRUB 2 doesn't.
+// Only loglevel=<err|warn|info|debug|0..3> does something; other words are ignored.
+void boot_args_parse(const char *cmdline, struct boot_args *args);
+
+// Reads the Multiboot command line, if the kernel was started through multiboot_entry and the
+// loader gave one, and applies it (loglevel= sets the console level of the kernel log). Call
+// once with IF=0 and paging off, before kheap_init: QEMU's Multiboot information lies in the
+// heap's block table, which kheap_init overwrites, and its command line right after .bss (a
+// wider .bss clear or a lower boot stack would wipe it). A loader that puts either under the
+// boot stack may lose it before this runs: the level then stays, nothing reads past the bounds.
+// The line is not kept after the parse.
+void boot_args_init(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // !_KERNEL_BOOT_ARGS_H

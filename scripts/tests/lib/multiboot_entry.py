@@ -44,8 +44,9 @@ def main():
     require("at_multiboot_entry", eip == entry, hex(eip))
     regs, cr0, _ = state("entry")
     require("entry_magic", regs["eax"] == 0x2BADB002, hex(regs["eax"]))
-    # EBX is recorded, not dereferenced; the kernel deliberately ignores the MBI.
+    # EBX is the Multiboot information pointer: multiboot_entry keeps it in multiboot_info_addr.
     print("Multiboot information pointer EBX=%#x" % regs["ebx"], flush=True)
+    ebx = regs["ebx"]
     require("entry_pe1_pg0", cr0 & 0x80000001 == 1, hex(cr0))
     require("entry_if0", not regs["eflags"] & EFLAGS_IF, hex(regs["eflags"]))
     require("kernel_loaded", g.read(load, len(image)) == image)
@@ -96,6 +97,11 @@ def main():
         offset = symbols["multiboot_gdt"] - load + slot + 5
         actual[offset] &= ~1
         expected[offset] &= ~1
+    # The only other store into the image: multiboot_entry keeps EBX there (0 in the file).
+    kept = symbols["multiboot_info_addr"] - load
+    require("info_addr_kept", expected[kept:kept + 4] == bytes(4)
+            and actual[kept:kept + 4] == ebx.to_bytes(4, "little"), actual[kept:kept + 4].hex())
+    actual[kept:kept + 4] = expected[kept:kept + 4]
     require("image_unchanged", actual == expected)
     g.detach()
     require("detached", True)

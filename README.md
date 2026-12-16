@@ -129,7 +129,8 @@ The second path is GRUB (`make iso`, `./qemu.sh --iso`):
    on). From there both paths run the same code: clear `.bss`, set up the PICs, `kernel_main`.
 
 The ISO holds only GRUB, `kernel.bin` and `grub.cfg`. Programs still come from the FAT16 disk `bin/os.bin`, which
-has to be attached as the primary ATA disk. The Multiboot information GRUB passes in EBX isn't used yet.
+has to be attached as the primary ATA disk. Of the Multiboot information GRUB passes in EBX the kernel reads only
+the command line, for `loglevel=` (see `docs/debugging.md`).
 
 ### Memory map
 
@@ -146,8 +147,8 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x116B2F | kernel image (`kernel.bin`, 92,976 bytes; the disk reserves 101,888) |
-| 0x117000-0x11C74B | kernel `.bss` |
+| 0x100000-0x116B33 | kernel image (`kernel.bin`, 92,980 bytes; the disk reserves 101,888) |
+| 0x117000-0x13647F | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
@@ -470,7 +471,7 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (92,976 bytes right now) |
+| `bin/kernel.bin` | the kernel (92,980 bytes right now) |
 | `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,208,064 bytes) |
 

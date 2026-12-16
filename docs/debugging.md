@@ -39,6 +39,31 @@ program. QEMU doesn't model the baud rate. In debug and
 test builds, debugcon and serial also carry the lines programs write through syscall 26,
 so only the ring holds kernel lines alone.
 
+### Log level from the boot command line
+
+A kernel started by a Multiboot loader reads `loglevel=` from its command line and uses it for
+the consoles instead of the build's level: `err`, `warn`, `info`, `debug` or `0` to `3` (most
+severe first). With GRUB, add it to the `multiboot` line (press `e` on the menu entry, or edit
+`kernel/boot/grub.cfg.in`):
+
+```
+multiboot /boot/kernel.bin loglevel=debug
+```
+
+QEMU's own Multiboot loader passes `-append` (the disk still holds the programs):
+
+```sh
+qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0 -kernel bin/kernel.bin -append loglevel=debug
+```
+
+Every word of the command line is read; words other than `loglevel=` are ignored. A `loglevel=`
+with any other value is ignored and logs a warning; the last valid `loglevel=` wins, and without
+one the build's level stays. The kernel keeps the first 127 bytes, and a byte that isn't printable
+ASCII (a tab, a newline, UTF-8) ends the line there too; the word such a cut goes through is
+dropped, along with everything after it, and the cut is logged. The ring still keeps every
+level, and debug lines exist only in builds that compile them in (not release). The boot sector
+path has no command line.
+
 ## gdb
 
 ```sh

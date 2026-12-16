@@ -74,6 +74,9 @@
 #      adds the accelerator and the CPU itself, and refuses QEMU_FLAGS that choose either. With KVM the
 #      first monitor command is "info kvm", and qemu_stop fails a QEMU that didn't say it runs with KVM.
 #      Q_SERIAL=none: the -serial backend for COM1 (e.g. file:<path>); a -serial in QEMU_FLAGS would be COM2.
+#      Q_KERNEL=<file>: start that kernel through QEMU's Multiboot loader (-kernel, the path as given is the first
+#      word of its command line) instead of the disk's boot sector; the disk stays drive 0. Q_APPEND: the rest of
+#      the command line (-append, may hold spaces); unset means no -append.
 # Needs only qemu-system-i386 and the base system tools (timeout, mkfifo, od, awk, grep, sed).
 
 CONFIG_ENV="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/config/rorthox-config.env"
@@ -130,6 +133,11 @@ qemu_start() {
     if [ "$((${DEBUG_EXIT_PORT:-0}))" -ne 0 ]; then
         Q_EXIT_DEVICE=(-device "isa-debug-exit,iobase=$DEBUG_EXIT_PORT,iosize=0x04")
     fi
+    Q_KERNEL_ARGS=()
+    if [ -n "${Q_KERNEL:-}" ]; then
+        Q_KERNEL_ARGS=(-kernel "$Q_KERNEL")
+        if [ -n "${Q_APPEND+set}" ]; then Q_KERNEL_ARGS+=(-append "$Q_APPEND"); fi
+    fi
     rm -f "$Q_LOG" "$Q_OUT/screen.txt" "$Q_OUT/screen.ppm" "$Q_OUT/vga.bin" "$Q_OUT/monitor.log"
     # QEMU reads monitor commands from a named pipe, so this script can send them one at a time.
     Q_TMP="$(mktemp -d)"
@@ -142,7 +150,7 @@ qemu_start() {
         -accel "$Q_ACCEL" -cpu "${QEMU_CPU:-qemu32}" \
         -drive "file=$Q_IMAGE,format=raw,index=0,media=disk" \
         -debugcon "file:$Q_LOG" -serial "${Q_SERIAL:-none}" -monitor stdio \
-        ${Q_EXIT_DEVICE[@]+"${Q_EXIT_DEVICE[@]}"} \
+        ${Q_EXIT_DEVICE[@]+"${Q_EXIT_DEVICE[@]}"} ${Q_KERNEL_ARGS[@]+"${Q_KERNEL_ARGS[@]}"} \
         ${QEMU_FLAGS:-} < "$Q_TMP/monitor" > "$Q_OUT/monitor.log" 2>&1 3<&- &
     Q_PID=$!
     trap 'qemu_exit' EXIT

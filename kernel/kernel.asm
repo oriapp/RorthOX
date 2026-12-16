@@ -7,6 +7,7 @@ global kernel_boot_init
 global multiboot_header
 global multiboot_entry
 global multiboot_gdt
+extern multiboot_info_addr
 extern kernel_main
 extern __bss_start
 extern __bss_end
@@ -114,12 +115,14 @@ multiboot_header:
 
 ; GRUB enters in 32-bit protected mode with paging off, IF=0, A20 on,
 ; flat CS and DS from its own GDT and no usable stack. No segment register
-; may be loaded before our own GDT is in place. EBX holds the Multiboot
-; information pointer; nothing reads it yet, so it is not kept.
+; may be loaded before our own GDT is in place. EBX holds the physical
+; address of the Multiboot information: it is kept in multiboot_info_addr
+; (boot/args.c) for boot_args_init.
 multiboot_entry:
     cli
     cmp eax, MULTIBOOT_BOOT_MAGIC
     jne .bad_magic
+    mov [multiboot_info_addr], ebx  ; a store through the loader's flat DS
     lgdt [multiboot_gdt_descriptor] ; through GRUB's flat DS
     jmp CODE_SEG:.reload
 .reload:
