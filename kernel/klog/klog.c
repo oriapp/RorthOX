@@ -212,3 +212,35 @@ uint32_t klog_copy(uint32_t *cursor, char *out, size_t len)
     *cursor = pos;
     return copied;
 }
+
+uint32_t klog_copy_cut(uint32_t *cursor, char *out, size_t len)
+{
+    uint32_t copied = klog_copy(cursor, out, len);
+    if (copied || !cursor || !out || !len || klog_tail - klog_head > KLOG_RING_SIZE)
+    {
+        return copied;
+    }
+
+    // klog_copy left *cursor at the start of the next line, or at the tail at the end of the
+    // log. A line is there that doesn't fit: copy its first len bytes and skip all of it.
+    uint32_t pos = *cursor;
+    if (pos - klog_head >= klog_tail - klog_head)
+    {
+        return 0;
+    }
+    uint32_t end = pos;
+    while (end != klog_tail && klog_ring[end % KLOG_RING_SIZE] != '\n')
+    {
+        end++;
+    }
+    if (end == klog_tail)
+    {
+        return 0;
+    }
+    for (size_t i = 0; i < len; i++)
+    {
+        out[i] = klog_ring[(pos + i) % KLOG_RING_SIZE];
+    }
+    *cursor = end + 1;
+    return len;
+}

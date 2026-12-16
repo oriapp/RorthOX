@@ -45,6 +45,7 @@
     "scripts/tests/keyboard-extended.sh": 13.0,
     "scripts/tests/keyboard-queue.sh": 0.1,
     "scripts/tests/keyboard-scancode.sh": 0.1,
+    "scripts/tests/klog-read.sh": 8.0,
     "scripts/tests/load-unwind.sh": 0.2,
     "scripts/tests/multiboot-header.sh": 0.1,
     "scripts/tests/null-page.sh": 10.0,

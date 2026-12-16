@@ -147,10 +147,12 @@ check_that 'row order does not change the emitted numbers' bash -c 'python3 scri
 mutate swap-numbers
 check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test && ! python3 "$1/oracle.py" "$1/headers" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
-printf '28  future_call  none -EINVARG - int (void)\n    appended entry\n' >> "$OUT/table.tbl"
+# The next number after the last row of the table.
+next_number=$(awk '$1 ~ /^[0-9]+$/ { n = $1 } END { print n + 1 }' include/rorthox/syscalls.tbl)
+printf '%s  future_call  none -EINVARG - int (void)\n    appended entry\n' "$next_number" >> "$OUT/table.tbl"
 check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
 # Retired numbers remain in the ABI, but a retired user function must not be callable.
-printf '28  retired  none -EINVARG rorthox_retired int (void)\n    retired entry\n' > "$OUT/retired-row"
+printf '%s  retired  none -EINVARG rorthox_retired int (void)\n    retired entry\n' "$next_number" > "$OUT/retired-row"
 cat include/rorthox/syscalls.tbl "$OUT/retired-row" > "$OUT/table.tbl"
 check_that 'a retired row has no user declaration or stub' bash -c '
     python3 scripts/gen-syscalls.py --table "$1/table.tbl" --out "$1/headers" --profiles all,test &&

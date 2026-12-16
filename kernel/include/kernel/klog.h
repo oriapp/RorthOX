@@ -57,6 +57,11 @@ int klog_get_console_level(void);
 // at 2^32. Call with IF=0.
 uint32_t klog_copy(uint32_t *cursor, char *out, size_t len);
 
+// klog_copy, but when the next line doesn't fit in len it copies the first len bytes of that
+// line alone (no '\n') and moves *cursor past the whole line, so a small buffer still gets
+// every line. For syscall 28. Call with IF=0.
+uint32_t klog_copy_cut(uint32_t *cursor, char *out, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

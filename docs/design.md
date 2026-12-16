@@ -136,6 +136,11 @@ the consoles (debugcon, serial). The level starts at `KLOG_CONSOLE_LEVEL` in `co
 (debug in the debug build, info in test and release). Protocol lines (`# end`, `# ready`,
 syscall 26) are not log lines: they go to the consoles raw and never into the ring.
 
+Programs read the ring through syscall 28 (`klog_read`, `dmesg.elf`) with a cursor they
+keep, so any program can read every line. Keep it that way: klog records at most the
+path a program passed to load or run (for any refused load, whatever text it is), never
+its other arguments, file data or the contents of user buffers.
+
 klog runs with IF=0 like the rest of the kernel and asserts it, so the ring needs no lock.
 A klog called while one is running (from a console that logs) goes to the
 consoles only. Don't log per interrupt: an IRQ callback logs at most once per event, like

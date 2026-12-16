@@ -8,7 +8,7 @@ import sys
 IDENT = r'[A-Za-z_][A-Za-z_0-9]*'
 SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char'}
 RESULT = {'void', 'int', 'uint32_t', 'void *'}
-POINTER = re.compile(r'(?:const )?(?:void|char|struct ' + IDENT + r') __user \*')
+POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
 SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
 ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
 

@@ -35,6 +35,7 @@ Calls with the `test` profile exist in debug and test builds; the release build 
 | 25 | `open_long` | `all` | `rorthox_open_long` | `int (const char *path, int mode)` | `-EINVARG` |
 | 26 | `debug_write` | `test` | `rorthox_debug_write` | `int (const char *line)` | `-EINVARG` |
 | 27 | `debug_exit` | `test` | `rorthox_debug_exit` | `int (int code)` | `-EINVARG` |
+| 28 | `klog_read` | `all` | `rorthox_klog_read` | `int (uint32_t *cursor, char *buf, unsigned int len)` | `-EINVARG` |
 
 ## Details
 
@@ -149,3 +150,7 @@ writes one line of at most 255 printable ASCII characters without a newline to t
 ### 27 debug_exit
 
 logs `# debug-exit <code> <path>`, then ends QEMU through its isa-debug-exit device with status `(code << 1) | 1`; code is 0-127, else -EINVARG. Returns -EIO without the device (`qemu.sh` does not add it; tests do)
+
+### 28 klog_read
+
+copies whole kernel log lines, starting at `*cursor` (a byte count since boot; 0 at first, until 4 GiB of log text have been written, and a cursor whose lines were dropped or that never was valid starts at the oldest kept line), into `buf` with a NUL after them, at most 256 bytes or `len` including the NUL; moves `*cursor` past them. Returns the bytes copied without the NUL, 0 at the end of the log; a line longer than the buffer is cut and its cursor moves past the whole line. Returns -EINVARG and writes nothing for an unreadable or unwritable cursor, an unwritable buffer or `len` below 2. Any program can read the whole log

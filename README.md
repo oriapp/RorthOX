@@ -67,7 +67,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 26 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
+- **Syscalls:** 27 calls through `int 0x80` (table below). Every argument and every string or list a syscall reads
   from user memory goes through a checked copy: only memory the program owns and has mapped, so a bad pointer can't
   crash the kernel. The call fails instead and the program carries on. A file read or write checks the whole buffer
   before it touches the disk.
@@ -75,6 +75,8 @@ Everything in this list is checked by `make test` or was run in QEMU.
   move the cursor back and forth across rows without changing the text (syscall 11); a move off the visible page is
   refused. Kernel debug output also goes to COM1 (16550) and, in the debug and test profiles, to port 0xE9 (QEMU's `debugcon`). Buffer formatting uses `snprintf` and
   `vsnprintf` with explicit capacities; the boot clock prints `System Time: HH:MM:SS` with leading zeros.
+- **Kernel log from programs:** syscall 28 copies whole lines of the kernel log ring to a program, from a cursor it
+  keeps, and `dmesg.elf` prints the whole log with it.
 - **Keyboard:** PS/2 scancode set 1 with Shift symbols, Caps Lock and the keypad. Num Lock starts on, so the keypad
   types digits right away as before, whatever state the BIOS or GRUB left the keyboard in. The driver keeps track of
   it: with it off, the keypad digits and the decimal point type nothing, while keypad `+ - * /` and Enter still work. The arrows, Home, End, Insert, Delete, Page Up and Page Down arrive as their own key codes,
@@ -90,7 +92,7 @@ Everything in this list is checked by `make test` or was run in QEMU.
   be loaded (a directory, a broken ELF file, an empty or too big raw program) stops the lookup with an error. A name with a `/`
   or `:` is tried once, relative to `0:/` (`bin/x.elf` means `0:/bin/x.elf`; a drive prefix like `0:/x.elf` isn't
   understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path. The image
-  the build makes has no `bin/` directory: `shell.elf` and `blank.elf` are in the root.
+  the build makes has no `bin/` directory: `shell.elf`, `blank.elf` and `dmesg.elf` are in the root.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`
   and a line reader with the editing keys above (`rorthox_terminal_readline`).
 
@@ -148,7 +150,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
 | 0x100000-0x116B33 | kernel image (`kernel.bin`, 92,980 bytes; the disk reserves 101,888) |
-| 0x117000-0x13647F | kernel `.bss` |
+| 0x117000-0x1363EB | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
@@ -178,7 +180,7 @@ length is 16,879,616 bytes (32,968 sectors); the geometry comes from `config.mk`
 | 264–295 | root directory (512 entries, including the volume label) |
 | 296–32967 | data (8,168 clusters of 2 KiB) |
 
-The build copies `shell.elf` and `blank.elf` into the root directory with mtools, so no root access is needed,
+The build copies `shell.elf`, `blank.elf` and `dmesg.elf` into the root directory with mtools, so no root access is needed,
 and marks them read-only: opening them for writing or appending returns `-ERDONLY`. To replace one in an image,
 clear the flag first (`mattrib -i bin/os.bin -r ::shell.elf`).
 
@@ -472,8 +474,8 @@ builds for i686. `make all` gives:
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
 | `bin/kernel.bin` | the kernel (92,980 bytes right now) |
-| `bin/os.bin` | the disk image with `shell.elf` and `blank.elf` on it (16,879,616 bytes) |
-| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,208,064 bytes) |
+| `bin/os.bin` | the disk image with `shell.elf`, `blank.elf` and `dmesg.elf` on it (16,879,616 bytes) |
+| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,216,256 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
 
@@ -572,9 +574,9 @@ instruction, where gdb can also step backwards (`reverse-stepi`). See [debugging
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 121 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 122 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`121 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`122 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
@@ -724,6 +726,7 @@ include/rorthox/   shared headers (file types, error codes) and the syscall tabl
 programs/stdlib/   user-space runtime and syscall wrappers
 programs/shell/    the shell
 programs/blank/    a small program that prints its arguments
+programs/dmesg/    prints the kernel log (syscall 28)
 programs/*/        test-only programs, used by scripts/tests/ on a copy of the disk image
 scripts/           smoke test, test runner, QEMU helpers (qemu-lib.sh), ISO tool check (check-iso-tools.sh)
 scripts/gdb/       gdb commands for the kernel (rorthox.gdb); scripts/debug-qemu.sh starts QEMU for gdb
@@ -751,6 +754,10 @@ isolate every resource or protect against every kernel bug.
   against speculative-execution reads like Meltdown.
   The IDT gates and the TSS descriptor are DPL 0, except the syscall and the `int3`/`into` debugging traps, so a program
   can't raise an IRQ or another exception vector with `int`: it gets a #GP instead.
+- **The kernel log is shared.** Any program can read the whole kernel log with syscall 28 (`dmesg.elf`), so it
+  sees the names and process ids of every program that starts or ends and the names other programs failed to load.
+  For any refused load it holds the path the program passed to load or run, so a program can put text of its own in
+  it and push older lines out; never the other words of its command, file data or the contents of user buffers.
 - **Command length.** A command with more than 32 words (program name included) is refused. The shell prints the
   maximum and returns to the prompt. Other command errors still produce no diagnostic.
 - **Resources.** `PROCESS_HEAP_LIMIT_BYTES` limits each process's live `malloc` allocations and copied argv pointer
