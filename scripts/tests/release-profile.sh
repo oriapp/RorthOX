@@ -4,8 +4,8 @@
 # reaches the debug port (0xE9) or the exit device (0xF4). programs/profprobe replaces shell.elf in
 # a copy of the release image and calls 26 and 27 with raw "int 0x80" (the release library has no
 # stubs for them), with arguments a real handler refuses (an unowned pointer, the code 200), and a
-# number that nothing implements. Release must answer 26 and 27 exactly like that unused number; the
-# same probe on a test image gets another answer. The probe reports through 0:/RESULT.TXT, because
+# number that nothing implements. That unused number gives -ENOSYS on both images, and release must
+# answer 26 and 27 exactly like it; the same probe on a test image gets another answer. The probe reports through 0:/RESULT.TXT, because
 # the debug log is off in release. Its last act is a valid syscall 27: the test image ends QEMU
 # there. When the release probe ends, the kernel panics and halts: QEMU must still be
 # running then (the exit device did not end it) and the debug log file must be empty. The panic line,
@@ -19,6 +19,8 @@ cd "$(dirname "$0")/../.."
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/release-profile
 RELEASE=out/release
 PROBE=programs/profprobe/build/profprobe.elf
+# -ENOSYS is part of the syscall ABI, so the value is fixed here
+enosys=-15
 for f in "$RELEASE/bin/os.bin" "$RELEASE/build/kernelfull.o" "$RELEASE/programs/stdlib/stdlib.elf" \
          build/kernelfull.o programs/stdlib/stdlib.elf bin/os.bin "$PROBE"; do
     [ -f "$f" ] || { echo "release-profile: $f not found, run 'make all' and 'make PROFILE=release all' first" >&2; exit 1; }
@@ -91,6 +93,7 @@ debug_symbols "$RELEASE/build/kernelfull.o" "$RELEASE/programs/stdlib/stdlib.elf
 debug_symbols build/kernelfull.o programs/stdlib/stdlib.elf > "$OUT/test-symbols.txt"
 
 check_that "release: the probe ran and reported" test -n "$unused"
+check_that "release: an unused syscall number gives -ENOSYS" same "$unused" "$enosys"
 check_that "release: syscall 26 with an unowned pointer is answered like an unused number" same "$r_write_bad" "$unused"
 check_that "release: syscall 26 with a valid line is answered like an unused number" same "$r_write_ok" "$unused"
 check_that "release: syscall 27 with code 200 is answered like an unused number" same "$r_exit_bad" "$unused"
@@ -103,6 +106,7 @@ check_that "release: QEMU still ran when the kernel halted (the exit device did 
 check "release: the kernel halted" "$OUT/release/halt.txt" "halted" line
 check "release: the kernel halted with interrupts off" "$OUT/release/halt.txt" "interrupts off" line
 check_that "release: the kernel and the library have no code for the two calls" test ! -s "$OUT/release-symbols.txt"
+check_that "test image: an unused syscall number gives -ENOSYS" same "$t_unused" "$enosys"
 check_that "test image: syscall 26 with an unowned pointer is refused" negative "$t_write_bad"
 check_that "test image: syscall 26 with an unowned pointer is not answered like an unused number" differs "$t_write_bad" "$t_unused"
 check_that "test image: syscall 27 with code 200 is refused, not answered like an unused number" differs "$t_exit_bad" "$t_unused"

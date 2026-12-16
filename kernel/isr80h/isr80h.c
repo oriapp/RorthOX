@@ -25,13 +25,14 @@ const uint8_t syscall_nargs[SYSCALL_COUNT] = {
 };
 
 // eax comes straight from ring 3: refuse any number past the table (the unsigned compare also refuses
-// negative numbers) and any slot without a handler (a row left out of the build). Both return 0 until O2.
+// negative numbers) and any slot without a handler (a row this profile leaves out, e.g. 26 and 27 in
+// release, or a retired row with profile `none`). Both return -ENOSYS.
 // The arguments are already in args (arch_syscall_args); nothing here reads user memory.
 intptr_t syscall_dispatch(const struct syscall_args *args)
 {
     if (args->nr >= SYSCALL_COUNT || !syscall_table[args->nr])
     {
-        return 0;
+        return -ENOSYS;
     }
     return syscall_table[args->nr](args);
 }

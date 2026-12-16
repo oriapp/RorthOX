@@ -422,7 +422,7 @@ def layout_mode(sock, map_path, result_path):
         problem = check_entry(regs, 0, error, top, False, None)
         RES.add("syscall_frame", not problem, problem)
 
-        # Run three entries back out: the syscall stub with an unknown command (returns 0), an
+        # Run three entries back out: the syscall stub with an unknown command (returns -ENOSYS), an
         # unused vector (no callback) and an NMI in ring 0 (no save, no switch, segments kept).
         def check_return(name, regs, end, eax, segments, keep_task):
             eip = run_to(r, None, 10)
@@ -450,7 +450,7 @@ def layout_mode(sock, map_path, result_path):
 
         regs, error, top, end = enter(SYMBOLS["isr80h_wrapper"], 0, False, eax=0x3FF)
         if run_to(r, None, 10) == syscall_handler:
-            check_return("syscall_return", regs, end, 0, None, False)
+            check_return("syscall_return", regs, end, 0xFFFFFFF1, None, False)   # -ENOSYS (-15)
         else:
             RES.add("syscall_return", False, "isr80h_handler not reached")
             rewind()

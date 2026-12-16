@@ -408,15 +408,15 @@ static int registers_test(int argc, char **argv)
     expect_kept("syscall 8 with esp in a freed page", &get, 0);
     tap_ok(arguments.argc == argc && arguments.argv == argv, "syscall 8 wrote argc and argv");
 
-    /* Numbers past the table, negative ones included, run nothing and return 0. */
+    /* Numbers past the table, negative ones included, run nothing and return -ENOSYS. */
     static const uint32_t unknown[] = { SYSCALL_COUNT, 0x3ff, 0x80000000U, 0xffffffffU };
-    static const char *const unknown_names[] = { "unknown syscall SYSCALL_COUNT returns 0",
-        "unknown syscall 0x3ff returns 0", "unknown syscall 0x80000000 returns 0",
-        "unknown syscall 0xffffffff returns 0" };
+    static const char *const unknown_names[] = { "unknown syscall SYSCALL_COUNT returns -ENOSYS",
+        "unknown syscall 0x3ff returns -ENOSYS", "unknown syscall 0x80000000 returns -ENOSYS",
+        "unknown syscall 0xffffffff returns -ENOSYS" };
     for (int i = 0; i < 4; i++)
     {
         garbage.eax = unknown[i];
-        expect_kept(unknown_names[i], &garbage, 0);
+        expect_kept(unknown_names[i], &garbage, -ENOSYS);
     }
 
     /* The calls that come back through task_return: a sleep (argument in ebx) and syscall 7,

@@ -36,7 +36,8 @@ arrive. The header
 gen-syscalls.py writes declares every handler from its table row, so a
 handler whose argument count or types differ from the table doesn't compile, and
 `kernel/isr80h/isr80h.c` builds the dispatch table from that header's list. A number
-past the table, or a retired row (profile `none`), returns 0. This is the scheme of Linux's
+past the table, or a row this build leaves out (a `test` row in release, or a retired row with
+profile `none`), returns `-ENOSYS`. This is the scheme of Linux's
 `SYSCALL_DEFINEn` (`include/linux/syscalls.h`) and its table-built `sys_call_table`.
 
 ## User syscall wrappers
@@ -197,5 +198,3 @@ Each of these fits better later, when something needs it:
 - **`-EFAULT` and POSIX error numbers**: they would change results programs already see.
 - **Syscall tracing, a syscall fuzzer**: they need a debug build
   profile; the table already gives them the names and argument counts.
-- **`-ENOSYS` for unknown numbers**: it changes the syscall ABI, so it needs a deliberate
-  decision.

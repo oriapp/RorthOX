@@ -68,7 +68,8 @@ Everything in this list is checked by `make test` or was run in QEMU.
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
 - **Syscalls:** 27 calls through `int 0x80` (table below), with the number in `eax` and the arguments in `ebx`, `ecx`,
-  `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. Every string or
+  `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
+  syscall behind it returns `-ENOSYS` (-15). Every string or
   list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
   a bad pointer can't crash the kernel. The call fails instead and the program carries on. A file read or write
   checks the whole buffer before it touches the disk.

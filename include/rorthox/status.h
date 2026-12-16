@@ -16,5 +16,6 @@
 #define ENOSPC 12
 #define EMFILE 13
 #define EFBIG 14
+#define ENOSYS 15 // no such syscall
 
 #endif
