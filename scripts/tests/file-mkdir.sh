@@ -17,8 +17,8 @@
 #
 # Host check (scripts/tests/host/file-mkdir.c, AddressSanitizer + UndefinedBehaviorSanitizer):
 # the real handler (kernel/isr80h/fs.c), handle table (kernel/task/process.c), VFS, fat16.c and
-# vfat.c on the image disk model. Only the stack operand and the copy of the path (which must ask
-# for exactly 260 bytes) are stand-ins. The order of refusals (operand and path copy, then the path
+# vfat.c on the image disk model. Only the copy of the path (which must ask for exactly
+# 260 bytes) is a stand-in. The order of refusals (path copy, then the path
 # syntax, then the file system) with no disk access, every refusal writing nothing and leaking
 # nothing, -ENOSPC with no room for the child or for the parent's growth, every allocation, write
 # and flush failing in turn; the order of the writes (child cluster, its FAT entry in both FATs, the

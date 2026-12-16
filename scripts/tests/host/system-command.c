@@ -58,7 +58,7 @@ static const char *fault_name[] = { "nothing", "allocation", "fopen", "fstat", "
 static struct command_argument *nodes[ARGS];
 static struct command_argument copies[ARGS];
 
-// The caller in slot 0 with its user stack and command list, then the file the child loads.
+// The caller in slot 0 with its command list, then the file the child loads.
 static struct process *setup(int is_elf, struct host_snapshot *before)
 {
     kalloc_init();
@@ -66,14 +66,12 @@ static struct process *setup(int is_elf, struct host_snapshot *before)
     host_file_serve(blank, blank_size);
     struct process *caller = host_load_caller();
 
-    // The command list and the stack the syscall reads it from (kept in the 32-bit heap area,
-    // like user memory in the identity map).
+    // The command list (kept in the 32-bit heap area, like user memory in the identity map).
     for (int i = 0; i < ARGS; i++)
     {
         nodes[i] = process_malloc(caller, sizeof(struct command_argument));
     }
-    uint32_t *stack = process_malloc(caller, 64);
-    if (!nodes[0] || !nodes[1] || !nodes[2] || !stack)
+    if (!nodes[0] || !nodes[1] || !nodes[2])
     {
         printf("setup: no memory\n");
         exit(2);
@@ -84,8 +82,6 @@ static struct process *setup(int is_elf, struct host_snapshot *before)
         nodes[i]->next = i + 1 < ARGS ? nodes[i + 1] : 0;
         memcpy(&copies[i], nodes[i], sizeof(copies[i]));
     }
-    stack[0] = (uint32_t)(unsigned long)nodes[0];
-    caller->task->registers.esp = (uint32_t)(unsigned long)stack;
 
     if (is_elf)
     {
@@ -239,7 +235,7 @@ static int syscall_case(int is_elf, int fault, int n)
     host_task_return_armed = 1;
     if (setjmp(host_task_return_jump) == 0)
     {
-        ret = (void *)syscall_entry_invoke_system_command();
+        ret = (void *)HOST_SYSCALL(invoke_system_command, (unsigned long)nodes[0]);
     }
     else
     {

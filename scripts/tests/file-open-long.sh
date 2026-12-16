@@ -11,8 +11,8 @@
 #
 # Host check (scripts/tests/host/file-open-long.c, AddressSanitizer + UndefinedBehaviorSanitizer):
 # the real handler (kernel/isr80h/fs.c), handle table (kernel/task/process.c), VFS, fat16.c and
-# vfat.c on the image disk model. Only the stack operands and the copy of the path (which must ask
-# for exactly 260 bytes) are stand-ins. The order of refusals (operands and path copy, then the
+# vfat.c on the image disk model. Only the copy of the path (which must ask for exactly
+# 260 bytes) is a stand-in. The order of refusals (path copy and mode, then the
 # handle: the 17th open, then the path syntax, then the file system), the extended policy reaching
 # the VFS, every error from below leaving the slot free and nothing allocated, the longest path
 # (259 characters) and 260 or more (refused before anything), directories and the root in every

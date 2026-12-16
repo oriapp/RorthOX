@@ -13,8 +13,8 @@
 #
 # Host check (scripts/tests/host/file-unlink.c, AddressSanitizer + UndefinedBehaviorSanitizer):
 # the real handler (kernel/isr80h/fs.c), handle table (kernel/task/process.c), VFS, fat16.c and
-# vfat.c on the image disk model. Only the stack operand and the copy of the path (which must ask
-# for exactly 260 bytes) are stand-ins. The order of refusals (operand and path copy, then the path
+# vfat.c on the image disk model. Only the copy of the path (which must ask for exactly
+# 260 bytes) is a stand-in. The order of refusals (path copy, then the path
 # syntax, then the file system) with no disk access, directories, the root, the label (-ENOENT),
 # read-only targets, open files (13 and 25, both names, and the kernel's own handles) and a long
 # name that doesn't decode, all of them writing nothing and leaking nothing; every allocation, write

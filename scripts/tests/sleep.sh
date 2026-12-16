@@ -3,10 +3,10 @@
 # Sleep (syscall 12): sleep(ms) blocks only the caller for at least ceil(ms / 10) + 2 timer ticks,
 # while other tasks run, and then returns 0 with the caller's registers and stack as they were.
 #
-# 1. Host check (scripts/tests/host/sleep.c, ASan + UBSan): the real syscall handler reads its
-#    operand once through the checked stack copy, returns 0 at once for 0, -EINVARG for negative
-#    values and everything above INT32_MAX, a failed read's error, and for 1..INT32_MAX puts the
-#    task to sleep until now + ticks (also across the 2^32 wrap) with its saved eax already 0.
+# 1. Host check (scripts/tests/host/sleep.c, ASan + UBSan): the real syscall handler takes its
+#    operand as its one argument, returns 0 at once for 0, -EINVARG for negative values and
+#    everything above INT32_MAX, and for 1..INT32_MAX puts the task to sleep until now + ticks
+#    (also across the 2^32 wrap) with its saved eax already 0.
 #    Refused and zero requests don't sleep, don't switch tasks and change nothing in the task.
 # 2. QEMU with its gdbstub on a Unix socket: copy bin/os.bin, add programs/libtest to the copy
 #    only, and run "libtest.elf sleep" from the shell. The program times its sleeps with the tick
@@ -62,7 +62,7 @@ echo "exit=$host_status" > "$OUT/host-status.txt"
 check "host check built and exited with status 0" "$OUT/host-status.txt" "exit=0" line
 check "no sanitizer report"                       "$OUT/host-check.log" "runtime error" absent
 check "no AddressSanitizer report"                "$OUT/host-check.log" "AddressSanitizer" absent
-check "host check: every handler case passed"     "$OUT/host-check.log" "sleep host check: 0 of 67 cases failed" line
+check "host check: every handler case passed"     "$OUT/host-check.log" "sleep host check: 0 of 65 cases failed" line
 
 echo "sleep: kernel symbols"
 kernel_symbols_or_stop "$OUT" sleep || exit 1

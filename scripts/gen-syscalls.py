@@ -11,6 +11,8 @@ RESULT = {'void', 'int', 'uint32_t', 'void *'}
 POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
 SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
 ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
+# The most arguments a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
+MAX_ARGS = 6
 
 
 def fail(line, reason):
@@ -29,8 +31,8 @@ def signature(text, line):
         return result, []
     args = raw.split(',')
     params = []
-    if len(args) > 5:
-        fail(line, 'at most five arguments are supported')
+    if len(args) > MAX_ARGS:
+        fail(line, 'at most six arguments are supported')
     names = set()
     for arg in args:
         arg = ' '.join(arg.split())
@@ -119,6 +121,9 @@ def kernel_header(rows, profiles):
         '#ifndef RORTHOX_SYSCALL_KERNEL_H',
         '#define RORTHOX_SYSCALL_KERNEL_H',
         '',
+        f'#define SYSCALL_MAX_ARGS {MAX_ARGS}',
+        'struct syscall_args;',
+        '',
         '#define SYSCALL_LIST(X) \\',
     ]
     lines += [f"    X({row['nr']}, {row['name']}) \\" for row in built]
@@ -132,7 +137,7 @@ def kernel_header(rows, profiles):
             f'#define SYSCALL_NARGS_{name} {len(params)}',
             f'#define SYSCALL_BAD_ARGS_{name} ({bad})',
             f'intptr_t sys_{name}({args});',
-            f'intptr_t syscall_entry_{name}(void);',
+            f'intptr_t syscall_entry_{name}(const struct syscall_args *args);',
         ]
     lines += [
         '',

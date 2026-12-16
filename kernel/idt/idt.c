@@ -13,6 +13,7 @@
 #include "include/kernel/panic.h"
 #include "string/string.h"
 #include "isr80h/isr80h.h"
+#include "isr80h/syscall.h"
 
 struct idt_desc idt_descriptors[RORTHOX_TOTAL_INTERRUPTS];
 struct idtr_desc idtr_descriptor;
@@ -246,7 +247,11 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     void *res = 0;
     task_current_save_state(frame); // save the registers from this frame into the task
     struct task *entering = task_current();
-    res = (void*)syscall_dispatch(command);
+    // Declared here, after kernel_page(), and filled by assignment: nothing touches memory
+    // through the user's DS/ES before it.
+    struct syscall_args args;
+    args.nr = (uint32_t)command;
+    res = (void*)syscall_dispatch(&args);
     current_syscall = -1;
     // A handler that returns ends on the task that entered; the ones that switch tasks leave
     // through task_return and never get here.

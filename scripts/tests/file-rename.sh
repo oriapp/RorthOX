@@ -16,8 +16,8 @@
 #
 # Host check (scripts/tests/host/file-rename.c, AddressSanitizer + UndefinedBehaviorSanitizer):
 # the real handler (kernel/isr80h/fs.c), handle table (kernel/task/process.c), VFS, fat16.c and
-# vfat.c on the image disk model. Only the two stack operands and the copies of the paths (each must
-# ask for exactly 260 bytes, the old path from operand 0 first, the new path from operand 1 second)
+# vfat.c on the image disk model. Only the copies of the paths (each must ask for
+# exactly 260 bytes, the old path from argument 0 first, the new path from argument 1 second)
 # are stand-ins. A failing copy of either path before any lookup (the new path's buffer then holds
 # a valid name, which must not be used), the path syntax of both paths with no disk access, every
 # refusal writing nothing and leaking nothing (missing source, label as source and as destination,

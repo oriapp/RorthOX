@@ -7,8 +7,14 @@
 extern "C" {
 #endif
 
-// Runs syscall <number> for the current task and returns its result (isr80h_handler).
-intptr_t syscall_dispatch(int number);
+struct syscall_args;
+
+// Runs syscall args->nr for the current task and returns its result (isr80h_handler). Fills
+// args->arg with the syscall's arguments first.
+intptr_t syscall_dispatch(struct syscall_args *args);
+
+// How many argument words each syscall takes, by number (0 for an empty slot).
+extern const uint8_t syscall_nargs[SYSCALL_COUNT];
 
 // The syscall the kernel is running, for the panic report: a number below SYSCALL_COUNT, or -1.
 // isr80h_handler sets and clears it; a syscall that leaves through task_return leaves it set

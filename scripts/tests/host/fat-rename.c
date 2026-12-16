@@ -25,7 +25,6 @@ static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 struct task *task_current(void) { return &current; }
-int task_get_stack_item(struct task *task, int index, uint32_t *value) { return -EINVARG; }
 int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t max) { return -EINVARG; }
 
 static int call(const char *from, const char *to) { return file_rename(from, to); }

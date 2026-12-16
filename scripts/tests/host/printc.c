@@ -1,13 +1,12 @@
 /*
  * Host check for scripts/tests/printc.sh: the real printc syscall handler
- * (sys_printc in kernel/isr80h/io.c), built with the host C compiler. The task's
- * stack items, task_copy_string_from_user() and the terminal are stubs that record what the handler
- * does.
+ * (sys_printc in kernel/isr80h/io.c), built with the host C compiler.
+ * task_copy_string_from_user() and the terminal are stubs that record what the handler does.
  *
- * The user wrapper passes the message as stack item 0 and the colour as stack item 1, an
+ * The user wrapper passes the message as argument 0 and the colour as argument 1, an
  * integer (K19: the wrapper used to pass the message twice and the handler copied item 1 as a
  * string and ran atoi() on it).
- *  - colours 0-15: exactly one copy, from item 0, never from the colour; the copied text is
+ *  - colours 0-15: exactly one copy, from argument 0, never from the colour; the copied text is
  *    printed once in that colour; result 0.
  *  - colours 16, 255, 256, 0x7fffffff, 0x80000000, 0xffffffff: result -EINVARG, nothing copied,
  *    nothing printed.
@@ -17,9 +16,8 @@
  * Two more handlers in the same file:
  *  - getkey (syscall 2): every key value (bytes 0x01-0xff, the RORTHOX_KEY_* values, 0xffff, and
  *    0 for "no key") comes back whole and zero-extended, never through a char.
- *  - the cursor move (syscall 11): stack item 0 goes to terminal_move_cursor() as a signed int,
- *    exactly once, and its result comes back; when reading item 0 fails, -EINVARG (the row's
- *    bad-args value) comes back whatever the error, and the terminal is not called.
+ *  - the cursor move (syscall 11): argument 0 goes to terminal_move_cursor() as a signed int,
+ *    exactly once, and its result comes back.
  *
  * Prints "printc host check: <failed> of <cases> cases failed".
  */
@@ -36,8 +34,6 @@ char *strcpy(char *dest, const char *src);
 #define MESSAGE "colour text"
 
 static struct task *the_task = (struct task *)0x1000;
-static uint32_t stack_items[2];
-static int stack_error;
 
 static int copies;
 static unsigned long copy_source;
@@ -50,21 +46,6 @@ static int other_output;
 struct task *task_current()
 {
     return the_task;
-}
-
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    if (task != the_task || index < 0 || index > 1)
-    {
-        other_output++;
-        return -EINVARG;
-    }
-    if (stack_error < 0)
-    {
-        return stack_error;
-    }
-    *value = stack_items[index];
-    return 0;
 }
 
 int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max)
@@ -130,9 +111,6 @@ static int failed;
 
 static int run(uint32_t colour, int copy_res)
 {
-    stack_items[0] = MESSAGE_ADDRESS;
-    stack_items[1] = colour;
-    stack_error = 0;
     copies = 0;
     copy_source = 0;
     copy_result = copy_res;
@@ -140,7 +118,7 @@ static int run(uint32_t colour, int copy_res)
     printc_colour = 0xdead;
     printc_text[0] = 0;
     other_output = 0;
-    return (int)syscall_entry_printc();
+    return (int)HOST_SYSCALL(printc, MESSAGE_ADDRESS, colour);
 }
 
 static void result(int ok, const char *what, uint32_t colour, int res)
@@ -198,7 +176,7 @@ int main(void)
         next_key = key_values[i];
         pops = 0;
         other_output = 0;
-        uintptr_t eax = (uintptr_t)syscall_entry_getkey();
+        uintptr_t eax = (uintptr_t)HOST_SYSCALL(getkey);
         result(eax == key_values[i] && pops == 1 && other_output == 0, "getkey value", key_values[i], (int)eax);
     }
     printf("getkey: every key value comes back whole\n");
@@ -206,30 +184,23 @@ int main(void)
     static const struct
     {
         uint32_t item;
-        int tty_result, stack_error;
+        int tty_result;
     } move_cases[] = {
-        {0xfffffffd, 0, 0},   {3, 0, 0},           {0, 0, 0},           {0x80000000, -EINVARG, 0},
-        {0x7fffffff, -EINVARG, 0}, {80, -EINVARG, 0}, {5, 0, -EINVARG}, {5, 0, -EIO},
+        {0xfffffffd, 0},   {3, 0},           {0, 0},           {0x80000000, -EINVARG},
+        {0x7fffffff, -EINVARG}, {80, -EINVARG},
     };
     for (i = 0; i < (int)(sizeof(move_cases) / sizeof(move_cases[0])); i++)
     {
-        stack_items[0] = move_cases[i].item;
-        stack_error = move_cases[i].stack_error;
         move_result = move_cases[i].tty_result;
         moves = 0;
         move_delta = 0x5a5a5a5a;
         other_output = 0;
-        res = (int)syscall_entry_terminal_move_cursor();
-        if (move_cases[i].stack_error)
-            result(res == -EINVARG && moves == 0 && other_output == 0, "cursor move, item 0 unreadable",
-                   move_cases[i].item, res);
-        else
-            result(res == move_cases[i].tty_result && moves == 1 && move_delta == (int)move_cases[i].item &&
-                       other_output == 1,
-                   "cursor move", move_cases[i].item, res);
+        res = (int)HOST_SYSCALL(terminal_move_cursor, move_cases[i].item);
+        result(res == move_cases[i].tty_result && moves == 1 && move_delta == (int)move_cases[i].item &&
+                   other_output == 1,
+               "cursor move", move_cases[i].item, res);
     }
-    stack_error = 0;
-    printf("cursor move: item 0 passed once as a signed int, an unreadable item calls nothing\n");
+    printf("cursor move: argument 0 passed once as a signed int\n");
 
     printf("printc host check: %d of %d cases failed\n", failed, cases);
     fflush(0);

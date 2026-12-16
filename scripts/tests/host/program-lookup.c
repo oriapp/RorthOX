@@ -52,10 +52,7 @@ static struct process child;
 
 // What the caller passes: its name (syscall 6) or command nodes (syscall 7).
 #define NAME_ADDRESS 0x1000u
-#define STACK_ADDRESS 0x2000u
 #define NODE_ADDRESS 0x3000u
-// The word at STACK_ADDRESS: the name's address for syscall 6, the first node's for 7.
-static uint32_t stack_word;
 static char user_name[RORTHOX_COMMAND_ARGUMENT_SIZE];
 static struct command_argument user_nodes[2];
 
@@ -105,14 +102,6 @@ struct task *task_current()
     return &caller;
 }
 
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    // Like the real one: item 0 is the word at the saved user esp.
-    if (index != 0)
-        return -EINVARG;
-    return task_copy_from_user(task, value, user_ptr_from_word(task->registers.esp), sizeof(*value));
-}
-
 int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max)
 {
     if (address.addr != NAME_ADDRESS)
@@ -128,11 +117,6 @@ int task_copy_string_from_user(struct task *task, struct user_ptr address, char 
 int task_copy_from_user(struct task *task, void *destination, struct user_ptr address, uint32_t size)
 {
     uint32_t source = address.addr;
-    if (source == STACK_ADDRESS && size == sizeof(uint32_t))
-    {
-        *(uint32_t *)destination = stack_word;
-        return 0;
-    }
     if (source >= NODE_ADDRESS && source < NODE_ADDRESS + 2 && size == sizeof(struct command_argument))
     {
         int i = source - NODE_ADDRESS;
@@ -257,7 +241,6 @@ static void run(int number, const char *name, const int *answers, int answer_cou
 {
     kalloc_init();
     child.task = &child_task;
-    caller.registers.esp = STACK_ADDRESS;
     for (int i = 0; i < MAX_ATTEMPTS; i++)
         script[i] = i < answer_count ? answers[i] : -ENOENT;
     attempts = 0;
@@ -267,7 +250,6 @@ static void run(int number, const char *name, const int *answers, int answer_cou
     switched_before_start = 0;
     freed_before_start = 0;
     syscall_number = number;
-    stack_word = number == 6 ? NAME_ADDRESS : NODE_ADDRESS;
 
     int i = 0;
     for (; name[i] && i < (int)sizeof(user_name) - 1; i++)
@@ -287,7 +269,8 @@ static void run(int number, const char *name, const int *answers, int answer_cou
     live_before = kalloc_live();
     result = (void *)1;
     if (setjmp(started_jump) == 0)
-        result = number == 6 ? (void *)syscall_entry_process_load_start() : (void *)syscall_entry_invoke_system_command();
+        result = number == 6 ? (void *)HOST_SYSCALL(process_load_start, NAME_ADDRESS)
+                             : (void *)HOST_SYSCALL(invoke_system_command, NODE_ADDRESS);
 }
 
 // The run made exactly these attempts, with no problem seen by the stand-ins.

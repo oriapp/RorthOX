@@ -29,9 +29,10 @@ are not reused. This follows the table-driven scheme used by Linux
 
 Each handler is written with a `SYSCALL_DEFINEn` macro (`kernel/isr80h/syscall.h`),
 for example `SYSCALL_DEFINE2(file_open, struct user_ptr, path, int, mode)`. The macro
-defines `sys_file_open(path, mode)` and the entry the dispatch table calls, which reads
-the arguments from the caller's stack and returns the row's failure value when it
-can't. The header gen-syscalls.py writes declares every handler from its table row, so a
+defines `sys_file_open(path, mode)` and the entry the dispatch table calls, which takes
+the arguments from a `struct syscall_args`; `syscall_dispatch()` fills it from the
+caller's stack and returns the row's failure value when it can't. The header
+gen-syscalls.py writes declares every handler from its table row, so a
 handler whose argument count or types differ from the table doesn't compile, and
 `kernel/isr80h/isr80h.c` builds the dispatch table from that header's list. A number
 past the table, or a retired row (profile `none`), returns 0. This is the scheme of Linux's

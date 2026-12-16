@@ -5,13 +5,12 @@
 # on it, so the colour came from the text).
 #
 # 1. Host check (scripts/tests/host/printc.c): the real syscall handler in kernel/isr80h/io.c with
-#    stubbed task stack, string copy and terminal. Colours 0-15 copy the message once (never the
+#    stubbed string copy and terminal. Colours 0-15 copy the message once (never the
 #    colour) and print it in that colour; colours 16, 255, 256, 0x7fffffff, 0x80000000 and
 #    0xffffffff give -EINVARG and copy and print nothing; a failing copy gives its error back
 #    and prints nothing. The same file's getkey handler returns every key value whole (bytes and
-#    the special keys above 255, zero-extended), and the cursor-move handler passes stack item 0
-#    once as a signed int and returns the terminal's result, or the read error without calling
-#    the terminal.
+#    the special keys above 255, zero-extended), and the cursor-move handler passes argument 0
+#    once as a signed int and returns the terminal's result.
 # 2. QEMU: copy bin/os.bin, add programs/libtest to the copy only, boot, run "libtest.elf printc".
 #    The program calls the real printc wrapper with colours 0-15 and with invalid ones, and reports
 #    one TAP result per call (0, or -EINVARG for the invalid colours) and one for the registers it
@@ -38,8 +37,8 @@ rm -f "$OUT"/*.bin
 echo "printc: host check of the printc syscall handler"
 host_check printc -- scripts/tests/host/printc.c kernel/string/string.c kernel/memory/memory.c
 check "host check: getkey cases ran"               "$HOST_LOG"  "getkey: every key value comes back whole" line
-check "host check: cursor move cases ran"          "$HOST_LOG"  "cursor move: item 0 passed once as a signed int, an unreadable item calls nothing" line
-check "host check: every handler case passed"      "$HOST_LOG"  "printc host check: 0 of 50 cases failed" line
+check "host check: cursor move cases ran"          "$HOST_LOG"  "cursor move: argument 0 passed once as a signed int" line
+check "host check: every handler case passed"      "$HOST_LOG"  "printc host check: 0 of 48 cases failed" line
 
 IMG="$OUT/printc.bin"
 cp bin/os.bin "$IMG"

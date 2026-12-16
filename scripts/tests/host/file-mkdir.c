@@ -1,7 +1,7 @@
 /*
  * Syscall 22 (mkdir) host check: the real handler (isr80h/fs.c), handle table (task/process.c),
- * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the stack operand and
- * the copy of the path (must be asked for exactly 260 bytes) are stand-ins.
+ * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the copy of the path
+ * (must be asked for exactly 260 bytes) is a stand-in.
  * argv[1] = before.img from mkdir-image.py make (free clusters filled with 0xA5); argv[2] = export.
  * argv[3] = small.img (512-byte clusters), argv[4] = its export.
  * Records, clusters and dot entries are checked with raw reads of the image here, not the kernel.
@@ -22,20 +22,12 @@
 
 static struct task current;
 static struct process process;
-static uint32_t arg;
 static const char *input;
-static int fail_scalar, fail_copy, copies, checks, failures;
+static int fail_copy, copies, checks, failures;
 
 #define CHECK(x) do { checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 struct task *task_current(void) { return &current; }
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    CHECK(task == &current && index == 0);
-    if (fail_scalar) return -EINVARG;
-    *value = arg;
-    return 0;
-}
 int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t max)
 {
     copies++;
@@ -48,9 +40,8 @@ int task_copy_path_from_user(struct task *task, struct user_ptr address, char *o
 static int call(const char *path)
 {
     input = path;
-    arg = 0x1234;
     copies = 0;
-    return (int)syscall_entry_mkdir();
+    return (int)HOST_SYSCALL(mkdir, 0x1234);
 }
 
 static int ss, spc, res_, spf, roots, root_off, data_off, total_clusters;
@@ -257,11 +248,8 @@ int main(int argc, char **argv)
     int status;
     pid_t pid;
 
-    // D10: operand and copy first, then path syntax, before any lookup. Nothing read or written.
+    // D10: copy first, then path syntax, before any lookup. Nothing read or written.
     fimg_reset_counts();
-    fail_scalar = 1;
-    CHECK(call("0:/NEW") == -EINVARG && copies == 0);
-    fail_scalar = 0;
     fail_copy = 1;
     CHECK(call("0:/NEW") == -EINVARG && copies == 1);
     fail_copy = 0;

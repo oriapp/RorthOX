@@ -50,17 +50,16 @@ static int command_case(int mode)
         strcpy(list[i].argument,i==0?"blank.elf":i==RORTHOX_MAX_COMMAND_ARGUMENTS-1?"last":"child");
         list[i].next=i<RORTHOX_MAX_COMMAND_ARGUMENTS-1?&list[i+1]:0;
     }
-    uint32_t *operand=(void *)(unsigned long)caller->task->registers.esp;
-    operand[0]=(uint32_t)(unsigned long)list;
+    uint32_t operand=(uint32_t)(unsigned long)list;
     int good=mode==0 || mode==1 || mode==12 || mode==13 || mode==14;
     int count=RORTHOX_MAX_COMMAND_ARGUMENTS;
     if(mode==0) {list[0].next=0;count=1;}
-    if(mode==2) operand[0]=0;
+    if(mode==2) operand=0;
     if(mode==3) list[0].argument[0]=0;
     if(mode==4) memset(list[0].argument,'x',sizeof(list[0].argument));
     if(mode==5) memset(list[1].argument,'x',sizeof(list[1].argument));
     if(mode==6) list[1].next=(void *)0xfffff000U;
-    if(mode==7) operand[0]=0xffffff00U;
+    if(mode==7) operand=0xffffff00U;
     if(mode==8) list[RORTHOX_MAX_COMMAND_ARGUMENTS-1].next=&list[RORTHOX_MAX_COMMAND_ARGUMENTS];
     if(mode==9) list[0].next=list;
     if(mode==10) {list[0].next=&list[1];list[1].next=list;}
@@ -73,7 +72,6 @@ static int command_case(int mode)
         paging_map_to(caller->task->page_directory,list,list,(char *)list+(RORTHOX_MAX_COMMAND_ARGUMENTS+1)*sizeof(*list),5);
     if(mode==13) {static struct process foreign;process_switch(&foreign);}
     if(mode==14) {memset(list[1].argument,'x',sizeof(list[1].argument));list[1].argument[sizeof(list[1].argument)-1]=0;}
-    if(mode==15) caller->task->registers.esp=0xfffffffeU;
     if(mode==16) list[RORTHOX_MAX_COMMAND_ARGUMENTS-1].next=&list[RORTHOX_MAX_COMMAND_ARGUMENTS];
     if(mode==17) list[0].next=list;
     if(mode==18) memset(list[1].argument,'x',sizeof(list[1].argument));
@@ -88,7 +86,7 @@ static int command_case(int mode)
     host_snapshot_take(&before,message,sizeof(message));
     void *volatile rc=0;volatile int started=0;host_task_return_armed=1;
     if(!setjmp(host_task_return_jump))
-        rc=mode>=16 && mode<=18?(void *)(long)process_inject_arguments(caller,list):(void *)syscall_entry_invoke_system_command();
+        rc=mode>=16 && mode<=18?(void *)(long)process_inject_arguments(caller,list):(void *)HOST_SYSCALL(invoke_system_command, operand);
     else started=1;
     host_task_return_armed=0;
     int bad=0;
@@ -120,14 +118,16 @@ int main(int argc,char **argv)
 {
     int fd=argc==2?open(argv[1],O_RDONLY):-1;
     blank_size=fd<0?-1:read(fd,blank,sizeof(blank));if(blank_size<52)return 2;close(fd);
-    int failures=0;
+    int failures=0,cases=0;
     for(int i=0;i<20;i++)
     {
+        if(i==15) continue; /* case 15 was an unreadable operand: arguments are no longer read here */
+        cases++;
         fflush(0);int pid=fork();if(!pid){int rc=command_case(i);fflush(0);_exit(rc);}
         int status;waitpid(pid,&status,0);
         if(!WIFEXITED(status)||WEXITSTATUS(status)){printf("FAIL command case %d status=%d\n",i,status);failures++;}
     }
-    printf("command-arguments host: %d of 20 failed\n",failures);
+    printf("command-arguments host: %d of %d failed\n",failures,cases);
     /* Includes every snapshot/child allocation, open, stat, read and map failure. */
     return allocation_rollback_main(argc,argv) || failures;
 }

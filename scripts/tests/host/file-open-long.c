@@ -1,14 +1,14 @@
 /*
  * Syscall 25 (open with an ASCII long name): the real handler (kernel/isr80h/fs.c), the real
  * process handle table (kernel/task/process.c), the VFS (file.c, pparser.c), fat16.c and vfat.c on
- * the image disk model (fat-image.c). Only the user-memory primitives are stand-ins: the two stack
- * operands and the copy of the path into the handler's own buffer, which fail or succeed as the
- * case says and must be asked for exactly 260 bytes (RORTHOX_FS_PATH_MAX).
+ * the image disk model (fat-image.c). Only the user-memory primitive is a stand-in: the copy of
+ * the path into the handler's own buffer, which fails or succeeds as the case says and must be
+ * asked for exactly 260 bytes (RORTHOX_FS_PATH_MAX).
  *
  * argv[1] is an image made by scripts/tests/lib/open-long-image.py: the directory full (one
  * cluster, every slot used), the directory d, the read-only file RO.TXT and the volume label
  * RORTHOX in the root. The numbers below come from that layout and from the handler's contract
- * (operand and path copy first, then the handle, then the path syntax, then the file system),
+ * (path copy first, then the handle, then the path syntax, then the file system),
  * not from reading the code.
  */
 #include "host.h"
@@ -30,7 +30,7 @@ static struct task current;
 static struct process process;
 static uint32_t args[2];
 static const char *input;
-static int fail_scalar = -1, fail_copy, copies, opens, forced, checks, failures;
+static int fail_copy, copies, opens, forced, checks, failures;
 static void *(*original)(struct disk *, struct path_part *, FILE_MODE, FILE_OPEN_POLICY);
 static const struct filesystem *original_fs;
 static struct filesystem hooked_fs;
@@ -38,13 +38,6 @@ static struct filesystem hooked_fs;
 #define CHECK(x) do { checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 struct task *task_current(void) { return &current; }
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    CHECK(task == &current && index >= 0 && index < 2);
-    if (index == fail_scalar) return -EINVARG;
-    *value = args[index];
-    return 0;
-}
 int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t max)
 {
     copies++;
@@ -78,7 +71,7 @@ static int call(const char *path, int mode)
     args[0] = 0x1234;
     args[1] = (uint32_t)mode;
     copies = opens = 0;
-    return (int)syscall_entry_open_long();
+    return (int)HOST_SYSCALL(open_long, args[0], args[1]);
 }
 static int slots_free(void)
 {
@@ -106,14 +99,8 @@ int main(int argc, char **argv)
     hooked_fs.open_policy = hook;
     int live = kalloc_live();
 
-    // Operands, the path copy and the mode come first: nothing else is reached.
+    // The path copy and the mode come first: nothing else is reached.
     hook_on();
-    for (int s = 0; s < 2; s++)
-    {
-        fail_scalar = s;
-        CHECK(call("0:/Long host name.txt", RORTHOX_FILE_WRITE) == -EINVARG && copies == 0 && opens == 0);
-    }
-    fail_scalar = -1;
     fail_copy = 1;
     CHECK(call("0:/Long host name.txt", RORTHOX_FILE_WRITE) == -EINVARG && copies == 1 && opens == 0);
     fail_copy = 0;
@@ -255,9 +242,6 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/Long host name.txt", RORTHOX_FILE_READ) == -EINVARG && opens == 0);
     fail_copy = 0;
-    fail_scalar = 1;
-    CHECK(call("0:/Long host name.txt", RORTHOX_FILE_READ) == -EINVARG && copies == 0 && opens == 0);
-    fail_scalar = -1;
     CHECK(memcmp(saved, process.files, sizeof(saved)) == 0);
     for (int i = 0; i < RORTHOX_FILE_MAX_OPEN; i++) CHECK(process_close_file(&process, i + 1) == 0);
     hook_off();

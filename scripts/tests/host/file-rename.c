@@ -1,8 +1,8 @@
 /*
  * Syscall 21 (rename) host check: the real handler (isr80h/fs.c), handle table (task/process.c),
- * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the stack operands and
- * the copy of the paths are stand-ins: each copy must ask for exactly 260 bytes, the old path comes
- * from operand 0 and is copied first, the new path from operand 1 and is copied second. A failing
+ * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the copy of the paths
+ * is a stand-in: each copy must ask for exactly 260 bytes, the old path comes from argument 0 and is
+ * copied first, the new path from argument 1 and is copied second. A failing
  * copy leaves a valid name in the buffer, like a copy that stopped half way: a handler that ignored
  * its result would rename to that name.
  * argv[1] = before.img from scripts/tests/lib/rename-call-image.py make; argv[2] = file for the final image export.
@@ -28,18 +28,11 @@
 static struct task current;
 static struct process process;
 static const char *input[2];
-static int fail_scalar = -1, fail_copy = -1, copies, copy_order[4], checks, failures;
+static int fail_copy = -1, copies, copy_order[4], checks, failures;
 
 #define CHECK(x) do { checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 struct task *task_current(void) { return &current; }
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    CHECK(task == &current && (index == 0 || index == 1));
-    if (index == fail_scalar) return -EINVARG;
-    *value = index == 0 ? OLD_ADDRESS : NEW_ADDRESS;
-    return 0;
-}
 int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t max)
 {
     uint32_t address = user.addr;
@@ -57,7 +50,7 @@ static int call(const char *from, const char *to)
     input[0] = from;
     input[1] = to;
     copies = 0;
-    return (int)syscall_entry_rename();
+    return (int)HOST_SYSCALL(rename, OLD_ADDRESS, NEW_ADDRESS);
 }
 
 static int ss, spc, res_, spf, roots, root_off, data_off;
@@ -155,15 +148,9 @@ int main(int argc, char **argv)
     for (int i = 0; i < roots; i++) if (byte_at(root_off + i * 32) == 0) free_root++;
     CHECK(free_root == 2);
 
-    // Operands first: a failing operand asks for no copy; the new path is copied only after the old
-    // one was, and a failing copy of either stops before anything is looked up. The stale name left
-    // in the new path's buffer must not be used.
+    // The new path is copied only after the old one was, and a failing copy of either stops before
+    // anything is looked up. The stale name left in the new path's buffer must not be used.
     fimg_reset_counts();
-    fail_scalar = 0;
-    CHECK(call("0:/KEEP.TXT", "0:/K2.TXT") == -EINVARG && copies == 0);
-    fail_scalar = 1;
-    CHECK(call("0:/KEEP.TXT", "0:/K2.TXT") == -EINVARG && copies == 0);
-    fail_scalar = -1;
     fail_copy = 0;
     CHECK(call("0:/KEEP.TXT", "0:/K2.TXT") == -EINVARG && copies == 1 && copy_order[0] == 0);
     fail_copy = 1;

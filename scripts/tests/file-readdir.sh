@@ -15,7 +15,7 @@
 # of the program's memory: the end of a directory and the cursor bounds, a cursor inside a long
 # name, every byte of an entry set, bad paths, bad output and path pointers (NULL, the kernel,
 # read-only, crossing into memory that isn't the program's, unterminated, no NUL in 260 bytes)
-# and unreadable operands refused before any directory walk with nothing written, every
+# refused before any directory walk with nothing written, every
 # allocation and disk read failing in turn, and the directory sectors a full listing of the grown
 # directory reads (no rescan from slot 0). Its root and ldir listings must equal mdir's.
 #

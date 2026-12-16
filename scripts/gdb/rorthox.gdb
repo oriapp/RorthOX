@@ -227,7 +227,7 @@ class RxSyscallTrace(gdb.Breakpoint):
         self.only = only
 
     def stop(self):
-        number = int(gdb.parse_and_eval("number"))
+        number = int(gdb.parse_and_eval("args->nr"))
         if self.only is not None and number != self.only:
             return False
         names = gdb.parse_and_eval("syscall_names")

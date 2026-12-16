@@ -20,8 +20,8 @@
 #
 # Host check (scripts/tests/host/file-rmdir.c, AddressSanitizer + UndefinedBehaviorSanitizer): the
 # real handler (kernel/isr80h/fs.c), handle table (kernel/task/process.c), VFS, fat16.c and
-# vfat.c on the image disk model. Only the stack operand and the copy of the path (which must ask
-# for exactly 260 bytes) are stand-ins. The order of refusals (operand and path copy, then the path
+# vfat.c on the image disk model. Only the copy of the path (which must ask for exactly
+# 260 bytes) is a stand-in. The order of refusals (path copy, then the path
 # syntax with no disk access, then the file system), the root, `.`, `..`, the label (-ENOENT),
 # read-only targets, open directories, non-empty ones (-EISTKN) and 19 crafted damaged directories
 # (-EIO), all of them writing nothing and leaking nothing; every allocation, write and flush

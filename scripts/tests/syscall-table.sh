@@ -66,8 +66,8 @@ elif name == 'unknown-profile':
     rows[b] = rows[b].replace(' all ', ' strange ', 1)
 elif name == 'bad-args':
     rows[b] = rows[b].replace('-EINVARG', '-EIO', 1)
-elif name == 'six-arguments':
-    rows[b] = rows[b].replace('unsigned int count)', 'unsigned int count, int x, int y, int z)', 1)
+elif name == 'seven-arguments':
+    rows[b] = rows[b].replace('unsigned int count)', 'unsigned int count, int x, int y, int z, int w)', 1)
 elif name == 'unmarked-pointer':
     rows[b] = rows[b].replace('const void __user *buffer', 'const void *buffer', 1)
 elif name == 'scalar-user':
@@ -169,7 +169,7 @@ check_release_stubs() {
         diff -u "$OUT/release-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/test-stubs.txt")
 }
 check_that 'release profile omits exactly the test-only syscall stubs' check_release_stubs
-for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args six-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
+for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile bad-args seven-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
     mutate "$case_name"
     check_that "invalid table refused: $case_name" refused
 done

@@ -1,7 +1,7 @@
 /*
  * Syscall 20 (unlink) host check: the real handler (isr80h/fs.c), handle table (task/process.c),
- * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the stack operand and
- * the copy of the path (must be asked for exactly 260 bytes) are stand-ins.
+ * VFS (file.c, pparser.c), fat16.c and vfat.c on the image disk model. Only the copy of the path
+ * (must be asked for exactly 260 bytes) is a stand-in.
  * argv[1] = before.img from scripts/tests/lib/unlink-image.py make; argv[2] = file for the final image export.
  * Slot positions and chains come from raw reads of the image here, not from the kernel.
  */
@@ -21,20 +21,12 @@
 
 static struct task current;
 static struct process process;
-static uint32_t arg;
 static const char *input;
-static int fail_scalar, fail_copy, copies, checks, failures;
+static int fail_copy, copies, checks, failures;
 
 #define CHECK(x) do { checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 struct task *task_current(void) { return &current; }
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    CHECK(task == &current && index == 0);
-    if (fail_scalar) return -EINVARG;
-    *value = arg;
-    return 0;
-}
 int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t max)
 {
     copies++;
@@ -47,9 +39,8 @@ int task_copy_path_from_user(struct task *task, struct user_ptr address, char *o
 static int call(const char *path)
 {
     input = path;
-    arg = 0x1234;
     copies = 0;
-    return (int)syscall_entry_unlink();
+    return (int)HOST_SYSCALL(unlink, 0x1234);
 }
 
 // Geometry and raw lookups on a view (an array of sector pointers).
@@ -211,11 +202,8 @@ int main(int argc, char **argv)
     CHECK(lt.lfn[0] / 512 == lt.lfn[1] / 512 && lt.lfn[2] / 512 == lt.pos / 512 && lt.lfn[1] / 512 != lt.pos / 512);
     CHECK(nt.lfn[0] / 512 != nt.pos / 512);
 
-    // D10: operand and copy first, then path syntax, before any lookup. Nothing written.
+    // D10: copy first, then path syntax, before any lookup. Nothing written.
     fimg_reset_counts();
-    fail_scalar = 1;
-    CHECK(call("0:/ROOT.TXT") == -EINVARG && copies == 0);
-    fail_scalar = 0;
     fail_copy = 1;
     CHECK(call("0:/ROOT.TXT") == -EINVARG && copies == 1);
     fail_copy = 0;

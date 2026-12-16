@@ -29,13 +29,11 @@ static int one(int mode)
     struct process *p = host_load_caller();
     p->arguments.argc = 17; p->arguments.argv = (void *)0x123456;
     uint32_t *operand = process_malloc(p, 4);
-    p->task->registers.esp = (uint32_t)(unsigned long)operand;
     /* A readable but unowned target must remain untouched. */
     if (mode == 0)
     {
         unsigned char *outside = kzalloc(32); memset(outside, 0x5a, 32);
-        operand[0] = (uint32_t)(unsigned long)(outside+3);
-        int rc = (int)syscall_entry_get_program_arguments();
+        int rc = (int)HOST_SYSCALL(get_program_arguments, (unsigned long)(outside+3));
         int changed = 0; for (int i=0;i<32;i++) changed |= outside[i] != 0x5a;
         printf("unowned target: result=%d changed=%d\n",rc,changed);
         return rc != -EINVARG || changed;
@@ -103,7 +101,6 @@ static int one(int mode)
     }
     if(mode==9) target=0;
     if(mode==10) { static struct process foreign; process_switch(&foreign); }
-    if(mode==11) p->task->registers.esp=0xfffffffeU;
     if(mode==12 || mode==13)
     {
         unsigned char result[8]; memset(result,0x33,sizeof(result));
@@ -112,13 +109,12 @@ static int one(int mode)
         for(int i=0;i<8;i++) bad |= result[i]!=(mode==12?0x5a:0x33);
         return bad;
     }
-    operand[0]=target;
     struct host_snapshot before,after; char msg[200]; host_reset();
     host_snapshot_take(&before,msg,sizeof(msg));
     int calls=kalloc_calls();
     extern int host_translate_calls;
     host_translate_calls=0;
-    int rc=(int)syscall_entry_get_program_arguments();
+    int rc=(int)HOST_SYSCALL(get_program_arguments, target);
     host_snapshot_take(&after,msg,sizeof(msg));
     int good=mode==2 || mode==6 || mode==10;
     unsigned char expected[sizeof(struct process_arguments)];
@@ -133,7 +129,8 @@ static int one(int mode)
         if(a[i]!=va || (!padding && b[i]!=vb)) bad=1;
     }
     if(kalloc_calls()!=calls || host_map_calls) { printf("copy allocated or changed mappings\n"); bad=1; }
-    if(mode==8 && host_translate_calls!=2) { printf("wrapped target was translated\n"); bad=1; }
+    /* A wrapped target is refused before any page of it is translated. */
+    if(mode==8 && host_translate_calls!=0) { printf("wrapped target was translated\n"); bad=1; }
     if(host_switch_count) { printf("copy switched address spaces\n"); bad=1; }
     printf("destination case %d result=%d good=%d failed=%d\n",mode,rc,good,bad);
     return bad;
@@ -142,12 +139,14 @@ int main(int argc,char **argv)
 {
     int fd=argc==2?open(argv[1],O_RDONLY):-1;
     blank_size=fd<0?-1:read(fd,blank,sizeof(blank)); if(blank_size<52) return 2; close(fd);
-    int failures=0;
+    int failures=0, cases=0;
     for(int i=0;i<15;i++)
     {
+        if(i==11) continue; /* case 11 was an unreadable operand: arguments are no longer read here */
+        cases++;
         fflush(0); int pid=fork(); if(!pid) {alarm(3);int rc=one(i);fflush(0);_exit(rc);}
         int status;waitpid(pid,&status,0);
         if(!WIFEXITED(status)||WEXITSTATUS(status)) {printf("FAIL program-arguments case %d status=%d\n",i,status);failures++;}
     }
-    printf("program-arguments host: %d of 15 failed\n",failures); return failures!=0;
+    printf("program-arguments host: %d of %d failed\n",failures,cases); return failures!=0;
 }

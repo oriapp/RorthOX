@@ -12,8 +12,8 @@
  *
  * The stand-ins for task.c follow its rules: task_validate_user_span() and task_copy_to_user()
  * need every byte in a writable page of the program, task_copy_path_from_user() copies up to the
- * NUL from readable pages and refuses a path with no NUL in its 260 bytes, task_get_stack_item()
- * reads the three operands (one can be made unreadable). Every call records:
+ * NUL from readable pages and refuses a path with no NUL in its 260 bytes. The three operands go
+ * to the handler as its arguments, as syscall_dispatch() passes them. Every call records:
  *   - whether the whole 280-byte output was checked as writable, before any directory walk
  *     (filesystem->readdir is wrapped to count walks);
  *   - whether any byte of the program's memory changed.
@@ -28,7 +28,7 @@
  *            when that record has a second LAST flag); a deleted record is skipped; a directory
  *            whose record has a size is listed with size 0
  *   paths    a file, missing names, bad syntax: their errors, no copy-out
- *   pointers bad output and path pointers and unreadable operands: -EINVARG, no walk, nothing
+ *   pointers bad output and path pointers: -EINVARG, no walk, nothing
  *            written; good pointers at the very edge of the program's memory work
  *   failures every allocation and every disk read failing in turn: an error, nothing written,
  *            nothing left allocated
@@ -69,7 +69,7 @@ int strcmp(const char *a, const char *b);
 static unsigned char umem[UPAGES * PAGE];
 static int page_access[UPAGES];   // 0 = not the program's, 1 = read-only, 2 = writable
 static uint32_t operands[3];
-static int bad_operand = -1, copy_out_fails;
+static int copy_out_fails;
 // Per call: walks of the directory, output checks (and whether one was for the whole output,
 // writable, before any walk), copy-outs.
 static int walks, validations, validated_whole_first, copies;
@@ -123,13 +123,6 @@ int process_open_file_policy(struct process *process, const char *path, int mode
 {
     abort();
     return -1;
-}
-
-int task_get_stack_item(struct task *task, int index, uint32_t *value)
-{
-    if (index == bad_operand || index < 0 || index > 2) return -EINVARG;
-    *value = operands[index];
-    return 0;
 }
 
 int task_copy_path_from_user(struct task *task, struct user_ptr from, char *out, uint32_t size)
@@ -214,7 +207,7 @@ static int call(uint32_t path, uint32_t cursor, uint32_t out)
     walks = validations = validated_whole_first = copies = 0;
     memcpy(before, umem, sizeof(umem));
     dirty_stack();
-    int res = (int)syscall_entry_readdir();
+    int res = (int)HOST_SYSCALL(readdir, operands[0], operands[1], operands[2]);
     changed = memcmp(before, umem, sizeof(umem)) != 0;
     return res;
 }
@@ -507,15 +500,6 @@ static void pointers_part(void)
         page_access[0] = 0;
         res = call(PATHS, k, OUT);
         REFUSED(res, -EINVARG, "path in a page that isn't the program's");
-        // Operands.
-        for (int i = 0; i < 3; i++)
-        {
-            user_reset();
-            bad_operand = i;
-            res = call(put(PATHS, "0:/"), k, OUT);
-            bad_operand = -1;
-            REFUSED(res, -EINVARG, i == 0 ? "path operand unreadable" : i == 1 ? "cursor operand unreadable" : "output operand unreadable");
-        }
     }
     // A copy-out that fails after a good walk: an error, nothing written.
     user_reset();
