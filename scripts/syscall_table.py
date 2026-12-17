@@ -2,20 +2,27 @@
 import re
 
 IDENT = r'[A-Za-z_][A-Za-z_0-9]*'
-SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char'}
+SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char', 'int64_t', 'uint64_t'}
 RESULT = {'void', 'int', 'uint32_t', 'void *'}
 POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
 SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
 ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
 # A profile is all, none or the name of a Kconfig bool option (without CONFIG_).
 OPTION = re.compile(r'[A-Z][A-Z0-9_]*')
-# The most arguments a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
+# The most argument words a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
 MAX_ARGS = 6
+# The bytes of one argument word (one register) on each architecture the generator knows.
+WORD_BYTES = {'i686': 4}
+# The scalars wider than a word on some architecture, with their bytes. On i686 each takes two
+# words, low then high (the order of Linux i386); every other argument takes one.
+WIDE = {'int64_t': 8, 'uint64_t': 8}
 
 # The values each scalar type can hold, for _In_range_.
 LIMITS = {
     'int': (-2**31, 2**31 - 1), 'int32_t': (-2**31, 2**31 - 1), 'char': (-128, 127),
     'unsigned int': (0, 2**32 - 1), 'uint32_t': (0, 2**32 - 1), 'size_t': (0, 2**32 - 1),
+    # The type table keeps range bounds as int64_t, so a uint64_t bound stops at INT64_MAX.
+    'int64_t': (-2**63, 2**63 - 1), 'uint64_t': (0, 2**63 - 1),
 }
 # Names a range bound may use instead of a number.
 CONSTANTS = {'INT32_MAX': 2**31 - 1, 'UINT32_MAX': 2**32 - 1}
@@ -116,7 +123,8 @@ def typed(params, notes, line):
                 fail(line, f'_In_range_ of {name} must satisfy {low} <= lo <= hi <= {high}')
             fact.update(lo=lo, hi=hi)
         if not pointer:
-            fact['kind'] = {'int': 'int', 'int32_t': 'int', 'char': 'char', 'size_t': 'size'}.get(kind, 'uint')
+            fact['kind'] = {'int': 'int', 'int32_t': 'int', 'char': 'char', 'size_t': 'size',
+                            'int64_t': 'int64', 'uint64_t': 'uint64'}.get(kind, 'uint')
             facts.append(fact)
             continue
         annotation, operand = directions[0]
@@ -151,7 +159,7 @@ def typed(params, notes, line):
     return facts
 
 
-def signature(text, line):
+def signature(text, line, arch):
     match = SIGNATURE.fullmatch(text)
     if not match:
         fail(line, 'invalid signature')
@@ -164,7 +172,7 @@ def signature(text, line):
     args = split_args(raw, line)
     params, notes = [], []
     if len(args) > MAX_ARGS:
-        fail(line, 'at most six arguments are supported')
+        fail(line, 'at most six argument words are supported')
     names = set()
     for arg in args:
         note, arg = annotations(' '.join(arg.split()), line)
@@ -186,15 +194,27 @@ def signature(text, line):
         if '__user' in type_name and '*' not in type_name:
             fail(line, '__user on a scalar argument')
         if type_name not in SCALAR and not POINTER.fullmatch(type_name):
-            fail(line, f'type {type_name} is not one 32-bit word')
+            fail(line, f'type {type_name} is not a supported argument type')
         params.append((type_name, name))
         notes.append(note)
-    return result, params, typed(params, notes, line)
+    facts = typed(params, notes, line)
+    # Where each argument travels: its first word and its bytes (whole words).
+    word_bytes, word = WORD_BYTES[arch], 0
+    for (kind, _), fact in zip(params, facts):
+        words = -(-WIDE.get(kind, word_bytes) // word_bytes)
+        fact.update(word=word, bytes=words * word_bytes)
+        word += words
+    if word > MAX_ARGS:
+        fail(line, 'at most six argument words are supported')
+    return result, params, facts
 
 
-def parse(table, options=None):
+def parse(table, options=None, arch='i686'):
     """The rows of table, sorted by number. With options (the Kconfig bool option names), a
-    profile that is not all, none or one of them is an error."""
+    profile that is not all, none or one of them is an error. arch sets the word size."""
+    if arch not in WORD_BYTES:
+        raise ValueError(f'unknown architecture {arch}: the syscall table knows ' +
+                         ', '.join(sorted(WORD_BYTES)))
     rows = []
     numbers, names, functions = set(), set(), set()
     description_allowed = False
@@ -233,9 +253,10 @@ def parse(table, options=None):
         if profile not in ('all', 'none') and (not OPTION.fullmatch(profile)
                                                or options is not None and profile not in options):
             fail(line, f'unknown profile {profile}')
-        result, params, facts = signature(sig, line)
+        result, params, facts = signature(sig, line, arch)
         rows.append(dict(nr=nr, name=name, line=line, profile=profile, function=function,
-                         result=result, params=params, types=facts, description=''))
+                         result=result, params=params, types=facts, description='',
+                         nwords=sum(fact['bytes'] for fact in facts) // WORD_BYTES[arch]))
         description_allowed = True
     if not rows:
         fail(1, 'empty table')

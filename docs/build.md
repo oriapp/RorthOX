@@ -77,6 +77,25 @@ for the tools that read or make calls; the file that wants the table defines
 lock keeps types only. The handlers check their arguments themselves; the
 annotations describe them. The table parser is `scripts/syscall_table.py`.
 
+An argument is one word, 32 bits on i686, except `int64_t` and `uint64_t`.
+The Makefile passes `--arch $(ARCH)` to the generator, which needs it; its
+word-size table says how many words each type takes, an architecture it doesn't
+know stops the build, and the kernel checks that the word size matches its own. On i686 a 64-bit argument takes two words, low then high, as on Linux
+i386: the user stub loads both stack words into the next two registers, and a
+call has at most six words, so three 64-bit arguments are the most. The kernel
+header gives each argument `SYSCALL_ARG_<call>_<i>(args)`, the value
+`SYSCALL_DEFINEn` passes to the handler (two words put together), and
+`SYSCALL_ARG_BYTES_<call>_<i>`; a handler that takes a 64-bit argument as a
+smaller type doesn't compile. A handler that narrows a 64-bit argument checks
+the whole value first: a check on the low word alone lets the high word
+through. `SYSCALL_NWORDS_<call>` counts words, so the panic line prints both
+halves. The tracer still shows argument `i` as word `i`, which is only right
+while no row has a 64-bit argument, so `trace.c` doesn't build while
+`SYSCALL_WIDE_ARGS` (such rows) isn't 0; the first such row must teach it the
+word offsets. On x86-64, once it is built, a word is 64 bits, so the same
+argument takes one register there and the six-word limit becomes six
+arguments.
+
 The lock does not cover struct layouts, constants, the calling
 convention or type widths on another architecture (including pointers and
 `size_t` on 64-bit). Keep `__user` in locked pointer types if annotations are

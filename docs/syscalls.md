@@ -1,6 +1,7 @@
 # Syscalls
 
-A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.
+A program calls `int 0x80` with the syscall number in `eax` and argument words 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.
+Every argument is one 32-bit word, except `int64_t` and `uint64_t`, which take two: the low half, then the high half (the order of Linux i386). The user function takes them from the stack in the same order, so a call has at most six words, and three 64-bit arguments leave no room for another. On x86-64 a word will be 64 bits and such an argument one register.
 A call that returns leaves the result in `eax`; every other general register comes back as it was.
 Unless a row says otherwise, a negative result is an error (see [the error codes](errors.md)).
 A call with the profile `all` exists in every build. Any other profile names a Kconfig option: the call exists only in builds that turn it on (`TEST_HOOKS`: the debug and test builds). A build without the call, and every build for a retired row (`none`), answers it with `-ENOSYS`, like a number outside the table.

@@ -18,9 +18,10 @@ const char *const syscall_names[SYSCALL_COUNT] = {
 #undef X
 };
 
-// How many argument words each syscall takes (0 for an empty slot), for gdb and the docs.
+// How many argument words each syscall takes (0 for an empty slot; a 64-bit argument is two), for
+// gdb, the docs and the panic line.
 const uint8_t syscall_nargs[SYSCALL_COUNT] = {
-#define X(nr, name) [nr] = SYSCALL_NARGS_##name,
+#define X(nr, name) [nr] = SYSCALL_NWORDS_##name,
     SYSCALL_LIST(X)
 #undef X
 };

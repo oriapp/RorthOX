@@ -94,7 +94,7 @@ include scripts/Makefile.prog
 # Each rule writes one file in $(BUILD)/config, one value per line.
 $(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl include/rorthox/abi.lock scripts/gen-syscalls.py scripts/syscall_table.py scripts/abi_lock.py config.mk Makefile $(BUILD)/config/auto.conf
 	@mkdir -p $(BUILD)/config
-	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config $(SYSCALL_OPTIONS)
+	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config --arch $(ARCH) $(SYSCALL_OPTIONS)
 	@touch $@
 
 $(BUILD)/config/errors.stamp: include/rorthox/errors.tbl include/rorthox/abi.lock scripts/gen-errors.py scripts/abi_lock.py
@@ -104,7 +104,7 @@ $(BUILD)/config/errors.stamp: include/rorthox/errors.tbl include/rorthox/abi.loc
 
 .PHONY: syscall-docs error-docs abi-lock
 syscall-docs: $(BUILD)/config/syscalls.stamp
-	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config $(SYSCALL_OPTIONS) --docs docs/syscalls.md
+	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --arch $(ARCH) $(SYSCALL_OPTIONS) --docs docs/syscalls.md
 
 # status.h and docs/errors.md are tracked: only this target writes them.
 error-docs: $(BUILD)/config/errors.stamp

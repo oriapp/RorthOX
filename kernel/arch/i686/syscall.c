@@ -1,6 +1,10 @@
 #include "isr80h/syscall.h"
 #include "idt/idt.h"
 
+// gen-syscalls.py --arch sets the word size of the table's layout; here it must be an i686 register,
+// 4 bytes (not sizeof(uintptr_t): the host checks build this file on a 64-bit host).
+_Static_assert(SYSCALL_WORD_BYTES == 4, "syscall: the table was laid out for another architecture");
+
 // The i686 syscall registers, the Linux i386 int 0x80 convention: the number in eax, arguments
 // 1-6 in ebx, ecx, edx, esi, edi, ebp, the result in eax. From ring 3, int n changes no general
 // register but esp: the CPU loads esp from the TSS and saves the user's ss:esp in the frame

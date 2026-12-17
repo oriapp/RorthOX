@@ -38,6 +38,10 @@
 
 _Static_assert(SYSCALL_TYPE_MAX_ARGS == SYSCALL_MAX_ARGS, "trace: the type table and the dispatcher differ in arguments");
 _Static_assert(BOOT_ARGS_STRACE_SIZE == PROCESS_TRACE_PROGRAM_SIZE, "trace: strace= and syscall 29 take the same names");
+// The tracer reads argument i (and a buffer's length argument) from word i, which holds only while
+// every argument is one word. Before the first 64-bit argument lands in syscalls.tbl, teach it the
+// word offsets (SYSCALL_ARG_WORD_<call>_<i>) and 64-bit values.
+_Static_assert(SYSCALL_WIDE_ARGS == 0, "trace: teach the tracer word offsets first");
 
 // One log line, built by appends that know its length. What doesn't fit is dropped; the text is
 // then longer than klog keeps, so klog cuts the line with "..." where it ends.

@@ -60,7 +60,7 @@ gen() {   # <table> [<lock>|--no-lock]: the generator as the Makefile runs it, i
     elif [ -n "${2:-}" ]; then options=(--lock "$2")
     fi
     rm -rf "$OUT/headers"
-    python3 scripts/gen-syscalls.py --table "$1" "${options[@]}" --out "$OUT/headers" \
+    python3 scripts/gen-syscalls.py --arch i686 --table "$1" "${options[@]}" --out "$OUT/headers" \
         --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/gen.log" 2>&1
 }
 accepted() { gen "$@" && [ -s "$OUT/headers/rorthox-syscalls.h" ]; }

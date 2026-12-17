@@ -6,10 +6,31 @@ import sys
 
 import abi_lock
 # abi_lock.py reads the table through this module's parse.
-from syscall_table import MAX_ARGS, OPTION, parse
+from syscall_table import MAX_ARGS, OPTION, WORD_BYTES, parse
 
 
-def kernel_header(rows, profiles):
+def arg_word(row, index, word_bytes):
+    """The C expression for argument index of row in struct syscall_args *args: one word as it
+    is, a wider argument from its words, low word first. Each word goes through uint32_t, so a
+    64-bit host build ignores bits above a word."""
+    # The uint32_t casts below take a word as 32 bits: a wider word needs them changed first.
+    assert word_bytes == 4, 'arg_word knows 4-byte words only'
+    fact = row['types'][index]
+    first, words = fact['word'], fact['bytes'] // word_bytes
+    if words == 1:
+        return f'((args)->arg[{first}])'
+    shift = 8 * word_bytes
+    return '(' + ' | '.join(f'(uint64_t)(uint32_t)(args)->arg[{first + i}]' + (f' << {shift * i}' if i else '')
+                            for i in range(words)) + ')'
+
+
+def c_int64(value):
+    """value as an int64_t constant. -2**63 can't be written as one literal: 9223372036854775808
+    doesn't fit in long long."""
+    return '(-9223372036854775807LL - 1)' if value == -2**63 else f'{value}LL'
+
+
+def kernel_header(rows, profiles, arch):
     """The kernel's view: the handler list, argument counts and prototypes."""
     # Rows with profile none have no handler: their slots stay empty.
     built = [row for row in rows if row['profile'] in profiles]
@@ -20,6 +41,10 @@ def kernel_header(rows, profiles):
         '#define RORTHOX_SYSCALL_KERNEL_H',
         '',
         f'#define SYSCALL_MAX_ARGS {MAX_ARGS}',
+        '// The bytes of one argument word on this architecture; a wider argument takes more words.',
+        f'#define SYSCALL_WORD_BYTES {WORD_BYTES[arch]}',
+        '// The rows with an argument wider than one word, in every profile; kernel/isr80h/trace.c needs 0.',
+        f"#define SYSCALL_WIDE_ARGS {sum(row['nwords'] != len(row['types']) for row in rows)}",
         'struct syscall_args;',
         '',
         '#define SYSCALL_LIST(X) \\',
@@ -33,6 +58,16 @@ def kernel_header(rows, profiles):
         lines += [
             '',
             f'#define SYSCALL_NARGS_{name} {len(params)}',
+            f"#define SYSCALL_NWORDS_{name} {row['nwords']}",
+        ]
+        # Argument i: its value in an entry's args, the bytes of its words and its first word.
+        for index, fact in enumerate(row['types']):
+            lines += [
+                f'#define SYSCALL_ARG_{name}_{index}(args) {arg_word(row, index, WORD_BYTES[arch])}',
+                f"#define SYSCALL_ARG_BYTES_{name}_{index} {fact['bytes']}",
+                f"#define SYSCALL_ARG_WORD_{name}_{index} {fact['word']}",
+            ]
+        lines += [
             f'intptr_t sys_{name}({args});',
             f'intptr_t syscall_entry_{name}(const struct syscall_args *args);',
         ]
@@ -85,6 +120,8 @@ def types_header(rows, profiles):
         '    SYSCALL_KIND_OBJ_OUT,   // one object the kernel writes',
         '    SYSCALL_KIND_OBJ_INOUT, // one object the kernel reads and writes',
         '    SYSCALL_KIND_ADDR,      // an address the kernel checks but never reads or writes through',
+        '    SYSCALL_KIND_INT64,     // a 64-bit scalar: two words on i686, low then high',
+        '    SYSCALL_KIND_UINT64,',
         '};',
         '',
         '// lo..hi are the only values the call accepts.',
@@ -107,7 +144,7 @@ def types_header(rows, profiles):
         'struct syscall_type',
         '{',
         '    uint8_t result; // SYSCALL_KIND_NONE: no handler in this build',
-        '    uint8_t nargs;',
+        '    uint8_t nargs;  // arguments, not words: a 64-bit argument is one entry of arg[]',
         '    struct syscall_arg_type arg[SYSCALL_TYPE_MAX_ARGS];',
         '};',
         '',
@@ -131,7 +168,7 @@ def types_header(rows, profiles):
             if fact['max'] is not None:
                 fields.append(f".max = {fact['max']}")
             if fact['lo'] is not None:
-                fields += [f".lo = {fact['lo']}LL", f".hi = {fact['hi']}LL"]
+                fields += [f".lo = {c_int64(fact['lo'])}", f".hi = {c_int64(fact['hi'])}"]
             lines.append(f"        {{ {', '.join(fields)} }},  // {fact['name']}")
         lines.append('    } },')
     lines += ['};', '#endif', '', '#endif']
@@ -156,7 +193,7 @@ def user_header(rows, profiles):
     return '\n'.join(lines + ['', '#endif', ''])
 
 
-# The registers that carry arguments 1-6 on i686 (kernel/arch/i686/syscall.c reads them).
+# The registers that carry argument words 1-6 on i686 (kernel/arch/i686/syscall.c reads them).
 ARG_REGISTERS = ('ebx', 'ecx', 'edx', 'esi', 'edi', 'ebp')
 # The ones of them a cdecl function must give back unchanged; ecx and edx are the caller's.
 SAVED_REGISTERS = ('ebx', 'esi', 'edi')
@@ -165,15 +202,17 @@ SAVED_REGISTERS = ('ebx', 'esi', 'edi')
 def user_asm(rows, profiles):
     """One stub per user function: arguments from the cdecl stack into the syscall registers.
 
-    ebp is the frame pointer until the last load, which reads argument 6 through it; the final
-    pop restores it. A stub without arguments is push ebp, mov ebp esp, mov eax, int, pop, ret.
+    Argument word i is the stack word at ebp + 8 + 4 * i: a 64-bit argument is two stack words,
+    low then high, and goes into two registers in that order. ebp is the frame pointer until the
+    last load, which reads word 6 through it; the final pop restores it. A stub without arguments
+    is push ebp, mov ebp esp, mov eax, int, pop, ret.
     """
     lines = ['; Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
              '%include "rorthox-config.inc"', '[BITS 32]', '', 'section .asm', '']
     for row in rows:
         if row['profile'] not in profiles or row['function'] == '-':
             continue
-        name, count = row['function'], len(row['params'])
+        name, count = row['function'], row['nwords']
         used = ARG_REGISTERS[:count]
         saved = [reg for reg in SAVED_REGISTERS if reg in used]
         lines += [f'global {name}:function', f'{name}:', '    push ebp', '    mov ebp, esp']
@@ -187,7 +226,8 @@ def user_asm(rows, profiles):
 
 def docs(rows):
     lines = ['# Syscalls', '',
-             'A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.',
+             'A program calls `int 0x80` with the syscall number in `eax` and argument words 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.',
+             'Every argument is one 32-bit word, except `int64_t` and `uint64_t`, which take two: the low half, then the high half (the order of Linux i386). The user function takes them from the stack in the same order, so a call has at most six words, and three 64-bit arguments leave no room for another. On x86-64 a word will be 64 bits and such an argument one register.',
              'A call that returns leaves the result in `eax`; every other general register comes back as it was.',
              'Unless a row says otherwise, a negative result is an error (see [the error codes](errors.md)).',
              'A call with the profile `all` exists in every build. Any other profile names a Kconfig option: the call exists only in builds that turn it on (`TEST_HOOKS`: the debug and test builds). A build without the call, and every build for a retired row (`none`), answers it with `-ENOSYS`, like a number outside the table.', '',
@@ -232,6 +272,7 @@ def main():
     parser.add_argument('--options', required=True,
                         help='every Kconfig bool option, comma-separated (a profile is all, none or one of them)')
     parser.add_argument('--enabled', default='', help='the options this build turns on, comma-separated')
+    parser.add_argument('--arch', required=True, help='the architecture, which sets the bytes of an argument word')
     parser.add_argument('--docs', type=pathlib.Path)
     lock_options = parser.add_mutually_exclusive_group()
     lock_options.add_argument('--lock', type=pathlib.Path, default=pathlib.Path('include/rorthox/abi.lock'))
@@ -246,7 +287,7 @@ def main():
     # The profiles whose rows this build has.
     profiles = {'all'} | set(enabled)
     try:
-        rows = parse(args.table, set(options))
+        rows = parse(args.table, set(options), args.arch)
         if not args.no_lock:
             abi_lock.check(rows, args.lock)
     except (OSError, ValueError) as error:
@@ -257,7 +298,7 @@ def main():
         lines = [f"{prefix} SYSCALL_{row['name'].upper()} {row['nr']}" for row in rows]
         lines.append(f'{prefix} SYSCALL_COUNT {len(rows)}')
         write_if_changed(args.out / f'rorthox-syscalls.{ext}', '\n'.join(lines) + '\n')
-    write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows, profiles))
+    write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows, profiles, args.arch))
     write_if_changed(args.out / 'rorthox-syscalls-user.h', user_header(rows, profiles))
     write_if_changed(args.out / 'rorthox-syscalls.asm', user_asm(rows, profiles))
     write_if_changed(args.out / 'rorthox-syscall-types.h', types_header(rows, profiles))

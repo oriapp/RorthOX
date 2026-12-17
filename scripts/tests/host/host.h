@@ -30,19 +30,36 @@ int close(int fd);
 #define WTERMSIG(s) ((s) & 0x7f)
 
 // Calls syscall_entry_<name>() the way syscall_dispatch() does, with up to six arguments in
-// struct syscall_args (isr80h/syscall.h). Every argument is stored as one 32-bit word, the width
-// of an i686 register, so -1 arrives as 0xffffffff here too.
-#define HOST_ARG(x) ((uintptr_t)(uint32_t)(x))
-#define HOST_ARGS_0() 0
-#define HOST_ARGS_1(a) HOST_ARG(a)
-#define HOST_ARGS_2(a, b) HOST_ARG(a), HOST_ARG(b)
-#define HOST_ARGS_3(a, b, c) HOST_ARGS_2(a, b), HOST_ARG(c)
-#define HOST_ARGS_4(a, b, c, d) HOST_ARGS_3(a, b, c), HOST_ARG(d)
-#define HOST_ARGS_5(a, b, c, d, e) HOST_ARGS_4(a, b, c, d), HOST_ARG(e)
-#define HOST_ARGS_6(a, b, c, d, e, f) HOST_ARGS_5(a, b, c, d, e), HOST_ARG(f)
-#define HOST_ARGS_PICK(_0, _1, _2, _3, _4, _5, _6, n, ...) HOST_ARGS_##n
-#define HOST_ARGS(...) HOST_ARGS_PICK(_, ##__VA_ARGS__, 6, 5, 4, 3, 2, 1, 0)(__VA_ARGS__)
+// struct syscall_args (isr80h/syscall.h). Each argument goes into the words its row gives it
+// (SYSCALL_ARG_WORD_/SYSCALL_ARG_BYTES_<name>_<i>), every word stored as 32 bits, the width of an
+// i686 register, so -1 arrives as 0xffffffff here too and a 64-bit value as its low word, then its
+// high word. Missing arguments are 0. The (uint32_t) store and the shift by a whole word assume
+// 4-byte words.
+#define HOST_PUT(a, name, i, x) \
+    do \
+    { \
+        _Static_assert(SYSCALL_WORD_BYTES == 4, "host.h: HOST_PUT knows 4-byte words only"); \
+        uint64_t host_value_ = (uint64_t)(x); \
+        for (int host_word_ = 0; host_word_ < SYSCALL_ARG_BYTES_##name##_##i / SYSCALL_WORD_BYTES; host_word_++) \
+        { \
+            (a).arg[SYSCALL_ARG_WORD_##name##_##i + host_word_] = (uint32_t)host_value_; \
+            host_value_ >>= 8 * SYSCALL_WORD_BYTES; \
+        } \
+    } while (0);
+#define HOST_PUTS_0(a, name)
+#define HOST_PUTS_1(a, name, x0) HOST_PUT(a, name, 0, x0)
+#define HOST_PUTS_2(a, name, x0, x1) HOST_PUTS_1(a, name, x0) HOST_PUT(a, name, 1, x1)
+#define HOST_PUTS_3(a, name, x0, x1, x2) HOST_PUTS_2(a, name, x0, x1) HOST_PUT(a, name, 2, x2)
+#define HOST_PUTS_4(a, name, x0, x1, x2, x3) HOST_PUTS_3(a, name, x0, x1, x2) HOST_PUT(a, name, 3, x3)
+#define HOST_PUTS_5(a, name, x0, x1, x2, x3, x4) HOST_PUTS_4(a, name, x0, x1, x2, x3) HOST_PUT(a, name, 4, x4)
+#define HOST_PUTS_6(a, name, x0, x1, x2, x3, x4, x5) \
+    HOST_PUTS_5(a, name, x0, x1, x2, x3, x4) HOST_PUT(a, name, 5, x5)
+#define HOST_PUTS_PICK(_0, _1, _2, _3, _4, _5, _6, n, ...) HOST_PUTS_##n
 #define HOST_SYSCALL(name, ...) \
-    syscall_entry_##name(&(const struct syscall_args){ .arg = { HOST_ARGS(__VA_ARGS__) } })
+    ({ \
+        struct syscall_args host_args_ = { 0 }; \
+        HOST_PUTS_PICK(_, ##__VA_ARGS__, 6, 5, 4, 3, 2, 1, 0)(host_args_, name, ##__VA_ARGS__) \
+        syscall_entry_##name(&host_args_); \
+    })
 
 #endif

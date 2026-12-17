@@ -12,7 +12,7 @@ mkdir -p "$OUT"
 export OPTIONS=$(awk '$1 ~ /^[0-9]+$/ && $3 != "all" && $3 != "none" { print $3 }' include/rorthox/syscalls.tbl | sort -u | paste -sd, -)
 
 run_gen() {
-    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/gen.log" 2>&1
+    python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/gen.log" 2>&1
 }
 valid() { run_gen; }
 refused() {
@@ -73,8 +73,8 @@ elif name == 'unmarked-pointer':
     rows[b] = rows[b].replace('const void __user *buffer', 'const void *buffer', 1)
 elif name == 'scalar-user':
     rows[b] = rows[b].replace('int fd', 'int __user fd', 1)
-elif name == 'uint64-argument':
-    rows[b] = rows[b].replace('int fd', 'uint64_t fd', 1)
+elif name == 'long-long-argument':
+    rows[b] = rows[b].replace('int fd', 'long long fd', 1)
 elif name == 'short-argument':
     rows[b] = rows[b].replace('int fd', 'short fd', 1)
 elif name == 'struct-argument':
@@ -144,25 +144,25 @@ check_that 'C and NASM emit each pinned number and the count' python3 "$OUT/orac
 cp "$OUT/headers/rorthox-syscalls.h" "$OUT/expected.h"
 cp "$OUT/headers/rorthox-syscalls.inc" "$OUT/expected.inc"
 mutate reorder
-check_that 'row order does not change the emitted numbers' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && cmp "$1/expected.h" "$1/headers/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/headers/rorthox-syscalls.inc"' _ "$OUT"
+check_that 'row order does not change the emitted numbers' bash -c 'python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && cmp "$1/expected.h" "$1/headers/rorthox-syscalls.h" && cmp "$1/expected.inc" "$1/headers/rorthox-syscalls.inc"' _ "$OUT"
 mutate swap-numbers
-check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && ! python3 "$1/oracle.py" "$1/headers" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
+check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && ! python3 "$1/oracle.py" "$1/headers" "$1/table.tbl" > "$1/oracle-refusal.log" 2>&1' _ "$OUT"
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
 # The next number after the last row of the table.
 next_number=$(awk '$1 ~ /^[0-9]+$/ { n = $1 } END { print n + 1 }' include/rorthox/syscalls.tbl)
 printf '%s  future_call  none - int (void)\n    appended entry\n' "$next_number" >> "$OUT/table.tbl"
-check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
+check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
 # Retired numbers remain in the ABI, but a retired user function must not be callable.
 printf '%s  retired  none rorthox_retired int (void)\n    retired entry\n' "$next_number" > "$OUT/retired-row"
 cat include/rorthox/syscalls.tbl "$OUT/retired-row" > "$OUT/table.tbl"
 check_that 'a retired row has no user declaration or stub' bash -c '
-    python3 scripts/gen-syscalls.py --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" &&
+    python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" &&
     ! grep -q rorthox_retired "$1/headers/rorthox-syscalls-user.h" &&
     ! grep -q rorthox_retired "$1/headers/rorthox-syscalls.asm"' _ "$OUT"
 check_release_stubs() {
-    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" --enabled "$OPTIONS" || return 1
+    python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" --enabled "$OPTIONS" || return 1
     sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/all-stubs.txt"
-    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" || return 1
+    python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" || return 1
     sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/release-stubs.txt"
     awk '$1 ~ /^[0-9]+$/ && $3 != "all" && $3 != "none" && $4 != "-" { print $4 }' "$OUT/table.tbl" | sort > "$OUT/test-stubs.txt"
     [ -s "$OUT/all-stubs.txt" ] && [ -s "$OUT/test-stubs.txt" ] &&
@@ -170,7 +170,7 @@ check_release_stubs() {
         diff -u "$OUT/release-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/test-stubs.txt")
 }
 check_that 'release profile omits exactly the stubs of option-gated syscalls' check_release_stubs
-for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile seven-arguments unmarked-pointer scalar-user uint64-argument short-argument struct-argument long-long-result duplicated-row; do
+for case_name in duplicate-number gap duplicate-name uppercase-name vector-name count-name indented-row stray-description duplicate-function unknown-profile seven-arguments unmarked-pointer scalar-user long-long-argument short-argument struct-argument long-long-result duplicated-row; do
     mutate "$case_name"
     check_that "invalid table refused: $case_name" refused
 done
@@ -185,7 +185,7 @@ printf '%s  probe_call  all - int (int fd, _Out_writes_bytes_(count) void __user
     "$probe_nr" >> "$OUT/probe.tbl"
 printf '%s  probe_six  all - int (int a, int b, unsigned int c, uint32_t d, size_t e, _Addr_ void __user *f)\n    test row\n' \
     "$((probe_nr + 1))" >> "$OUT/probe.tbl"
-python3 scripts/gen-syscalls.py --table "$OUT/probe.tbl" --no-lock --out "$OUT/kernel" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/kernel.log" 2>&1
+python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/probe.tbl" --no-lock --out "$OUT/kernel" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/kernel.log" 2>&1
 handler_compiles() {
     printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/handler.c"
     i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/kernel" -I build/config -I kernel \
@@ -210,7 +210,7 @@ stubs_assemble() {
         for ((i = 0; i < n; i++)); do args="${args:+$args, }int a$i"; done
         printf '%s  stub%s  all user_stub%s int (%s)\n' "$n" "$n" "$n" "${args:-void}" >> "$OUT/stubs.tbl"
     done
-    python3 scripts/gen-syscalls.py --table "$OUT/stubs.tbl" --no-lock --out "$OUT/stubs" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/stubs.log" 2>&1 &&
+    python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/stubs.tbl" --no-lock --out "$OUT/stubs" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/stubs.log" 2>&1 &&
         nasm -f elf32 -I "$OUT/stubs/" -I build/config/ "$OUT/stubs/rorthox-syscalls.asm" -o "$OUT/stubs/stubs.o" \
             >> "$OUT/stubs.log" 2>&1 &&
         [ "$(i686-elf-nm -g --defined-only "$OUT/stubs/stubs.o" | grep -c ' user_stub[0-6]$')" = 7 ]
@@ -230,7 +230,7 @@ check_user_symbols() {
     done < "$OUT/user-functions"
 }
 check_docs() {
-    python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl \
+    python3 scripts/gen-syscalls.py --arch i686 --table include/rorthox/syscalls.tbl \
         --out "$OUT/headers" --options "$OPTIONS" --enabled "$OPTIONS" --docs "$OUT/expected.md" &&
         cmp -s docs/syscalls.md "$OUT/expected.md"
 }
@@ -283,7 +283,7 @@ check_that 'a profile naming an option that --options lacks is refused' probe_re
 # --options lists the options a profile may name, --enabled the ones this build has on.
 options_refused() {
     rm -rf "$OUT/headers"
-    ! python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --no-lock --out "$OUT/headers" \
+    ! python3 scripts/gen-syscalls.py --arch i686 --table include/rorthox/syscalls.tbl --no-lock --out "$OUT/headers" \
         --options "$OPTIONS" --enabled "$1" > "$OUT/gen.log" 2>&1 && [ ! -e "$OUT/headers" ]
 }
 check_that 'an enabled option that is not in --options is refused' options_refused OTHER_OPTION
@@ -297,7 +297,7 @@ printf '%s  probe_buf  all - int (_In_reads_bytes_(n) const void __user *a, _Out
     "$((next_number + 1))" >> "$OUT/table.tbl"
 printf '%s  probe_obj  all - int (_In_ struct x __user *a, _Out_ struct y __user *b, _Inout_ struct z __user *c, _Addr_ void __user *d)\n    test row\n' \
     "$((next_number + 2))" >> "$OUT/table.tbl"
-printf '%s  probe_rng  all - int (_In_range_(-5, 7) int v, _In_range_(0x10, UINT32_MAX) unsigned int w)\n    test row\n' \
+printf '%s  probe_rng  all - int (_In_range_(-5, 7) int v, _In_range_(0x10, UINT32_MAX) unsigned int w, _In_range_(-9223372036854775808, 0) int64_t o)\n    test row\n' \
     "$((next_number + 3))" >> "$OUT/table.tbl"
 printf '%s  probe_hook  TEST_HOOKS - int (int x)\n    test row\n' "$((next_number + 4))" >> "$OUT/table.tbl"
 cat > "$OUT/facts.c" <<'C'
@@ -322,6 +322,7 @@ int main(void)
     s = &syscall_types[SYSCALL_PROBE_RNG];
     EXPECT(s->arg[0].kind == SYSCALL_KIND_INT && (s->arg[0].flags & SYSCALL_ARG_RANGE) && s->arg[0].lo == -5 && s->arg[0].hi == 7);
     EXPECT(s->arg[1].kind == SYSCALL_KIND_UINT && (s->arg[1].flags & SYSCALL_ARG_RANGE) && s->arg[1].lo == 16 && s->arg[1].hi == 4294967295LL);
+    EXPECT(s->arg[2].kind == SYSCALL_KIND_INT64 && (s->arg[2].flags & SYSCALL_ARG_RANGE) && s->arg[2].lo == INT64_MIN && s->arg[2].hi == 0);
 #ifdef HOOK_ON
     EXPECT(syscall_types[SYSCALL_PROBE_HOOK].result == SYSCALL_KIND_INT && syscall_types[SYSCALL_PROBE_HOOK].nargs == 1);
 #else
@@ -333,9 +334,9 @@ C
 type_facts() {   # <hook on|off>
     local enabled=() define=()
     if [ "$1" = on ]; then enabled=(--enabled TEST_HOOKS); define=(-DHOOK_ON); fi
-    python3 scripts/gen-syscalls.py --table "$OUT/table.tbl" --no-lock --out "$OUT/types" --options "$OPTIONS" \
+    python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/table.tbl" --no-lock --out "$OUT/types" --options "$OPTIONS" \
         ${enabled[@]+"${enabled[@]}"} > "$OUT/types.log" 2>&1 &&
-        "$HOST_CC" -std=gnu99 ${define[@]+"${define[@]}"} -I "$OUT/types" "$OUT/facts.c" -o "$OUT/facts" >> "$OUT/types.log" 2>&1 &&
+        "$HOST_CC" -std=gnu99 -Wall -Werror ${define[@]+"${define[@]}"} -I "$OUT/types" "$OUT/facts.c" -o "$OUT/facts" >> "$OUT/types.log" 2>&1 &&
         "$OUT/facts" >> "$OUT/types.log" 2>&1
 }
 check_that 'the types header has the facts of every annotation (hook row on)' type_facts on
@@ -351,7 +352,7 @@ check_that 'the kernel header has the string limits (a cut string one more, for 
 # Every handler that reads a string keeps its buffer as big as its row says (_Static_assert against
 # SYSCALL_STRMAX_<call>_<param>): with the real table all handler files compile, and with any one
 # string limit one smaller at least one of them doesn't.
-python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --no-lock --out "$OUT/limits-real" \
+python3 scripts/gen-syscalls.py --arch i686 --table include/rorthox/syscalls.tbl --no-lock --out "$OUT/limits-real" \
     --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/limits.log" 2>&1
 handlers_compile() {   # <headers>: every kernel/isr80h/*.c compiles against the headers in that directory
     local file
@@ -380,7 +381,7 @@ if found != 1:
     sys.exit('no single string %s in the table' % key)
 pathlib.Path(out).write_text(''.join(rows))
 PY
-        python3 scripts/gen-syscalls.py --table "$OUT/smaller.tbl" --no-lock --out "$OUT/limits-smaller" \
+        python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/smaller.tbl" --no-lock --out "$OUT/limits-smaller" \
             --options "$OPTIONS" --enabled "$OPTIONS" >> "$OUT/limits.log" 2>&1 &&
         grep -qx "#define SYSCALL_STRMAX_$1 $(($2 - 1))" "$OUT/limits-smaller/rorthox-syscall-kernel.h" &&
         ! handlers_compile "$OUT/limits-smaller"
@@ -390,4 +391,61 @@ for limit in "${string_limits[@]}"; do
     check_that "a smaller ${2#SYSCALL_STRMAX_} limit in the table stops a handler file compiling" \
         lowered_limit_refused "${2#SYSCALL_STRMAX_}" "$3"
 done
+
+# 64-bit arguments (int64_t, uint64_t) take two words on i686, low then high, and a call has at most
+# six words. The fixture rows seek64 and span64 belong to this test.
+cp include/rorthox/syscalls.tbl "$OUT/wide.tbl"
+printf '%s  seek64  all rorthox_seek64 int (int64_t off, int fd)\n    test row\n' "$next_number" >> "$OUT/wide.tbl"
+printf '%s  span64  all rorthox_span64 int (int fd, uint64_t from, uint64_t to)\n    test row\n' \
+    "$((next_number + 1))" >> "$OUT/wide.tbl"
+rm -rf "$OUT/wide"
+python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/wide.tbl" --no-lock --out "$OUT/wide" --options "$OPTIONS" \
+    --enabled "$OPTIONS" > "$OUT/wide.log" 2>&1 || true
+# The registers a user stub loads and the stack words it loads them from, read from the assembled stub.
+stub_loads() {   # <function> <expected "reg offset" pairs>
+    nasm -f elf32 -I "$OUT/wide/" -I build/config/ "$OUT/wide/rorthox-syscalls.asm" -o "$OUT/wide/stubs.o" \
+        >> "$OUT/wide.log" 2>&1 &&
+        i686-elf-objdump -D -M intel --disassemble="$1" "$OUT/wide/stubs.o" > "$OUT/wide/$1.dis" &&
+        [ "$(sed -n 's/.*mov \{1,\}\(e[a-z][a-z]\),DWORD PTR \[ebp+0x\([0-9a-f]*\)\].*/\1 \2/p' "$OUT/wide/$1.dis" | paste -sd' ' -)" = "$2" ]
+}
+check_that 'a stub loads a 64-bit argument from two stack words into two registers' \
+    stub_loads rorthox_seek64 'ebx 8 ecx c edx 10'
+check_that 'a stub loads the words after a 64-bit argument into the next registers' \
+    stub_loads rorthox_span64 'ebx 8 ecx c edx 10 esi 14 edi 18'
+check_that 'three 64-bit arguments (six words) are accepted' probe_accepted 'int64_t a, uint64_t b, int64_t c'
+check_that 'three 64-bit arguments and an int (seven words) are refused' probe_refused \
+    'int64_t a, int64_t b, int64_t c, int d'
+check_that 'a 64-bit argument in the sixth word only is refused' probe_refused \
+    'int a, int b, int c, int d, int e, int64_t f'
+arch_refused() {
+    rm -rf "$OUT/headers"
+    ! python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --no-lock --out "$OUT/headers" \
+        --options "$OPTIONS" "$@" > "$OUT/gen.log" 2>&1 && [ ! -e "$OUT/headers" ]
+}
+check_that 'an unknown architecture is refused' arch_refused --arch pdp11
+check_that 'a run without an architecture is refused' arch_refused
+wide_handler() {
+    printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/wide/handler.c"
+    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/wide" -I build/config -I kernel \
+        -c "$OUT/wide/handler.c" -o "$OUT/wide/handler.o" > "$OUT/wide/handler.log" 2>&1
+}
+wide_handler_refused() { ! wide_handler "$1"; }
+# The sys_seek64 prototype in the kernel header refuses it (conflicting types) before SYSCALL_ARG_FITS.
+check_that 'a handler that takes a 64-bit argument as int is refused' wide_handler_refused \
+    'SYSCALL_DEFINE2(seek64, int, off, int, fd) { return 0; }'
+host_check syscall-wide $HOST_UBSAN -I "$OUT/wide" -- scripts/tests/host/syscall-wide.c --
+host_cross_compiles() {
+    i686-elf-gcc -std=gnu99 -ffreestanding -fno-builtin -Wall -Werror -I "$OUT/wide" -I build/config -I kernel \
+        -I include -I scripts/tests/host -c scripts/tests/host/syscall-wide.c -o "$OUT/wide/syscall-wide.o" \
+        > "$OUT/wide/cross.log" 2>&1
+}
+check_that 'the 64-bit argument host check compiles with i686-elf-gcc' host_cross_compiles
+# The tracer reads argument i from word i: it must not build until it knows word offsets. It
+# compiles against build/config with the wide table's headers over it, so the headers agree.
+tracer_refused() {
+    rm -rf "$OUT/wide-config" && cp -r build/config "$OUT/wide-config" && cp "$OUT"/wide/*.h "$OUT/wide-config/" &&
+        ! i686-elf-gcc -std=gnu99 -ffreestanding -fno-builtin -mgeneral-regs-only -Wall -Werror -fsyntax-only \
+            -I "$OUT/wide-config" -I kernel -I include kernel/isr80h/trace.c > "$OUT/wide/trace.log" 2>&1
+}
+check_that 'the tracer does not build while a row has a 64-bit argument' tracer_refused
 tap_end syscall-table

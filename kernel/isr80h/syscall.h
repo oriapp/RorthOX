@@ -11,12 +11,13 @@
 // A syscall handler is written as
 //     SYSCALL_DEFINE2(file_open, struct user_ptr, path, int, mode) { ... }
 // which defines sys_file_open(path, mode) and syscall_entry_file_open(args), the function in the
-// dispatch table: it takes the arguments from args->arg[] (argument i is word i) and calls
+// dispatch table: it takes the arguments from args->arg[] (one word each, two for a 64-bit
+// argument; see SYSCALL_ARG_FITS) and calls
 // sys_file_open() with them. The argument count and types must match the table's row: the
 // prototypes scripts/gen-syscalls.py writes from the table make a difference a compile error.
 //
 // Where the words come from is the architecture's business, in kernel/arch/<arch>/syscall.c
-// (arch_syscall_args below). On i686 a program puts the number in eax and arguments 1-6 in ebx,
+// (arch_syscall_args below). On i686 a program puts the number in eax and argument words 1-6 in ebx,
 // ecx, edx, esi, edi, ebp, and gets the result in eax; every other general register comes back
 // as it was. The kernel never reads the user stack for an argument, so a bad esp can't make an
 // argument unreadable.
@@ -43,7 +44,7 @@ struct syscall_args
     uintptr_t nr;
     uintptr_t arg[SYSCALL_MAX_ARGS];
 };
-_Static_assert(SYSCALL_MAX_ARGS == 6, "struct syscall_args holds six arguments");
+_Static_assert(SYSCALL_MAX_ARGS == 6, "struct syscall_args holds six argument words");
 
 // A copy of the syscall the kernel is running, for the panic report: isr80h_dispatch (idt.c) fills
 // it, and nr is -1 wherever current_syscall is cleared. The report prints the words only while nr
@@ -64,12 +65,20 @@ void arch_syscall_args(const struct interrupt_frame *frame, struct syscall_args 
 // Puts value where the caller finds the result when it resumes from frame.
 void arch_syscall_set_return(struct interrupt_frame *frame, intptr_t value);
 
-// Every argument travels as one 32-bit word (4 bytes on i686; the host checks build 64-bit,
-// where size_t is 8 bytes but still gets its value from one word).
-#define SYSCALL_ARG_FITS(t) (sizeof(t) <= sizeof(uintptr_t))
+// Every argument fills whole words (scripts/gen-syscalls.py): one word, 4 bytes on i686, or two
+// for int64_t and uint64_t, low word first, the order of Linux i386. SYSCALL_ARG_<name>_<i>(args)
+// is argument i of the row as the entry passes it on. A one-word type may be narrower than its
+// word (char), and the 64-bit host checks keep a word in an 8-byte uintptr_t; a wider argument's
+// type must be exactly as big as its words, so a handler that takes it as a smaller type doesn't
+// compile. A handler that narrows a 64-bit argument checks the whole value first: a range check
+// on the low word alone lets the high word through.
+#define SYSCALL_ARG_FITS(t, name, i) \
+    (SYSCALL_ARG_BYTES_##name##_##i > SYSCALL_WORD_BYTES ? sizeof(t) == SYSCALL_ARG_BYTES_##name##_##i \
+                                                         : sizeof(t) <= sizeof(uintptr_t))
+#define SYSCALL_ARG(t, name, i) (t){ SYSCALL_ARG_##name##_##i(args) }
 #define SYSCALL_CHECK_NARGS(name, n) \
     _Static_assert(SYSCALL_NARGS_##name == (n), #name ": argument count differs from syscalls.tbl")
-#define SYSCALL_WORDS_MESSAGE(name) #name ": every argument must be one 32-bit word"
+#define SYSCALL_WORDS_MESSAGE(name) #name ": every argument must fill its words"
 
 // args is not used.
 #define SYSCALL_DEFINE0(name) \
@@ -82,63 +91,64 @@ void arch_syscall_set_return(struct interrupt_frame *frame, intptr_t value);
 
 #define SYSCALL_DEFINE1(name, t1, a1) \
     SYSCALL_CHECK_NARGS(name, 1); \
-    _Static_assert(SYSCALL_ARG_FITS(t1), SYSCALL_WORDS_MESSAGE(name)); \
+    _Static_assert(SYSCALL_ARG_FITS(t1, name, 0), SYSCALL_WORDS_MESSAGE(name)); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \
     { \
-        return sys_##name((t1){ args->arg[0] }); \
+        return sys_##name(SYSCALL_ARG(t1, name, 0)); \
     } \
     intptr_t sys_##name(t1 a1)
 
 #define SYSCALL_DEFINE2(name, t1, a1, t2, a2) \
     SYSCALL_CHECK_NARGS(name, 2); \
-    _Static_assert(SYSCALL_ARG_FITS(t1) && SYSCALL_ARG_FITS(t2), SYSCALL_WORDS_MESSAGE(name)); \
+    _Static_assert(SYSCALL_ARG_FITS(t1, name, 0) && SYSCALL_ARG_FITS(t2, name, 1), SYSCALL_WORDS_MESSAGE(name)); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \
     { \
-        return sys_##name((t1){ args->arg[0] }, (t2){ args->arg[1] }); \
+        return sys_##name(SYSCALL_ARG(t1, name, 0), SYSCALL_ARG(t2, name, 1)); \
     } \
     intptr_t sys_##name(t1 a1, t2 a2)
 
 #define SYSCALL_DEFINE3(name, t1, a1, t2, a2, t3, a3) \
     SYSCALL_CHECK_NARGS(name, 3); \
-    _Static_assert(SYSCALL_ARG_FITS(t1) && SYSCALL_ARG_FITS(t2) && SYSCALL_ARG_FITS(t3), \
-                   SYSCALL_WORDS_MESSAGE(name)); \
+    _Static_assert(SYSCALL_ARG_FITS(t1, name, 0) && SYSCALL_ARG_FITS(t2, name, 1) && \
+                   SYSCALL_ARG_FITS(t3, name, 2), SYSCALL_WORDS_MESSAGE(name)); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \
     { \
-        return sys_##name((t1){ args->arg[0] }, (t2){ args->arg[1] }, (t3){ args->arg[2] }); \
+        return sys_##name(SYSCALL_ARG(t1, name, 0), SYSCALL_ARG(t2, name, 1), SYSCALL_ARG(t3, name, 2)); \
     } \
     intptr_t sys_##name(t1 a1, t2 a2, t3 a3)
 
 #define SYSCALL_DEFINE4(name, t1, a1, t2, a2, t3, a3, t4, a4) \
     SYSCALL_CHECK_NARGS(name, 4); \
-    _Static_assert(SYSCALL_ARG_FITS(t1) && SYSCALL_ARG_FITS(t2) && SYSCALL_ARG_FITS(t3) && \
-                   SYSCALL_ARG_FITS(t4), SYSCALL_WORDS_MESSAGE(name)); \
+    _Static_assert(SYSCALL_ARG_FITS(t1, name, 0) && SYSCALL_ARG_FITS(t2, name, 1) && \
+                   SYSCALL_ARG_FITS(t3, name, 2) && SYSCALL_ARG_FITS(t4, name, 3), SYSCALL_WORDS_MESSAGE(name)); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \
     { \
-        return sys_##name((t1){ args->arg[0] }, (t2){ args->arg[1] }, (t3){ args->arg[2] }, \
-                          (t4){ args->arg[3] }); \
+        return sys_##name(SYSCALL_ARG(t1, name, 0), SYSCALL_ARG(t2, name, 1), SYSCALL_ARG(t3, name, 2), \
+                          SYSCALL_ARG(t4, name, 3)); \
     } \
     intptr_t sys_##name(t1 a1, t2 a2, t3 a3, t4 a4)
 
 #define SYSCALL_DEFINE5(name, t1, a1, t2, a2, t3, a3, t4, a4, t5, a5) \
     SYSCALL_CHECK_NARGS(name, 5); \
-    _Static_assert(SYSCALL_ARG_FITS(t1) && SYSCALL_ARG_FITS(t2) && SYSCALL_ARG_FITS(t3) && \
-                   SYSCALL_ARG_FITS(t4) && SYSCALL_ARG_FITS(t5), SYSCALL_WORDS_MESSAGE(name)); \
+    _Static_assert(SYSCALL_ARG_FITS(t1, name, 0) && SYSCALL_ARG_FITS(t2, name, 1) && \
+                   SYSCALL_ARG_FITS(t3, name, 2) && SYSCALL_ARG_FITS(t4, name, 3) && \
+                   SYSCALL_ARG_FITS(t5, name, 4), SYSCALL_WORDS_MESSAGE(name)); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \
     { \
-        return sys_##name((t1){ args->arg[0] }, (t2){ args->arg[1] }, (t3){ args->arg[2] }, \
-                          (t4){ args->arg[3] }, (t5){ args->arg[4] }); \
+        return sys_##name(SYSCALL_ARG(t1, name, 0), SYSCALL_ARG(t2, name, 1), SYSCALL_ARG(t3, name, 2), \
+                          SYSCALL_ARG(t4, name, 3), SYSCALL_ARG(t5, name, 4)); \
     } \
     intptr_t sys_##name(t1 a1, t2 a2, t3 a3, t4 a4, t5 a5)
 
 #define SYSCALL_DEFINE6(name, t1, a1, t2, a2, t3, a3, t4, a4, t5, a5, t6, a6) \
     SYSCALL_CHECK_NARGS(name, 6); \
-    _Static_assert(SYSCALL_ARG_FITS(t1) && SYSCALL_ARG_FITS(t2) && SYSCALL_ARG_FITS(t3) && \
-                   SYSCALL_ARG_FITS(t4) && SYSCALL_ARG_FITS(t5) && SYSCALL_ARG_FITS(t6), \
-                   SYSCALL_WORDS_MESSAGE(name)); \
+    _Static_assert(SYSCALL_ARG_FITS(t1, name, 0) && SYSCALL_ARG_FITS(t2, name, 1) && \
+                   SYSCALL_ARG_FITS(t3, name, 2) && SYSCALL_ARG_FITS(t4, name, 3) && \
+                   SYSCALL_ARG_FITS(t5, name, 4) && SYSCALL_ARG_FITS(t6, name, 5), SYSCALL_WORDS_MESSAGE(name)); \
     intptr_t syscall_entry_##name(const struct syscall_args *args) \
     { \
-        return sys_##name((t1){ args->arg[0] }, (t2){ args->arg[1] }, (t3){ args->arg[2] }, \
-                          (t4){ args->arg[3] }, (t5){ args->arg[4] }, (t6){ args->arg[5] }); \
+        return sys_##name(SYSCALL_ARG(t1, name, 0), SYSCALL_ARG(t2, name, 1), SYSCALL_ARG(t3, name, 2), \
+                          SYSCALL_ARG(t4, name, 3), SYSCALL_ARG(t5, name, 4), SYSCALL_ARG(t6, name, 5)); \
     } \
     intptr_t sys_##name(t1 a1, t2 a2, t3 a3, t4 a4, t5 a5, t6 a6)
 
