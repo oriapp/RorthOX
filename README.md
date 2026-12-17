@@ -106,8 +106,8 @@ The default path is my own boot sector:
 
 1. The BIOS loads the boot sector (`kernel/boot/boot.asm`) to 0x7C00.
 2. It loads a flat GDT, sets CR0.PE and far-jumps to 32-bit code.
-3. It reads the kernel area (sectors 1-199, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
-   and jumps there.
+3. It reads the kernel area (sectors 1-255, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
+   with one READ SECTORS command (its sector count register is 8 bits, and 0 would mean 256, so the loader asks for at most 255), and jumps there.
 4. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
 5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT, kernel heap, filesystems, disk, PIT, TSS and
@@ -151,7 +151,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x116B27 | kernel image (`kernel.bin`, 92,968 bytes; the disk reserves 101,888) |
+| 0x100000-0x116B27 | kernel image (`kernel.bin`, 92,968 bytes; the disk reserves 130,560) |
 | 0x117000-0x1363EB | kernel `.bss` |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
@@ -171,23 +171,23 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
 
 ### Disk image
 
-`bin/os.bin` has a boot sector, a kernel area padded to 200 sectors, then FAT16 metadata and data. Its exact
+`bin/os.bin` has a boot sector, a kernel area of 255 sectors (130,560 bytes), then FAT16 metadata and data. Its exact
 length is 16,879,616 bytes (32,968 sectors); the geometry comes from `config.mk`:
 
 | Sectors | What |
 |---|---|
 | 0 | boot sector with the BPB |
-| 1-199 | kernel area (`kernel.bin`; the build fails if it doesn't fit) |
-| 200–231 / 232–263 | FAT 1 and FAT 2 (32 sectors each) |
-| 264–295 | root directory (512 entries, including the volume label) |
-| 296–32967 | data (8,168 clusters of 2 KiB) |
+| 1-255 | kernel area (`kernel.bin`; the build fails if it doesn't fit) |
+| 256–287 / 288–319 | FAT 1 and FAT 2 (32 sectors each) |
+| 320–351 | root directory (512 entries, including the volume label) |
+| 352–32967 | data (8,154 clusters of 2 KiB) |
 
 The build copies `shell.elf`, `blank.elf` and `dmesg.elf` into the root directory with mtools, so no root access is needed,
 and marks them read-only: opening them for writing or appending returns `-ERDONLY`. To replace one in an image,
 clear the flag first (`mattrib -i bin/os.bin -r ::shell.elf`).
 
 The root has 511 file slots after its volume-label entry; unlike subdirectories it cannot grow. Each file
-uses whole 2 KiB clusters (numbers 2–8,169). The BPB and image length agree; the kernel still checks the
+uses whole 2 KiB clusters (numbers 2–8,155). The BPB and image length agree; the kernel still checks the
 actual drive capacity through IDENTIFY before allocating clusters. On this default image, writing past the
 remaining 2 KiB clusters returns `-ENOSPC` (earlier images reached this limit in 64 KiB steps); the
 2 GiB - 1 `-EFBIG` limit is unchanged. Existing FAT16 images with the earlier

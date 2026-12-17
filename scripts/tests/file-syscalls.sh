@@ -39,6 +39,8 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-120}"
 export QEMU_TIMEOUT="${QEMU_TIMEOUT:-600}"
 . ./scripts/qemu-lib.sh
+# The legacy image is only the disk (legacy-fat-image.py says why): start bin/kernel.bin through Multiboot.
+Q_KERNEL=bin/kernel.bin
 . ./scripts/tests/lib/fsck-fat.sh
 
 PROGRAM=programs/filetest/build/filetest.elf

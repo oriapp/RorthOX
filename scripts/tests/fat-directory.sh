@@ -29,6 +29,8 @@ cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 . ./scripts/qemu-lib.sh
+# The legacy image is only the disk (legacy-fat-image.py says why): start bin/kernel.bin through Multiboot.
+Q_KERNEL=bin/kernel.bin
 
 PROGRAM=programs/disktest/build/disktest.elf
 BLANK_ELF=programs/blank/build/blank.elf

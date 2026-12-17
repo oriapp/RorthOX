@@ -9,11 +9,12 @@
 # DATA.BIN (70,000 pattern bytes and "tail\n", two clusters, read-only; its first cluster is a
 # hole left by a deleted file and its second comes after GAP.BIN, a cluster of 0xDB bytes, so
 # reading the clusters in disk order instead of the chain gives wrong bytes), OLDFILE.TXT,
-# CHILD.TXT and SUB/NOTE.TXT. The kernel boots from that image and
-# loads the shell from it; "filetest.elf oldread" then reads every file through the 8.3 file
-# syscalls (open, read, seek, stat, close) and compares each byte with what was written; a WRITE
-# open of DATA.BIN must give -ERDONLY. The program reports on the debug log (TAP lines,
-# programs/stdlib/src/tap.h) and exits with status 0. The image must not change. bin/os.bin must not change.
+# CHILD.TXT and SUB/NOTE.TXT. The kernel of this build starts through QEMU's Multiboot loader with
+# that image as drive 0 and loads the shell from it; "filetest.elf oldread" then reads every file
+# through the 8.3 file syscalls (open, read, seek, stat, close) and compares each byte with what was
+# written; a WRITE open of DATA.BIN must give -ERDONLY. The program reports on the debug log (TAP
+# lines, programs/stdlib/src/tap.h) and exits with status 0. The image must not change. bin/os.bin
+# must not change.
 #
 # Env: BOOT_TIMEOUT=60   RUN_TIMEOUT=120
 
@@ -22,6 +23,8 @@ cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-120}"
 . ./scripts/qemu-lib.sh
+# The legacy image is only the disk (legacy-fat-image.py says why): start bin/kernel.bin through Multiboot.
+Q_KERNEL=bin/kernel.bin
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/old-image-read
 PROGRAM=programs/filetest/build/filetest.elf

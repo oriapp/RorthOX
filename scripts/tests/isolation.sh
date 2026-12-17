@@ -49,6 +49,8 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-20}"
 BOOTS="${ISOLATION_BOOTS:-kernel process foreign}"
 . ./scripts/qemu-lib.sh
+# The legacy image is only the disk (legacy-fat-image.py says why): start bin/kernel.bin through Multiboot.
+Q_KERNEL=bin/kernel.bin
 . ./scripts/tests/lib/fsck-fat.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/isolation

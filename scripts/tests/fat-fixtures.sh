@@ -4,7 +4,8 @@
 #
 # scripts/tests/lib/legacy-fat-image.py builds the old layout (64 KiB clusters, 64 root entries,
 # a 7,812,500-sector BPB on a 16 MiB data area) from bin/boot.bin and bin/kernel.bin:
-#   history   exactly the BPB and length of that layout, the boot code and kernel of this build,
+#   history   exactly the BPB and length of that layout, the boot code of this build, the kernel
+#             area (bin/kernel.bin when it fits in sectors 1-199, else 199 sectors of zeroes),
 #             equal FATs, shell.elf and blank.elf read-only and byte for byte; no root label, so
 #             fsck.fat gives the old label finding and exit 1 (pinned, not "clean")
 #   labelled  the same with a root label entry RORTHOX: fsck.fat finds nothing
@@ -15,8 +16,9 @@
 # copies that differ, a lost cluster, and a BPB with fewer sectors (another cluster count).
 # The helper must refuse: a missing fsck.fat, the exit-0 finding, a checker that exits nonzero,
 # writes to stderr or prints another version line around normal output, wrong pinned findings
-# or exit, and the other geometry. The builder must refuse a boot sector made for another
-# reserved area (it would load the legacy FATs as kernel), and a TERM while fsck.fat runs must
+# or exit, and the other geometry. The builder must take this build's boot sector whatever its
+# reserved area (the images are disks only), put a kernel of 199 sectors into the kernel area and
+# leave that area zero for a kernel one byte longer, and a TERM while fsck.fat runs must
 # remove the helper's copy and then run the caller's own trap. bin/os.bin must not change.
 
 set -euo pipefail
@@ -34,6 +36,10 @@ hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
 rm -rf "$OUT"
 mkdir -p "$OUT"
 CLUSTERS=61029
+LEGACY_AREA=$((199 * 512))   # the legacy kernel area, sectors 1-199
+KERNEL_BYTES=$(stat -c %s bin/kernel.bin)
+AREA_BYTES=$KERNEL_BYTES
+[ "$KERNEL_BYTES" -le "$LEGACY_AREA" ] || AREA_BYTES=$LEGACY_AREA
 
 echo "fat-fixtures: legacy images"
 $LEGACY history "$OUT/history.img" > "$OUT/history-geometry.txt"
@@ -41,7 +47,9 @@ $LEGACY labelled "$OUT/labelled.img" > "$OUT/labelled-geometry.txt"
 {
     cmp -s <(head -c 3 bin/boot.bin; tail -c +63 bin/boot.bin) <(head -c 3 "$OUT/history.img"; head -c 512 "$OUT/history.img" | tail -c +63) &&
         echo "boot code of bin/boot.bin"
-    cmp -s bin/kernel.bin <(tail -c +513 "$OUT/history.img" | head -c "$(stat -c %s bin/kernel.bin)") && echo "kernel of bin/kernel.bin"
+    area=bin/kernel.bin
+    if [ "$KERNEL_BYTES" -gt "$LEGACY_AREA" ]; then area="$OUT/zero-area.bin"; head -c "$AREA_BYTES" /dev/zero > "$area"; fi
+    cmp -s "$area" <(tail -c +513 "$OUT/history.img" | head -c "$AREA_BYTES") && echo "kernel area as the builder makes it"
     python3 - "$OUT/history.img" << 'EOF'
 import struct, sys
 d = open(sys.argv[1], 'rb').read(64)
@@ -59,9 +67,9 @@ EOF
 check "history: legacy BPB (128-sector clusters, 64 root entries, 7812500 sectors)" "$OUT/layout.txt" \
     "bpb=512,128,200,2,64,0,0xf8,256,32,64,0,7812500 label=RORTHOX    " line
 check "history: 61029 clusters on a 16 MiB data area"   "$OUT/history-geometry.txt" "clusters=$CLUSTERS" line
-check "history: boot sector + kernel + 16 MiB long"     "$OUT/history-geometry.txt" "image_bytes=$((512 + $(stat -c %s bin/kernel.bin) + 16777216))" line
+check "history: boot sector + kernel area + 16 MiB long" "$OUT/history-geometry.txt" "image_bytes=$((512 + AREA_BYTES + 16777216))" line
 check "history: boot code from bin/boot.bin"            "$OUT/layout.txt" "boot code of bin/boot.bin" line
-check "history: kernel from bin/kernel.bin"             "$OUT/layout.txt" "kernel of bin/kernel.bin" line
+check "history: kernel area from bin/kernel.bin"        "$OUT/layout.txt" "kernel area as the builder makes it" line
 check "history: shell.elf as built"                     "$OUT/layout.txt" "shell.elf as built" line
 check "history: blank.elf as built"                     "$OUT/layout.txt" "blank.elf as built" line
 check "history: shell.elf read-only"                    "$OUT/layout.txt" "shell.elf read-only" line
@@ -187,32 +195,34 @@ fsck_clean "the 7,800,000-sector copy is clean as a 60931-cluster volume" "$OUT/
 { $LEGACY check "$OUT/geometry.img" > /dev/null 2>&1 && echo accepted || echo refused; } > "$OUT/geometry-check.txt"
 check "legacy-fat-image.py check refuses the other BPB" "$OUT/geometry-check.txt" "refused" line
 
-echo "fat-fixtures: the builder refuses a boot sector made for another reserved area"
-# build() with bin/boot.bin as built, with ReservedSectors 208, and loading 207 kernel sectors.
-python3 -B - "$OUT/boot-build.img" > "$OUT/boot-check.txt" 2>&1 << 'EOF' || true
-import contextlib, importlib.util, io, struct, sys
+echo "fat-fixtures: the builder's kernel area"
+# build() with bin/boot.bin as built (this build's reserved area, not the legacy one) and a stand-in
+# kernel.bin with no zero byte: 199 sectors (it fits), then one byte more (the area stays zero).
+# build() runs check() on its image, which reads the same stand-in.
+python3 -B - "$OUT/area-build.img" > "$OUT/area-check.txt" 2>&1 << 'EOF' || true
+import contextlib, importlib.util, io, sys
 spec = importlib.util.spec_from_file_location('legacy', 'scripts/tests/lib/legacy-fat-image.py')
 legacy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(legacy)
 read = legacy.read
-boot = read('bin/boot.bin')
-n = boot.find(bytes([0xb8, 1, 0, 0, 0, 0xb9])) + 6
-for tag, at, value in (('as built', None, None), ('reserved=208', 14, struct.pack('<H', 208)),
-                       ('kernel=207', n, struct.pack('<I', 207))):
-    b = bytearray(boot)
-    if at is not None:
-        b[at:at + len(value)] = value
-    legacy.read = lambda path, b=bytes(b): b if path == 'bin/boot.bin' else read(path)
+area = 199 * 512
+for tag, size in (('fits', area), ('over', area + 1)):
+    kernel = bytes((i * 7) % 255 + 1 for i in range(size))
+    legacy.read = lambda path, k=kernel: k if path == 'bin/kernel.bin' else read(path)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             legacy.build('history', sys.argv[1])
-        print('boot %s accepted' % tag)
     except SystemExit:
-        print('boot %s refused' % tag)
+        print('kernel %s refused' % tag)
+        continue
+    image = open(sys.argv[1], 'rb').read()
+    want = kernel if size <= area else bytes(area)
+    print('kernel %s: area %s, %d bytes' % (tag, 'right' if image[512:512 + area] == want else 'wrong', len(image)))
 EOF
-check "builder takes this build's boot sector"          "$OUT/boot-check.txt" "boot as built accepted" line
-check "builder refuses 208 reserved sectors"           "$OUT/boot-check.txt" "boot reserved=208 refused" line
-check "builder refuses a boot sector loading 207 sectors" "$OUT/boot-check.txt" "boot kernel=207 refused" line
+check "builder: this build's boot sector, a 199-sector kernel in the area" "$OUT/area-check.txt" \
+    "kernel fits: area right, $((512 + LEGACY_AREA + 16777216)) bytes" line
+check "builder: a kernel one byte longer leaves the area zero"            "$OUT/area-check.txt" \
+    "kernel over: area right, $((512 + LEGACY_AREA + 16777216)) bytes" line
 
 echo "fat-fixtures: the fsck copy is removed on TERM, and the caller's traps stay"
 # term-driver.sh sets its own TERM trap, makes one normal check (its traps must be the same

@@ -2,8 +2,9 @@
 #   sector 0                       boot sector with the BPB
 #   sectors 1 .. RESERVED - 1      kernel.bin (KERNEL_SECTORS)
 #   RESERVED ..                    FAT 1, FAT 2 (SECTORS_PER_FAT each), root directory, data
-# The kernel size guard prevents truncation by the bootloader.
-RESERVED_SECTORS = 200
+# The kernel size guard prevents truncation by the bootloader. The boot sector reads the kernel
+# with one ATA READ SECTORS of KERNEL_SECTORS (at most 255), so RESERVED_SECTORS is at most 256.
+RESERVED_SECTORS = 256
 SECTORS_PER_FAT = 32
 SECTORS_PER_CLUSTER = 4
 ROOT_DIR_ENTRIES = 512
