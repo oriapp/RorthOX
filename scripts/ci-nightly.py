@@ -41,7 +41,24 @@ def main(args):
     if parity.stderr:
         print(escape(parity.stderr), file=sys.stderr)
     bad = parity.returncode != 0
-    lines = ['## Nightly flake hunt', '', 'Three serial TCG runs, one host CPU; no retries.', '']
+    optimized = {}
+    for number in range(1, 5):
+        source = axis / f'axis-o2-{number}' / 'results.json'
+        try:
+            shard = load(source, 'tcg')
+            if set(shard) & set(optimized):
+                raise Invalid('duplicate optimized test')
+            optimized.update(shard)
+        except (Invalid, OSError, UnicodeError, ValueError) as error:
+            bad = True
+            print('::error::' + escape(f'Nightly o2 shard {number}: {error}'))
+    if set(optimized) != set(expected) or any(result not in ('passed', 'skipped') for result, _ in optimized.values()):
+        bad = True
+        print('::error::' + escape('Nightly o2: missing tests or failed results'))
+    lines = ['## Nightly optimized test build', '',
+             f'O2: {sum(result == "passed" for result, _ in optimized.values())} passed, '
+             f'{sum(result == "skipped" for result, _ in optimized.values())} skipped '
+             f'of {len(expected)} expected.', '', '## Nightly flake hunt', '', 'Three serial TCG runs, one host CPU; no retries.', '']
     counts = dict.fromkeys(expected, 0)
     for number in range(1, 4):
         run = flake / f'iteration-{number}'

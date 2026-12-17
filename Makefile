@@ -9,8 +9,9 @@ endif
 include kernel/arch/$(ARCH)/Makefile
 
 # Profile selection and derived paths must not be supplied as make overrides.
-$(foreach key,PROFILES PROFILE_INDEX SYSCALL_OPTIONS BUILD BIN PROGRAM_OUT,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
-$(foreach key,CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS CONFIG_KLOG_CONSOLE_LEVEL,$(if $(filter command line environment environment override,$(origin $(key))),$(error $(key) must be set by Kconfig, not on the command line or in the environment)))
+$(foreach key,PROFILES PROFILE_INDEX SYSCALL_OPTIONS BUILD BIN PROGRAM_OUT OPT_LEVEL,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
+# CONFIG_SITE is a standard tool environment variable, not a Kconfig symbol.
+$(foreach key,$(filter-out CONFIG_SITE CONFIG_SHELL,$(filter CONFIG_%,$(.VARIABLES))),$(if $(filter command line environment environment override,$(origin $(key))),$(error $(key) must be set by Kconfig, not on the command line or in the environment)))
 
 PROFILE ?= test
 ifneq ($(filter test smoke,$(MAKECMDGOALS)),)
@@ -51,7 +52,7 @@ savedefconfig:
 	@ARCH=$(ARCH) python3 scripts/kconfig.py savedefconfig --build $(BUILD) --profile $(PROFILE)
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
+GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_BOOT_STACK_SIZE KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
 $(foreach key,$(GEN_CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
 define read_kbuild
@@ -69,7 +70,8 @@ FILES = $(KBUILD_OBJECTS)
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 # The kernel and the programs share these two lists (scripts/Makefile.prog). docs/build.md#warnings
 # says why -Wno-unused-parameter stays.
-KBUILD_COMMON_CFLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -finline-functions -fno-builtin -nostdlib -nostartfiles -nodefaultlibs -O0 -Iinc -MMD -MP
+OPT_LEVEL := $(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE)),2,$(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_SIZE)),s,0))
+KBUILD_COMMON_CFLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -finline-functions -fno-builtin -fno-strict-aliasing -nostdlib -nostartfiles -nodefaultlibs -O$(OPT_LEVEL) -Iinc -MMD -MP
 KBUILD_WARN_CFLAGS = -Wall -Wextra -Werror -Wno-unused-parameter -Wshadow -Wstrict-prototypes -Wold-style-definition -Wmissing-prototypes -Wpointer-arith -Wundef -Wredundant-decls -Wformat=2
 FLAGS = $(KBUILD_COMMON_CFLAGS) -fno-omit-frame-pointer $(KBUILD_WARN_CFLAGS)
 KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -fdebug-prefix-map=$(abspath $(srctree))=. $(KCFLAGS)
@@ -130,6 +132,8 @@ $(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/s
 		'#define RORTHOX_KERNEL_TSS_STACK_TOP $(KERNEL_TSS_STACK_TOP)' \
 		'#define RORTHOX_KERNEL_TSS_STACK_SIZE $(KERNEL_TSS_STACK_SIZE)' \
 		'#define RORTHOX_KERNEL_BOOT_STACK_TOP $(KERNEL_BOOT_STACK_TOP)' \
+		'#define RORTHOX_KERNEL_BOOT_STACK_SIZE $(KERNEL_BOOT_STACK_SIZE)' \
+		'#define RORTHOX_OPT_LEVEL "$(OPT_LEVEL)"' \
 		'#define RORTHOX_KERNEL_LOAD_ADDRESS $(KERNEL_LOAD_ADDRESS)' \
 		'#define KERNEL_CODE_SELECTOR $(KERNEL_CODE_SELECTOR)' \
 		'#define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
@@ -169,6 +173,8 @@ $(GEN_CONFIG_INC): config.mk Makefile $(BUILD)/config/auto.conf $(BUILD)/config/
 		'%define SECTOR_SIZE $(SECTOR_SIZE)' \
 		'%define KERNEL_LOAD_ADDRESS $(KERNEL_LOAD_ADDRESS)' \
 		'%define KERNEL_BOOT_STACK_TOP $(KERNEL_BOOT_STACK_TOP)' \
+		'%define KERNEL_BOOT_STACK_SIZE $(KERNEL_BOOT_STACK_SIZE)' \
+		'%define RORTHOX_OPT_LEVEL "$(OPT_LEVEL)"' \
 		'%define KERNEL_CODE_SELECTOR $(KERNEL_CODE_SELECTOR)' \
 		'%define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
 		'%define USER_DATA_SELECTOR $(USER_DATA_SELECTOR)' \
@@ -186,6 +192,8 @@ $(GEN_CONFIG_LD): config.mk Makefile
 	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'KERNEL_LOAD_ADDRESS = $(KERNEL_LOAD_ADDRESS);' \
+		'KERNEL_BOOT_STACK_TOP = $(KERNEL_BOOT_STACK_TOP);' \
+		'KERNEL_BOOT_STACK_SIZE = $(KERNEL_BOOT_STACK_SIZE);' \
 		'PROGRAM_LOAD_ADDRESS = $(PROGRAM_LOAD_ADDRESS);' > $@.tmp
 	@mv $@.tmp $@
 
@@ -197,6 +205,7 @@ $(GEN_CONFIG_ENV): config.mk Makefile $(BUILD)/config/auto.conf
 		'QEMU_RAM_MIB=$(QEMU_RAM_MIB)' \
 		'DEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT)' \
 		'RORTHOX_PROFILE=$(PROFILE)' \
+		'RORTHOX_OPT_LEVEL=$(OPT_LEVEL)' \
 		'KLOG_CONSOLE_LEVEL=$(CONFIG_KLOG_CONSOLE_LEVEL)' \
 		$(foreach key,$(PROFILE_SWITCHES),'$(key)=$(if $(filter y,$($(key))),1,0)') \
 		'PROCESS_HEAP_LIMIT_BYTES=$(strip $(PROCESS_HEAP_LIMIT_BYTES))' \
@@ -222,7 +231,7 @@ ifneq ($(shell printf '%s\n' $(foreach key,$(NUMERIC_CONFIG_KEYS),'$(strip $($(k
 $(error numeric config.mk values must be hexadecimal (0x...) or decimal without leading zeros)
 endif
 
-ELF_ADDRESS_KEYS := PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE KERNEL_BOOT_STACK_TOP USER_STACK_TOP USER_STACK_SIZE
+ELF_ADDRESS_KEYS := PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE KERNEL_BOOT_STACK_TOP KERNEL_BOOT_STACK_SIZE USER_STACK_TOP USER_STACK_SIZE
 ifneq ($(shell for n in $(foreach key,$(ELF_ADDRESS_KEYS),$(strip $($(key)))); do \
 	[ $${#n} -le 10 ] || exit 1; \
 	[ $$((n)) -le 4294967295 ] && [ $$((n % 4096)) -eq 0 ] || exit 1; \
@@ -230,7 +239,9 @@ ifneq ($(shell for n in $(foreach key,$(ELF_ADDRESS_KEYS),$(strip $($(key)))); d
 $(error ELF window and stack boundaries must be page-aligned 32-bit values)
 endif
 
-ifneq ($(shell [ $$(( $(strip $(KERNEL_TSS_STACK_SIZE)) )) -gt 0 ] && \
+ifneq ($(shell [ $$(( $(strip $(KERNEL_BOOT_STACK_SIZE)) )) -gt 0 ] && \
+	[ $$(( $(strip $(KERNEL_BOOT_STACK_SIZE)) )) -le $$(( $(strip $(KERNEL_BOOT_STACK_TOP)) )) ] && \
+	[ $$(( $(strip $(KERNEL_TSS_STACK_SIZE)) )) -gt 0 ] && \
 	[ $$(( $(strip $(KERNEL_TSS_STACK_SIZE)) )) -le $$(( $(strip $(KERNEL_TSS_STACK_TOP)) )) ] && \
 	[ $$(( $(strip $(PROGRAM_LOAD_LIMIT)) )) -gt $$(( $(strip $(PROGRAM_LOAD_ADDRESS)) )) ] && \
 	[ $$(( $(strip $(PROGRAM_LOAD_LIMIT)) )) -le $$(( $(strip $(KERNEL_TSS_STACK_TOP)) - $(strip $(KERNEL_TSS_STACK_SIZE)) )) ] && \
@@ -358,7 +369,6 @@ all: $(BIN)/os.bin $(BIN)/kernel.debug $(BUILD)/compile_commands.json $(GEN_CONF
 $(BIN):
 	@mkdir -p $@
 $(FILES): | $(BIN)
-$(BIN)/kernel.bin: | $(BIN)
 # Keep the ATA disk image and GRUB ISO in sync; the raw build needs no GRUB tools.
 iso: all $(BIN)/rorthox.iso
 
@@ -411,14 +421,14 @@ quiet_cmd_as = AS      $(patsubst $(BUILD)/%,%,$@)
 $(BUILD)/%.asm.o: $(srctree)/kernel/%.asm FORCE
 	@mkdir -p $(dir $@)
 	$(call if_changed_dep,as)
-cmd_kernel = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o; size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); if [ $$size -gt $$max ]; then echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; rm -f $@; exit 1; fi; echo "kernel.bin: $$size of $$max bytes"
-quiet_cmd_kernel = LD      $@
-$(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(GEN_CONFIG_LD) config.mk scripts/check-kernel-fpu.py FORCE
-	$(call if_changed,kernel)
-cmd_elf = $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,--oformat,elf32-i386 -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o && $(CROSS_COMPILE)objcopy -O binary $@ $@.bin && (cmp -s $@.bin $(BIN)/kernel.bin || { echo "error: $@ doesn't hold the bytes of $(BIN)/kernel.bin"; rm -f $@ $@.bin $(BIN)/kernel.bin; exit 1; }) && rm -f $@.bin
+cmd_elf = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -nostdlib $(BUILD)/kernelfull.o; python3 scripts/check-kernel-sections.py $@ || { rm -f $@; exit 1; }
 quiet_cmd_elf = LD      $@
-$(BUILD)/kernel.elf: $(BIN)/kernel.bin FORCE
+$(BUILD)/kernel.elf: $(FILES) ./kernel/linker.ld $(GEN_CONFIG_LD) config.mk scripts/check-kernel-fpu.py scripts/check-kernel-sections.py FORCE
 	$(call if_changed,elf)
+cmd_kernel = set -e; $(CROSS_COMPILE)objcopy -O binary $< $@.tmp; size=$$(wc -c < $@.tmp); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); if [ $$size -gt $$max ]; then echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; rm -f $@.tmp $@; exit 1; fi; mv $@.tmp $@; echo "kernel.bin: $$size of $$max bytes"
+quiet_cmd_kernel = OBJCOPY $@
+$(BIN)/kernel.bin: $(BUILD)/kernel.elf FORCE | $(BIN)
+	$(call if_changed,kernel)
 cmd_debug = $(CROSS_COMPILE)objcopy --only-keep-debug $< $@
 quiet_cmd_debug = OBJCOPY $@
 $(BIN)/kernel.debug: $(BUILD)/kernel.elf FORCE

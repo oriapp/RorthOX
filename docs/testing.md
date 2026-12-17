@@ -36,9 +36,13 @@ it works, else TCG, decided once before the first test). `QEMU_CPU` sets the CPU
 ## Nightly coverage and timings
 
 `.github/workflows/nightly.yml` runs at 02:37 UTC each day after it reaches `main`; it can also be started with
-**Actions → nightly → Run workflow** on a selected branch. A push to `features` triggers a rollout run only when the
-nightly workflow or one of its timing, parity or aggregate helpers changes. The workflow builds one verified production
-artifact and runs the full suite in four forced-TCG shards and four forced-KVM shards. An unavailable KVM device fails
+**Actions → nightly → Run workflow** on a selected branch. A push to `features` triggers a rollout run when the nightly workflow, its helpers, or the build,
+profile, kernel, and test files listed under its `push.paths` change. The workflow builds one verified production
+artifact and runs the full suite in four forced-TCG shards and four forced-KVM shards, plus four
+TCG shards built with `CC_OPTIMIZE_FOR_PERFORMANCE=y` in the test profile. The
+aggregate checks O2 results separately, outside TCG/KVM parity. The O2 run skips
+heap-snapshot code-shape tests (`heap-oom`, `print-oom` and their OOM variants):
+they depend on unoptimized instruction shapes, not kernel behaviour. An unavailable KVM device fails
 its axis instead of falling back to TCG. Separately, a flake hunt runs the full suite three times in order (`-j 1`)
 under TCG on one host CPU from the runner's allowed cpuset. Each iteration keeps its own report, including failures;
 the aggregate compares the TCG/KVM results and counts passes per test out of three. It reports failed iterations and

@@ -25,6 +25,9 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+. ./build/config/rorthox-config.env
+. ./scripts/tests/lib/heap-snapshot.sh
+require_unoptimized
 # The QEMU part runs on the 100 MiB process-budget profile (lib/pressure-profile.sh).
 . ./scripts/tests/lib/pressure-profile.sh
 pressure_profile print-oom.sh "$@"
@@ -32,7 +35,6 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/heap-snapshot.sh
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/print-oom
 PROGRAM=programs/printoom/build/printoom.elf

@@ -1,3 +1,25 @@
+choice
+    prompt "Compiler optimization level"
+    default CC_OPTIMIZE_NONE
+    help
+      Select the optimization level for kernel and user programs.
+
+config CC_OPTIMIZE_NONE
+    bool "No optimization (-O0)"
+    help
+      Preserve instruction shape for debugging and code-shape tests.
+
+config CC_OPTIMIZE_FOR_PERFORMANCE
+    bool "Optimize for performance (-O2)"
+    help
+      Build kernel and programs with optimizations for release.
+
+config CC_OPTIMIZE_FOR_SIZE
+    bool "Optimize for size (-Os)"
+    help
+      Prefer smaller kernel and program binaries.
+endchoice
+
 source "kernel/arch/$(ARCH)/Kconfig"
 source "kernel/klog/Kconfig"
 source "kernel/memory/heap/Kconfig"

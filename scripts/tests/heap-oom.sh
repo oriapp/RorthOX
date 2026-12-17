@@ -34,6 +34,11 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Skip before building the pressure-profile copy: it must inherit the source's
+# optimization choice, not silently test an unoptimized copy of an O2 build.
+. ./build/config/rorthox-config.env
+. ./scripts/tests/lib/heap-snapshot.sh
+require_unoptimized
 # The QEMU part runs on the 100 MiB process-budget profile (lib/pressure-profile.sh).
 . ./scripts/tests/lib/pressure-profile.sh
 pressure_profile heap-oom.sh "$@"
@@ -41,7 +46,6 @@ BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 RUN_TIMEOUT="${RUN_TIMEOUT:-60}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 . ./scripts/qemu-lib.sh
-. ./scripts/tests/lib/heap-snapshot.sh
 
 SUITE="${OOM_SUITE:-heap-oom}"
 # The name becomes a directory: keep it one plain path component.

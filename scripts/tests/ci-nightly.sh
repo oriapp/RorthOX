@@ -28,10 +28,10 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
             {'name': name, 'result': ('skipped' if accel == 'kvm' and name == 'scripts/tests/boot-segments.sh'
                                        else 'failed' if name == failed else 'passed'), 'duration': 1.0}
             for name in names]}))
-    for accel in ('tcg', 'kvm'):
+    for accel in ('tcg', 'kvm', 'o2'):
         for number in range(1, 5):
             names = expected[number - 1::4]
-            save(axis / f'axis-{accel}-{number}' / 'results.json', accel, names)
+            save(axis / f'axis-{accel}-{number}' / 'results.json', 'kvm' if accel == 'kvm' else 'tcg', names)
     for number in range(1, 4):
         folder = flake / f'iteration-{number}'
         save(folder / 'results.json', 'tcg', expected)
@@ -50,6 +50,13 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
         if row:
             assert row in summary.read_text(), (label, row)
     check('green', True, '| scripts/smoke.sh | 3/3 |')
+    o2 = axis / 'axis-o2-1/results.json'
+    save(o2, 'tcg', expected[0::4], expected[0])
+    check('optimized failure', False)
+    save(o2, 'tcg', expected[0::4])
+    o2.rename(o2.with_suffix('.saved'))
+    check('missing optimized shard', False)
+    o2.with_suffix('.saved').rename(o2)
     (flake / 'iteration-2/status.txt').write_text('1\n')
     check('exit', False, '| scripts/smoke.sh | 3/3 |')
     (flake / 'iteration-2/status.txt').write_text('0\n')

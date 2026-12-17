@@ -94,6 +94,11 @@ release_is_closed() {
         make -s -C "$CFG" PROFILE=release out/release/build/config/rorthox-config.h > "$CFG/release.log" 2>&1
 }
 check_that "release ignores local test hooks and environment headers" release_is_closed
+make -s -C "$CFG" PROFILE=release out/release/build/config/rorthox-config.env > "$CFG/release-env.log" 2>&1
+check_that "release exports -O2 to programs and kernel" \
+    grep -qx 'RORTHOX_OPT_LEVEL=2' "$CFG/out/release/build/config/rorthox-config.env"
+check_that "release selects the performance compiler choice" \
+    grep -qx 'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y' "$CFG/out/release/build/.config"
 
 config_set
 cp -a kernel "$CFG/kernel-copy"

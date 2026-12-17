@@ -6,7 +6,7 @@ SECTIONS
     . = PROGRAM_LOAD_ADDRESS; /* User Programs (Program virtual address) */
     .text : ALIGN(4096) /* Aligned to 4096 bytes */
     {
-        *(.text)
+        *(.text .text.*)
     }
 
     .asm : ALIGN(4096) /* Aligned to 4096 bytes */
@@ -16,17 +16,17 @@ SECTIONS
 
     .rodata : ALIGN(4096) /* Aligned to 4096 bytes */
     {
-        *(.rodata)
+        *(.rodata .rodata.*)
     }
 
     .data : ALIGN(4096) /* Aligned to 4096 bytes */
     {
-        *(.data)
+        *(.data .data.*)
     }
 
     .bss : ALIGN(4096) /* Aligned to 4096 bytes */
     {
         *(COMMON)
-        *(.bss)
+        *(.bss .bss.*)
     }
 }

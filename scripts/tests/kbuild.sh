@@ -204,6 +204,44 @@ printf 'prog-y := probe\nprobe-y := probe.o\nprobe.o-src := $(srctree)/programs/
 if mk all; then record 'absolute program source'; fi
 check "a source prefixed with srctree builds in its own directory" "$RESULTS" 'absolute program source' line
 
+# Changing Kconfig's optimization choice must invalidate the C command stamps,
+# preserve assembly objects, and restore the original image on switching back.
+if mk all; then
+    snapshot opt_base
+    find "$TREE/programs" -name '*.o' -printf '%P %T@\n' | sort > "$OUT/opt-program-base"
+    cp "$TREE/bin/kernel.bin" "$OUT/opt-base.bin"
+    (cd "$TREE" && python3 scripts/kconfig.py setconfig CC_OPTIMIZE_FOR_PERFORMANCE=y --build build)
+    if mk all; then
+        snapshot opt_o2
+        find "$TREE/programs" -name '*.o' -printf '%P %T@\n' | sort > "$OUT/opt-program-o2"
+        python3 - "$OUT/opt_base" "$OUT/opt_o2" <<'PY' && record 'opt rebuild'
+from pathlib import Path
+import sys
+old = dict(line.split(' ', 1) for line in Path(sys.argv[1]).read_text().splitlines())
+new = dict(line.split(' ', 1) for line in Path(sys.argv[2]).read_text().splitlines())
+assert set(old) == set(new)
+assert all(old[k] != new[k] for k in old if not k.endswith('.asm.o'))
+PY
+        python3 - "$OUT/opt-program-base" "$OUT/opt-program-o2" <<'PY' && record 'opt program rebuild'
+from pathlib import Path
+import sys
+old = dict(line.split(' ', 1) for line in Path(sys.argv[1]).read_text().splitlines())
+new = dict(line.split(' ', 1) for line in Path(sys.argv[2]).read_text().splitlines())
+assert old and set(old) == set(new)
+assert all(old[k] != new[k] for k in old if not k.endswith('.asm.o'))
+PY
+        if ! cmp -s "$TREE/bin/kernel.bin" "$OUT/opt-base.bin" &&
+            grep -qx 'RORTHOX_OPT_LEVEL=2' "$TREE/build/config/rorthox-config.env"; then record 'opt changed'; fi
+    fi
+    (cd "$TREE" && python3 scripts/kconfig.py setconfig CC_OPTIMIZE_NONE=y --build build)
+    if mk all && cmp -s "$TREE/bin/kernel.bin" "$OUT/opt-base.bin" &&
+        grep -qx 'RORTHOX_OPT_LEVEL=0' "$TREE/build/config/rorthox-config.env"; then record 'opt restored'; fi
+fi
+check "switching to -O2 rebuilds C objects" "$RESULTS" 'opt rebuild' line
+check "switching to -O2 rebuilds program C objects" "$RESULTS" 'opt program rebuild' line
+check "switching to -O2 changes the image and exported level" "$RESULTS" 'opt changed' line
+check "switching back restores unoptimized loaded kernel bytes" "$RESULTS" 'opt restored' line
+
 if mk clean; then
     preserved=1
     while IFS= read -r keep; do

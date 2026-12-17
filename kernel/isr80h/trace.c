@@ -162,9 +162,14 @@ static __attribute__((noinline)) void trace_put_string(struct trace_line *line, 
 // short buffer at the end of the process's memory isn't reported as bad.
 static __attribute__((noinline)) void trace_put_data(struct trace_line *line, struct task *task, uint32_t address, uint32_t size)
 {
+    if (size == 0)
+    {
+        trace_put(line, "\"\"");
+        return;
+    }
     char data[TRACE_DATA_BYTES];
     uint32_t count = size < sizeof(data) ? size : sizeof(data);
-    if (count && task_copy_from_user(task, data, user_ptr_from_word(address), count) < 0)
+    if (task_copy_from_user(task, data, user_ptr_from_word(address), count) < 0)
     {
         trace_put_bad(line, address);
         return;

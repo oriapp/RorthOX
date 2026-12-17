@@ -6,6 +6,9 @@
 the debug and release images. `make PROFILE=debug all` and `make PROFILE=release all`
 keep their images and objects separate in `out/debug/` and `out/release/`.
 `./qemu.sh` starts the debug image; `PROFILE=release ./qemu.sh` runs the release image.
+Debug and test use `-O0`; release uses `-O2`. For source-level debugging, use
+the debug profile: at `-O2`, inlining, tail calls and shrink-wrapped prologues
+can hide frames or move instructions away from their source lines.
 
 Debug and test images expose test-only syscalls 26 and 27 and diagnostic I/O ports
 0xE9 and 0xF4. Only release images are intended for real hardware. Release has no

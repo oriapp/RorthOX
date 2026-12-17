@@ -81,6 +81,10 @@ def main():
         kconf.load_config(str(config))
         name, value = args.argument.split("=", 1)
         symbol = kconf.syms.get(name.removeprefix("CONFIG_"))
+        if symbol is not None and value == "y" and symbol.choice is not None:
+            for other in symbol.choice.syms:
+                if other is not symbol:
+                    other.unset_value()
         if symbol is None or not symbol.set_value(value) or symbol.str_value != value:
             sys.exit(f"{name}: error: invalid option or value")
         validate(kconf)

@@ -14,6 +14,26 @@ on:
       - 'scripts/ci-nightly.py'
       - 'scripts/ci-parity.py'
       - 'scripts/tcg_only.py'
+      - 'Makefile'
+      - 'config.mk'
+      - 'scripts/Makefile.prog'
+      - 'scripts/kconfig.py'
+      - 'scripts/check-kernel-sections.py'
+      - 'kernel/linker.ld'
+      - 'kernel/Kconfig'
+      - 'kernel/kernel.c'
+      - 'configs/release_defconfig'
+      - 'kernel/isr80h/trace.c'
+      - 'scripts/tests/lib/heap-snapshot.sh'
+      - 'scripts/tests/lib/config-fixture.sh'
+      - 'scripts/tests/ci-nightly.sh'
+      - 'scripts/tests/config-values.sh'
+      - 'scripts/tests/fat-size.sh'
+      - 'scripts/tests/heap-oom.sh'
+      - 'scripts/tests/kbuild.sh'
+      - 'scripts/tests/kconfig.sh'
+      - 'scripts/tests/kernel-bss.sh'
+      - 'scripts/tests/print-oom.sh'
 
 permissions: {}
 concurrency:
@@ -128,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        accel: [tcg, kvm]
+        accel: [tcg, kvm, o2]
         shard: [1, 2, 3, 4]
     steps:
       # actions/checkout v6
@@ -174,7 +194,8 @@ jobs:
         env:
           MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
           SHARD: ${{ matrix.shard }}
-          RORTHOX_ACCEL: ${{ matrix.accel }}
+          AXIS: ${{ matrix.accel }}
+          RORTHOX_ACCEL: ${{ matrix.accel == 'o2' && 'tcg' || matrix.accel }}
           RORTHOX_REQUIRE_ISO: '1'
           RORTHOX_REQUIRE_GDB: '1'
           RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
@@ -182,7 +203,12 @@ jobs:
           mkdir -p build/ci
           cp "$RUNNER_TEMP/production/production.tar.gz" build/ci/production.tar.gz
           ./ci/run.sh python3 -B scripts/ci-artifact.py extract build/ci/production.tar.gz "$MANIFEST_SHA256"
-          ./ci/run.sh ./scripts/run-tests.sh --shard "$SHARD/4" -j 2 --results "build/tests/runs/nightly-$RORTHOX_ACCEL-$SHARD"
+          if [ "$AXIS" = o2 ]; then
+            ./ci/run.sh make build/config/auto.conf
+            ./ci/run.sh python3 scripts/kconfig.py setconfig CC_OPTIMIZE_FOR_PERFORMANCE=y --build build
+            ./ci/run.sh make all iso
+          fi
+          ./ci/run.sh ./scripts/run-tests.sh --shard "$SHARD/4" -j 2 --results "build/tests/runs/nightly-$AXIS-$SHARD"
       # actions/upload-artifact v6
       - name: Upload axis results
         if: always()

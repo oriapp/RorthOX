@@ -29,6 +29,8 @@ accept elf-hex            "#define ELF_FILE_LIMIT_BYTES 0x800000"   ELF_FILE_LIM
 accept budget-hex         "#define PROCESS_HEAP_LIMIT_BYTES 0x800000" PROCESS_HEAP_LIMIT_BYTES=0x800000
 same_as_build() {   # an unmodified copy writes the files the build wrote
     config_set || return 1
+    mkdir -p "$CFG/build"
+    if [ -f build/.config ]; then cp build/.config "$CFG/build/.config"; fi
     make -s -C "$CFG" build/config/rorthox-config.h build/config/rorthox-config.inc build/config/rorthox-config.env \
         > "$CFG/emit.log" 2>&1 || return 1
     local f
@@ -52,6 +54,9 @@ reject key-zero-padded      numeric KEY_UP=0400
 reject stack-over-boot      stack   USER_STACK_SIZE=0x200000
 reject stack-wrap           stack   USER_STACK_SIZE=0x10000000000004000
 reject stack-part-page      stack   USER_STACK_SIZE=0x4001
+reject boot-stack-zero      stack   KERNEL_BOOT_STACK_SIZE=0
+reject boot-stack-part-page stack   KERNEL_BOOT_STACK_SIZE=4097
+reject boot-stack-over-top  stack   KERNEL_BOOT_STACK_SIZE=0x201000
 for key in ELF_FILE_LIMIT_BYTES PROCESS_HEAP_LIMIT_BYTES; do
     reject "$key zero"            $key $key=0
     reject "$key part of a page"  $key $key=8193

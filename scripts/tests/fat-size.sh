@@ -55,7 +55,7 @@ max=$(( $(cfg KERNEL_SECTORS) * $(cfg SECTOR_SIZE) ))
 link() {
     printf 'section .text align=1\nsection .data align=1\ntimes %d db 0x5a\n' "$1" > "$G/pad.asm"
     nasm -f elf -o "$G/build/pad.o" "$G/pad.asm"
-    rm -f "$G/bin/kernel.bin"
+    if [ "$2" != over ]; then rm -f "$G/bin/kernel.bin"; fi
     if mk -C "$G" "${keep[@]}" ./bin/kernel.bin FILES="$files ./build/pad.o" > "$OUT/guard-$2.log" 2>&1; then echo 0; else echo 1; fi
 }
 size_of() { if [ -f "$1" ]; then wc -c < "$1"; else echo none; fi; }
@@ -74,6 +74,52 @@ fi
 check "guard: the copied objects link to kernel.bin's bytes"     "$RESULTS" "relink same bytes" line
 check "guard: a kernel.bin of exactly the limit is accepted"     "$RESULTS" "limit accepted" line
 check "guard: one byte more is refused, no kernel.bin left"      "$RESULTS" "limit + 1 refused" line
+
+# An allocated orphan would otherwise extend objcopy's binary into unmapped or .bss space.
+printf 'section .text align=1\nsection .rogue progbits alloc align=1\ndb 0x5a\n' > "$G/orphan.asm"
+nasm -f elf32 -o "$G/build/orphan.o" "$G/orphan.asm"
+rm -f "$G/bin/kernel.bin" "$G/build/kernel.elf"
+if ! mk -C "$G" "${keep[@]}" ./bin/kernel.bin FILES="$files ./build/orphan.o" > "$OUT/orphan.log" 2>&1 &&
+    grep -Eq 'unscanned allocated section|unexpected allocated kernel sections' "$OUT/orphan.log" &&
+    [ ! -f "$G/bin/kernel.bin" ]; then
+    record 'orphan refused'
+fi
+# Directly link the same fixture without the prelink FPU section scanner, to
+# exercise the final ELF guard rather than relying on an earlier refusal.
+if (cd "$G" && i686-elf-ld -g -relocatable $files ./build/orphan.o -o build/orphan-full.o &&
+    i686-elf-gcc -Wl,-L,build/config -T kernel/linker.ld -ffreestanding -nostdlib \
+        build/orphan-full.o -o build/orphan.elf) > "$OUT/orphan-elf.log" 2>&1 &&
+    ! python3 scripts/check-kernel-sections.py "$G/build/orphan.elf" > "$OUT/orphan-check.log" 2>&1; then
+    record 'orphan ELF refused'
+fi
+check "guard: allocated orphan is rejected by the ELF check" "$RESULTS" 'orphan ELF refused' line
+check "guard: an allocated orphan cannot enter the flat kernel" "$RESULTS" 'orphan refused' line
+
+# Executable orphan sections pass the prelink scan but fail the ELF section check.
+# Retrying the identical command must relink and fail, never objcopy the rejected ELF.
+printf 'section .init.text progbits alloc exec align=1\nret\n' > "$G/late-orphan.asm"
+nasm -f elf32 -o "$G/build/late-orphan.o" "$G/late-orphan.asm"
+rm -f "$G/bin/kernel.bin" "$G/build/kernel.elf"
+late_files="$files ./build/late-orphan.o"
+if ! mk -C "$G" "${keep[@]}" ./bin/kernel.bin FILES="$late_files" > "$OUT/late-orphan-first.log" 2>&1 &&
+    grep -q 'unexpected allocated kernel sections: .init.text' "$OUT/late-orphan-first.log" &&
+    [ ! -f "$G/build/kernel.elf" ] &&
+    ! mk -C "$G" "${keep[@]}" ./bin/kernel.bin FILES="$late_files" > "$OUT/late-orphan-second.log" 2>&1 &&
+    grep -q 'unexpected allocated kernel sections: .init.text' "$OUT/late-orphan-second.log" &&
+    [ ! -f "$G/build/kernel.elf" ] && [ ! -f "$G/bin/kernel.bin" ]; then
+    record 'rejected ELF stays rejected'
+fi
+check "guard: rejected ELF cannot be reused on the next make" "$RESULTS" 'rejected ELF stays rejected' line
+
+printf 'section .text align=1\nsection .bss align=1\nresb 1048576\n' > "$G/overlap.asm"
+nasm -f elf32 -o "$G/build/overlap.o" "$G/overlap.asm"
+rm -f "$G/bin/kernel.bin" "$G/build/kernel.elf"
+if ! mk -C "$G" "${keep[@]}" ./bin/kernel.bin FILES="$files ./build/overlap.o" > "$OUT/overlap.log" 2>&1 &&
+    grep -q '.bss overlaps the boot stack' "$OUT/overlap.log" &&
+    [ ! -f "$G/bin/kernel.bin" ]; then
+    record 'stack overlap refused'
+fi
+check "guard: .bss cannot overlap the boot stack" "$RESULTS" 'stack overlap refused' line
 
 echo "fat-size: the host checks of the FAT code with HOST_OPT=-Os"
 H="$OUT/optimized"

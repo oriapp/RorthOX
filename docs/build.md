@@ -221,13 +221,17 @@ assembly stubs.
 The build tracks full compiler and linker commands in adjacent `.cmd` files;
 changing an option rebuilds its affected outputs. C headers are tracked with
 `-MMD -MP`. `build/compile_commands.json` includes kernel and program C
-sources for the test profile.
+sources for the test profile. The kernel is linked once to `kernel.elf`; `objcopy`
+makes the flat `kernel.bin` from that ELF. The build rejects allocated ELF
+sections outside the mapped text, asm, rodata, data and bss sections and
+refuses an image larger than the boot sector can load. The linker also refuses
+`.bss` that overlaps the reserved boot stack.
 
 ## Kconfig profiles
 
 `config.mk` holds fixed shared values such as disk geometry, load addresses and the
 image's identity. Kconfig holds choices that vary by build profile: console
-outputs, kernel log level, heap checks and guest test hooks. The Kconfig files
+outputs, kernel log level, heap checks, optimization and guest test hooks. The Kconfig files
 are next to the code that owns each option. Each option has a type, prompt and
 `help` text. Use `depends on` to make an option unavailable when its prerequisite
 is off; use `select` only when enabling one option must enable another without
@@ -241,7 +245,13 @@ that profile's `.config`, the next build reloads the defconfig; otherwise the
 `test` and `debug` profiles retain local changes and fill in new defaults. The
 `release` profile always loads its committed defconfig: local edits cannot
 turn on guest test hooks in a release image. Save test and debug changes before
-updating their source defconfigs.
+updating their source defconfigs. Test and debug default to `-O0`; release
+uses `-O2` for both kernel and programs. Set
+`CC_OPTIMIZE_FOR_PERFORMANCE=y` or `CC_OPTIMIZE_FOR_SIZE=y` in menuconfig,
+or run `python3 scripts/kconfig.py setconfig CC_OPTIMIZE_FOR_PERFORMANCE=y --build build`
+for a local test build. Switching back to `CC_OPTIMIZE_NONE=y` rebuilds affected
+objects. `RORTHOX_OPT_LEVEL` in the generated config and boot log records the
+selection. FAT16 remains compiled with its per-object `-Os` override.
 
 Run `make menuconfig` to edit the test or debug profile's `.config`, or edit
 the file directly and run `make olddefconfig`. `make defconfig` resets the profile to its

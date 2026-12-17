@@ -31,6 +31,14 @@
 # Every wait is bounded; without a debugger the program fails its own acknowledgement checks.
 . ./scripts/tests/lib/kernel-symbols.sh
 
+# Breakpoint sites in heap_snapshot.py identify unoptimized instruction shapes.
+require_unoptimized() {
+    if [ "${RORTHOX_OPT_LEVEL:-}" != 0 ]; then
+        echo "heap snapshot requires an -O0 kernel (found -O${RORTHOX_OPT_LEVEL:-unknown}); skipping" >&2
+        exit 77
+    fi
+}
+
 heap_snapshot_setup() {
     local out="$1" table bytes block
     HEAP_SYMBOLS="$out/symbols.txt"
