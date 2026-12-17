@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/keyboard
+obj-y += keyboard.o
+obj-y += classic.o

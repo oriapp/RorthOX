@@ -1,4 +1,12 @@
+srctree := .
+.DEFAULT_GOAL := all
 include config.mk
+include scripts/Kbuild.include
+ARCH ?= i686
+ifneq ($(ARCH),i686)
+$(error unsupported ARCH $(ARCH))
+endif
+include kernel/arch/$(ARCH)/Makefile
 
 # Profile selection and derived paths must not be supplied as make overrides.
 $(foreach key,PROFILES PROFILE_INDEX SYSCALL_PROFILES BUILD BIN PROGRAM_OUT,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
@@ -18,7 +26,7 @@ endif
 BUILD := $(if $(filter test,$(PROFILE)),build,out/$(PROFILE)/build)
 BIN := $(if $(filter test,$(PROFILE)),bin,out/$(PROFILE)/bin)
 PROFILE_INDEX := $(if $(filter debug,$(PROFILE)),1,$(if $(filter test,$(PROFILE)),2,3))
-profile_value = $(word $(PROFILE_INDEX),$(strip $($(1))))
+profile_value = $(word $(PROFILE_INDEX),$(strip $(if $(filter $(1),$(PROFILE_SWITCHES)),$(or $(CONFIG_PROFILE_$(1)),$($(1))),$($(1)))))
 profile_bool = $(if $(filter y,$(call profile_value,$(1))),1,0)
 PROFILE_SWITCHES := CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS
 PROFILE_LEVEL := $(call profile_value,KLOG_CONSOLE_LEVEL)
@@ -30,12 +38,27 @@ $(foreach key,$(PROFILE_SWITCHES),$(if $(filter-out y n,$(call profile_value,$(k
 CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
 $(foreach key,$(CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
-FILES = $(BUILD)/kernel.asm.o $(BUILD)/kernel.o $(BUILD)/arch/sys.o $(BUILD)/arch/panic.o $(BUILD)/arch/pit.o $(BUILD)/arch/sys.asm.o $(BUILD)/arch/fpu.o $(BUILD)/arch/fpu.asm.o $(BUILD)/arch/syscall.o $(BUILD)/arch/tty.o $(BUILD)/arch/console.o $(BUILD)/arch/serial.o $(BUILD)/idt/idt.asm.o $(BUILD)/idt/idt.o $(BUILD)/memory/memory.o $(BUILD)/io/io.asm.o $(BUILD)/loader/formats/elfloader.o $(BUILD)/loader/formats/elf.o $(BUILD)/gdt/gdt.o $(BUILD)/gdt/gdt.asm.o $(BUILD)/memory/heap/heap.o $(BUILD)/memory/heap/kheap.o $(BUILD)/memory/paging/paging.o $(BUILD)/memory/paging/paging.asm.o $(BUILD)/isr80h/isr80h.o $(BUILD)/isr80h/heap.o $(BUILD)/isr80h/io.o $(BUILD)/isr80h/process.o $(BUILD)/isr80h/file.o $(BUILD)/isr80h/fs.o $(BUILD)/isr80h/misc.o $(BUILD)/isr80h/klog.o $(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(BUILD)/isr80h/debug.o) $(BUILD)/keyboard/keyboard.o $(BUILD)/keyboard/classic.o $(BUILD)/disk/disk.o $(BUILD)/disk/streamer.o $(BUILD)/task/process.o $(BUILD)/task/task.o $(BUILD)/task/task.asm.o $(BUILD)/task/tss.o $(BUILD)/task/tss.asm.o $(BUILD)/fs/pparser.o $(BUILD)/fs/file.o $(BUILD)/fs/fat/fat16.o $(BUILD)/fs/fat/vfat.o $(BUILD)/string/string.o $(BUILD)/klog/klog.o $(BUILD)/klog/protocol.o $(BUILD)/boot/args.o $(BUILD)/boot/cmdline.o
+# Preserve the three profile choices while exposing Linux-style y/n to Kbuild.
+$(foreach key,$(PROFILE_SWITCHES),$(eval CONFIG_PROFILE_$(key) := $($(key))))
+$(foreach key,$(PROFILE_SWITCHES),$(eval $(key) := $(call profile_value,$(key))))
+
+define read_kbuild
+$(eval obj-y :=)
+$(eval head-y :=)
+$(eval ccflags-y :=)
+$(eval include $(srctree)/kernel/$(1)Kbuild)
+$(eval KBUILD_OBJECTS += $(addprefix $(BUILD)/$(1),$(head-y) $(filter-out %/,$(obj-y))))
+$(foreach obj,$(head-y) $(filter-out %/,$(obj-y)),$(eval KBUILD_OBJ_FLAGS_$(BUILD)/$(1)$(obj) := $(ccflags-y))$(eval KBUILD_OBJ_CFLAGS_$(BUILD)/$(1)$(obj) := $(CFLAGS_$(obj))))
+$(foreach obj,$(head-y) $(filter-out %/,$(obj-y)),$(eval undefine CFLAGS_$(obj)))
+$(foreach sub,$(filter %/,$(obj-y)),$(call read_kbuild,$(1)$(sub)))
+endef
+$(call read_kbuild,)
+FILES = $(KBUILD_OBJECTS)
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
-# -MMD -MP: let the compiler record header dependencies (*.d) so editing a header rebuilds what uses it.
-FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fno-omit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
-# No compiler-emitted x87/MMX/SSE in supervisor code; the FPU context routines live in assembly.
-KERNEL_FLAGS = $(FLAGS) -mgeneral-regs-only -Wformat-security
+FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fno-omit-frame-pointer -finline-functions -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
+KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -Wformat-security $(KCFLAGS)
+# -Os can shrink-wrap fat16 frames, so backtraces may skip its direct caller.
+KBUILD_OBJ_CFLAGS_$(BUILD)/fs/fat/fat16.o += -Os
 
 # The boot sector occupies the first reserved sector.
 KERNEL_SECTORS := $(shell echo $$(($(RESERVED_SECTORS) - 1)))
@@ -303,15 +326,13 @@ $(error invalid KLOG_CONSOLE_LEVEL for $(PROFILE))
 endif
 
 $(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
-
-all: $(BIN)/os.bin $(BIN)/kernel.debug
-
-$(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string $(BUILD)/klog $(BUILD)/boot:
+# NASM -MD omits %include files, so retain a normal dependency for shared asm values.
+$(filter %.asm.o,$(FILES)): $(CONFIG_INC) $(BUILD)/config/syscalls.stamp
+all: $(BIN)/os.bin $(BIN)/kernel.debug $(BUILD)/compile_commands.json
+$(BIN):
 	@mkdir -p $@
-
-$(FILES) $(BIN)/boot.bin: | $(BIN) $(BUILD)/arch $(BUILD)/idt $(BUILD)/memory/heap $(BUILD)/memory/paging $(BUILD)/loader/formats $(BUILD)/gdt $(BUILD)/isr80h $(BUILD)/keyboard $(BUILD)/io $(BUILD)/disk $(BUILD)/task $(BUILD)/fs/fat $(BUILD)/string $(BUILD)/klog $(BUILD)/boot
+$(FILES): | $(BIN)
 $(BIN)/kernel.bin: | $(BIN)
-
 # Keep the ATA disk image and GRUB ISO in sync; the raw build needs no GRUB tools.
 iso: all $(BIN)/rorthox.iso
 
@@ -355,184 +376,38 @@ $(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha
 	mattrib -i $@ +r $(addprefix ::,$(notdir $(IMAGE_FILES)))
 	mdir -i $@ ::
 
-$(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(CONFIG_LD) config.mk scripts/check-kernel-fpu.py
-	python3 scripts/check-kernel-fpu.py $(FILES)
-	i686-elf-ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o
-	i686-elf-gcc $(KERNEL_FLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $(BIN)/kernel.bin -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o
-	@size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); \
-	if [ $$size -gt $$max ]; then \
-		echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; \
-		rm -f $@; exit 1; \
-	fi; echo "kernel.bin: $$size of $$max bytes"
-
-# The same link as an ELF file, for gdb and scripts/symbolize.sh. Its bytes must be kernel.bin's,
-# or the addresses in a panic report would name the wrong code.
-$(BUILD)/kernel.elf: $(BIN)/kernel.bin
-	i686-elf-gcc $(KERNEL_FLAGS) -Wl,--oformat,elf32-i386 -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o
-	i686-elf-objcopy -O binary $@ $@.bin
-	@cmp -s $@.bin $(BIN)/kernel.bin || { echo "error: $@ doesn't hold the bytes of $(BIN)/kernel.bin"; rm -f $@ $@.bin $(BIN)/kernel.bin; exit 1; }
-	rm -f $@.bin
-
-$(BIN)/kernel.debug: $(BUILD)/kernel.elf
-	i686-elf-objcopy --only-keep-debug $< $@
-
-$(BIN)/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC)
-	nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $(BIN)/boot.bin
-
-$(BUILD)/kernel.asm.o: ./kernel/kernel.asm $(CONFIG_INC)
-	nasm -f elf -g -I$(BUILD)/config/ ./kernel/kernel.asm -o $(BUILD)/kernel.asm.o
-
-$(BUILD)/kernel.o: ./kernel/kernel.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/kernel.c -o $(BUILD)/kernel.o
-
-$(BUILD)/arch/tty.o: ./kernel/arch/i686/tty.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/tty.c -o $(BUILD)/arch/tty.o
-
-$(BUILD)/arch/console.o: ./kernel/arch/i686/console.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/console.c -o $(BUILD)/arch/console.o
-
-$(BUILD)/arch/serial.o: ./kernel/arch/i686/serial.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/serial.c -o $(BUILD)/arch/serial.o
-
-$(BUILD)/arch/sys.o: ./kernel/arch/i686/sys.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/sys.c -o $(BUILD)/arch/sys.o
-
-$(BUILD)/arch/panic.o: ./kernel/arch/i686/panic.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/panic.c -o $(BUILD)/arch/panic.o
-
-$(BUILD)/arch/pit.o: ./kernel/arch/i686/pit.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/pit.c -o $(BUILD)/arch/pit.o
-
-$(BUILD)/arch/sys.asm.o: ./kernel/arch/i686/sys.asm
-	nasm -f elf -g ./kernel/arch/i686/sys.asm -o $(BUILD)/arch/sys.asm.o
-
-$(BUILD)/arch/fpu.o: ./kernel/arch/i686/fpu.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/fpu.c -o $(BUILD)/arch/fpu.o
-
-$(BUILD)/arch/fpu.asm.o: ./kernel/arch/i686/fpu.asm
-	nasm -f elf -g ./kernel/arch/i686/fpu.asm -o $(BUILD)/arch/fpu.asm.o
-
-$(BUILD)/arch/syscall.o: ./kernel/arch/i686/syscall.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/arch/i686/syscall.c -o $(BUILD)/arch/syscall.o
-
-$(BUILD)/idt/idt.asm.o: ./kernel/idt/idt.asm $(CONFIG_INC)
-	nasm -f elf -g -I$(BUILD)/config/ ./kernel/idt/idt.asm -o $(BUILD)/idt/idt.asm.o
-
-$(BUILD)/loader/formats/elf.o: ./kernel/loader/formats/elf.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/loader/formats $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/loader/formats/elf.c -o $(BUILD)/loader/formats/elf.o
-
-$(BUILD)/loader/formats/elfloader.o: ./kernel/loader/formats/elfloader.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/loader/formats $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/loader/formats/elfloader.c -o $(BUILD)/loader/formats/elfloader.o
-
-$(BUILD)/gdt/gdt.o: ./kernel/gdt/gdt.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/gdt $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/gdt/gdt.c -o $(BUILD)/gdt/gdt.o
-
-$(BUILD)/gdt/gdt.asm.o: ./kernel/gdt/gdt.asm
-	nasm -f elf -g ./kernel/gdt/gdt.asm -o $(BUILD)/gdt/gdt.asm.o
-
-$(BUILD)/isr80h/isr80h.o: ./kernel/isr80h/isr80h.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/isr80h.c -o $(BUILD)/isr80h/isr80h.o
-
-$(BUILD)/isr80h/heap.o: ./kernel/isr80h/heap.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/heap.c -o $(BUILD)/isr80h/heap.o
-
-$(BUILD)/isr80h/fs.o: ./kernel/isr80h/fs.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/fs.c -o $(BUILD)/isr80h/fs.o
-
-$(BUILD)/isr80h/debug.o: ./kernel/isr80h/debug.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c $< -o $@
-
-$(BUILD)/isr80h/misc.o: ./kernel/isr80h/misc.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/misc.c -o $(BUILD)/isr80h/misc.o
-
-$(BUILD)/isr80h/klog.o: ./kernel/isr80h/klog.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c $< -o $@
-
-$(BUILD)/isr80h/io.o: ./kernel/isr80h/io.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/io.c -o $(BUILD)/isr80h/io.o
-
-$(BUILD)/isr80h/file.o: ./kernel/isr80h/file.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/file.c -o $(BUILD)/isr80h/file.o
-
-$(BUILD)/isr80h/process.o: ./kernel/isr80h/process.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/isr80h $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/isr80h/process.c -o $(BUILD)/isr80h/process.o
-
-$(BUILD)/keyboard/keyboard.o: ./kernel/keyboard/keyboard.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/keyboard $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/keyboard/keyboard.c -o $(BUILD)/keyboard/keyboard.o
-
-$(BUILD)/keyboard/classic.o: ./kernel/keyboard/classic.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/keyboard $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/keyboard/classic.c -o $(BUILD)/keyboard/classic.o
-
-$(BUILD)/idt/idt.o: ./kernel/idt/idt.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/idt $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/idt/idt.c -o $(BUILD)/idt/idt.o
-
-$(BUILD)/memory/memory.o: ./kernel/memory/memory.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/memory.c -o $(BUILD)/memory/memory.o
-
-$(BUILD)/task/process.o: ./kernel/task/process.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/process.c -o $(BUILD)/task/process.o
-
-$(BUILD)/task/task.o: ./kernel/task/task.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/task.c -o $(BUILD)/task/task.o
-
-$(BUILD)/task/tss.o: ./kernel/task/tss.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/task $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/task/tss.c -o $(BUILD)/task/tss.o
-
-$(BUILD)/task/tss.asm.o: ./kernel/task/tss.asm
-	nasm -f elf -g ./kernel/task/tss.asm -o $(BUILD)/task/tss.asm.o
-
-$(BUILD)/task/task.asm.o: ./kernel/task/task.asm $(CONFIG_INC)
-	nasm -f elf -g -I$(BUILD)/config/ ./kernel/task/task.asm -o $(BUILD)/task/task.asm.o
-
-$(BUILD)/io/io.asm.o: ./kernel/io/io.asm
-	nasm -f elf -g ./kernel/io/io.asm -o $(BUILD)/io/io.asm.o
-
-$(BUILD)/memory/heap/heap.o: ./kernel/memory/heap/heap.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/heap $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/heap/heap.c -o $(BUILD)/memory/heap/heap.o
-
-$(BUILD)/memory/heap/kheap.o: ./kernel/memory/heap/kheap.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/kheap $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/heap/kheap.c -o $(BUILD)/memory/heap/kheap.o
-
-$(BUILD)/memory/paging/paging.o: ./kernel/memory/paging/paging.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/memory/paging $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/memory/paging/paging.c -o $(BUILD)/memory/paging/paging.o
-
-$(BUILD)/memory/paging/paging.asm.o: ./kernel/memory/paging/paging.asm
-	nasm -f elf -g ./kernel/memory/paging/paging.asm -o $(BUILD)/memory/paging/paging.asm.o
-
-$(BUILD)/disk/disk.o: ./kernel/disk/disk.c
-		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/disk.c -o $(BUILD)/disk/disk.o
-
-$(BUILD)/disk/streamer.o: ./kernel/disk/streamer.c
-		i686-elf-gcc $(INCLUDES) -I ./kernel/disk $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/disk/streamer.c -o $(BUILD)/disk/streamer.o
-
-# -Os lets GCC leave small functions without a frame and set one up only after a first branch
-# (shrink-wrapping), so a panic backtrace through fat16.c can miss a function's direct caller.
-$(BUILD)/fs/fat/fat16.o: ./kernel/fs/fat/fat16.c Makefile
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs -I ./kernel/fat $(KERNEL_FLAGS) -Os -std=gnu99 -c ./kernel/fs/fat/fat16.c -o $(BUILD)/fs/fat/fat16.o
-
-$(BUILD)/fs/fat/vfat.o: ./kernel/fs/fat/vfat.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/fat/vfat.c -o $(BUILD)/fs/fat/vfat.o
-
-$(BUILD)/fs/file.o: ./kernel/fs/file.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/file.c -o $(BUILD)/fs/file.o
-
-$(BUILD)/fs/pparser.o: ./kernel/fs/pparser.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/fs $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/fs/pparser.c -o $(BUILD)/fs/pparser.o
-
-$(BUILD)/string/string.o: ./kernel/string/string.c
-	i686-elf-gcc $(INCLUDES) -I ./kernel/string $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/string/string.c -o $(BUILD)/string/string.o
-
-$(BUILD)/klog/klog.o: ./kernel/klog/klog.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/klog/klog.c -o $(BUILD)/klog/klog.o
-
-$(BUILD)/klog/protocol.o: ./kernel/klog/protocol.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/klog/protocol.c -o $(BUILD)/klog/protocol.o
-
-$(BUILD)/boot/args.o: ./kernel/boot/args.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/boot/args.c -o $(BUILD)/boot/args.o
-
-$(BUILD)/boot/cmdline.o: ./kernel/boot/cmdline.c
-	i686-elf-gcc $(INCLUDES) $(KERNEL_FLAGS) -std=gnu99 -c ./kernel/boot/cmdline.c -o $(BUILD)/boot/cmdline.o
+cmd_cc = $(CROSS_COMPILE)gcc $(INCLUDES) $(KBUILD_OBJ_FLAGS_$@) $(KBUILD_CFLAGS) $(KBUILD_OBJ_CFLAGS_$@) -std=gnu99 -c $(srctree)/kernel/$*.c -o $@
+quiet_cmd_cc = CC      $(patsubst $(BUILD)/%,%,$@)
+$(BUILD)/%.o: $(srctree)/kernel/%.c FORCE | $(CONFIG_H)
+	@mkdir -p $(dir $@)
+	$(call if_changed_dep,cc)
+cmd_as = nasm $(ARCH_AFLAGS) -g -I$(BUILD)/config/ -MD $(@:.o=.d) -MP $(srctree)/kernel/$*.asm -o $@
+quiet_cmd_as = AS      $(patsubst $(BUILD)/%,%,$@)
+$(BUILD)/%.asm.o: $(srctree)/kernel/%.asm FORCE
+	@mkdir -p $(dir $@)
+	$(call if_changed_dep,as)
+cmd_kernel = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o; size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); if [ $$size -gt $$max ]; then echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; rm -f $@; exit 1; fi; echo "kernel.bin: $$size of $$max bytes"
+quiet_cmd_kernel = LD      $@
+$(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(CONFIG_LD) config.mk scripts/check-kernel-fpu.py FORCE
+	$(call if_changed,kernel)
+cmd_elf = $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,--oformat,elf32-i386 -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o && $(CROSS_COMPILE)objcopy -O binary $@ $@.bin && (cmp -s $@.bin $(BIN)/kernel.bin || { echo "error: $@ doesn't hold the bytes of $(BIN)/kernel.bin"; rm -f $@ $@.bin $(BIN)/kernel.bin; exit 1; }) && rm -f $@.bin
+quiet_cmd_elf = LD      $@
+$(BUILD)/kernel.elf: $(BIN)/kernel.bin FORCE
+	$(call if_changed,elf)
+cmd_debug = $(CROSS_COMPILE)objcopy --only-keep-debug $< $@
+quiet_cmd_debug = OBJCOPY $@
+$(BIN)/kernel.debug: $(BUILD)/kernel.elf FORCE
+	$(call if_changed,debug)
+cmd_boot = nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $@
+quiet_cmd_boot = AS      $@
+$(BIN)/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC) FORCE | $(BIN)
+	$(call if_changed,boot)
+$(BUILD)/compile_commands.json: $(FILES) scripts/gen-compile-commands.py FORCE
+	@python3 scripts/gen-compile-commands.py $@.tmp $(filter-out %.asm.o,$(FILES))
+	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
+.PHONY: help
+help:
+	@printf '%s\n' 'Targets: all iso test smoke clean help syscall-docs debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
 
 # Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf, klogtest.elf, profprobe.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
 user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
@@ -645,9 +520,11 @@ clean: user_programs_clean
 	rm -rf $(BIN)/boot.bin
 	rm -rf $(BIN)/kernel.bin $(BIN)/kernel.debug
 	rm -rf $(BIN)/os.bin $(BIN)/rorthox.iso $(BIN)/rorthox.iso.tmp $(BUILD)/iso
-	rm -rf ${FILES} $(FILES:.o=.d)
-	rm -rf $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests $(BUILD)/qemu.log
+	rm -rf $(FILES) $(FILES:.o=.d) $(BUILD)/arch/i686
+	@for dir in build bin; do if [ -d "$$dir" ]; then find "$$dir" -type f \( -name ".*.cmd" -o -name "*.d" \) -delete; fi; done
+	rm -rf $(BUILD)/compile_commands.json $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests $(BUILD)/qemu.log
 
 .PHONY: all iso user_programs user_programs_clean smoke test clean debug run replay-record replay debug-faults
 
 -include $(FILES:.o=.d)
+-include $(foreach target,$(FILES) $(BIN)/kernel.bin $(BIN)/boot.bin $(BUILD)/kernel.elf $(BIN)/kernel.debug,$(dir $(target)).$(notdir $(target)).cmd)

@@ -727,6 +727,7 @@ while publication is queued may replace an older pending publication job.
 
 ```
 kernel/            the kernel (boot sector, entry, drivers, memory, filesystems, loader, tasks, syscalls)
+kernel/**/Kbuild   ordered kernel objects and local compiler flags; see docs/build.md
 kernel/boot/grub.cfg.in   the GRUB menu for the ISO
 include/rorthox/   shared headers (file types, error codes) and the syscall table (syscalls.tbl)
 programs/stdlib/   user-space runtime and syscall wrappers

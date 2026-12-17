@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/fs
+obj-y += fat16.o
+obj-y += vfat.o

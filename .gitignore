@@ -12,6 +12,8 @@
 /build/smoke/
 /build/tests/
 /build/*.log
+/build/compile_commands.json
+**/.*.cmd
 
 # Meaty-skeleton / ISO leftovers
 /sysroot/

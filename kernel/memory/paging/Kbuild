@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/memory/paging
+obj-y += paging.o
+obj-y += paging.asm.o

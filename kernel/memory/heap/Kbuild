@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/memory/heap
+obj-y += heap.o
+obj-y += kheap.o

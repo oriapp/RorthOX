@@ -11,16 +11,26 @@
 #   config_refuse_override <KEY> <value>
 #                                   KEY=value on the make command line stops make at an error that names KEY
 #   accept / reject <tag> ...       the same as one check each (reject <tag> <needle> <NAME=value>...)
+# Reproduce the tracked build graph in isolated Makefile fixtures.
+build_tree_copy() {
+    local dest="$1" source
+    mkdir -p "$dest/scripts" "$dest/include/rorthox"
+    cp -p Makefile config.mk "$dest/"
+    cp -p scripts/Kbuild.include scripts/gen-syscalls.py scripts/gen-compile-commands.py \
+        scripts/check-kernel-fpu.py "$dest/scripts/"
+    cp -p include/rorthox/syscalls.tbl "$dest/include/rorthox/"
+    while IFS= read -r source; do
+        mkdir -p "$dest/$(dirname "$source")"
+        cp -p "$source" "$dest/$source"
+    done < <(find kernel \( -name Kbuild -o -name linker.ld -o -path 'kernel/arch/i686/Makefile' \))
+}
+
 CFG="$OUT/config"
 
 config_set() {
     local pair name
     rm -rf "$CFG"
-    mkdir -p "$CFG"
-    cp Makefile config.mk "$CFG/"
-    mkdir -p "$CFG/include/rorthox" "$CFG/scripts"
-    cp include/rorthox/syscalls.tbl "$CFG/include/rorthox/"
-    cp scripts/gen-syscalls.py "$CFG/scripts/"
+    build_tree_copy "$CFG"
     for pair in "$@"; do
         name="${pair%%=*}"
         NAME="$name" VALUE="${pair#*=}" awk \

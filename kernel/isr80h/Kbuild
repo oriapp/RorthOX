@@ -1,0 +1,10 @@
+ccflags-y += -I ./kernel/isr80h
+obj-y += isr80h.o
+obj-y += heap.o
+obj-y += io.o
+obj-y += process.o
+obj-y += file.o
+obj-y += fs.o
+obj-y += misc.o
+obj-y += klog.o
+obj-$(CONFIG_TEST_HOOKS) += debug.o

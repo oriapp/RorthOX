@@ -1,0 +1,24 @@
+# Command tracking follows scripts/Kbuild.include: a target is rebuilt only when
+# its inputs or its expanded command change. Keep the saved command beside it.
+ifeq ($(V),1)
+quiet :=
+Q :=
+else
+quiet := quiet_
+Q := @
+endif
+
+# Compare the entire command, not unordered words (flags and -I order matter).
+cmd_changed = $(if $(subst $(savedcmd_$@),,$(cmd_$(1))),1,$(if $(subst $(cmd_$(1)),,$(savedcmd_$@)),1))
+changed = $(filter-out FORCE,$?)$(call cmd_changed,$(1))
+# A missing .cmd also forces a build (including files created in old checkouts).
+cmd_missing = $(if $(wildcard $(dir $@).$(notdir $@).cmd),,1)
+shquote = '$(subst ','"'"',$(1))'
+hash := \#
+escaped_hash := \\\#
+define if_changed
+$(if $(or $(call changed,$(1)),$(cmd_missing)), $(Q)$(if $(filter 1,$(V)),,$(if $(quiet_cmd_$(1)),echo '  $(quiet_cmd_$(1))';)) $(cmd_$(1)) && printf '%s\n' $(call shquote,savedcmd_$@ := $(subst $(hash),$(escaped_hash),$(subst $$,$$$$,$(cmd_$(1))))) > $(dir $@).$(notdir $@).cmd, @:)
+endef
+if_changed_dep = $(call if_changed,$(1))
+.PHONY: FORCE
+FORCE:

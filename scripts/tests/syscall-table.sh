@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/syscall-table
+. ./scripts/tests/lib/config-fixture.sh
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -19,9 +20,7 @@ refused() {
 }
 # A distinct tree copy exercises the real Makefile's dependency on the table.
 make_refused() {
-    mkdir -p "$OUT/copy/include/rorthox" "$OUT/copy/scripts"
-    cp Makefile config.mk "$OUT/copy/"
-    cp scripts/gen-syscalls.py "$OUT/copy/scripts/"
+    build_tree_copy "$OUT/copy"
     cp "$OUT/table.tbl" "$OUT/copy/include/rorthox/syscalls.tbl"
     if make -s -C "$OUT/copy" build/config/rorthox-config.h > "$OUT/make.log" 2>&1; then
         return 1

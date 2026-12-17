@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/idt
+obj-y += idt.asm.o
+obj-y += idt.o

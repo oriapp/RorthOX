@@ -57,8 +57,8 @@ def main(objects):
     violations = []
     for obj in objects:
         normalized = obj.removeprefix("./")
-        in_fpu = (normalized == "build/arch/fpu.asm.o" or
-                  re.fullmatch(r"out/(?:debug|release)/build/arch/fpu\.asm\.o", normalized) is not None)
+        in_fpu = (normalized in {"build/arch/fpu.asm.o", "build/arch/i686/fpu.asm.o"} or
+                  re.fullmatch(r"out/(?:debug|release)/build/arch/(?:i686/)?fpu\.asm\.o", normalized) is not None)
         for name, line, instruction in disassembly(obj):
             opcode = instruction.split()[0].lower()
             if fp_register.search(instruction) or fp_opcode.fullmatch(opcode):

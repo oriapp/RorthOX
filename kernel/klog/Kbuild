@@ -1,0 +1,2 @@
+obj-y += klog.o
+obj-y += protocol.o

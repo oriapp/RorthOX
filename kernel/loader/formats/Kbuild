@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/loader/formats
+obj-y += elfloader.o
+obj-y += elf.o

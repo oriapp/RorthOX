@@ -1,0 +1,4 @@
+ccflags-y += -I ./kernel/fs
+obj-y += pparser.o
+obj-y += file.o
+obj-y += fat/

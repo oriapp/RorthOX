@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/disk
+obj-y += disk.o
+obj-y += streamer.o

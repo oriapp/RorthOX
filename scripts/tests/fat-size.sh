@@ -18,6 +18,7 @@ cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh   # check()
 
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/fat-size
+. ./scripts/tests/lib/config-fixture.sh
 rm -rf "$OUT"
 mkdir -p "$OUT"
 RESULTS="$OUT/results.txt"
@@ -36,11 +37,8 @@ mk() { env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-
 
 echo "fat-size: the kernel size guard"
 G="$OUT/guard"
-mkdir -p "$G/kernel" "$G/scripts" "$G/build" "$G/bin" "$G/include/rorthox"
-cp -p Makefile config.mk "$G/"
-cp -p kernel/linker.ld "$G/kernel/"
-cp -p include/rorthox/syscalls.tbl "$G/include/rorthox/"
-cp -p scripts/check-kernel-fpu.py scripts/gen-syscalls.py "$G/scripts/"
+build_tree_copy "$G"
+mkdir -p "$G/build" "$G/bin"
 cp -pr build/config "$G/build/"
 files=$(mk -s --eval 'fat-size-files: ; @echo $(FILES)' fat-size-files)
 keep=()

@@ -1,0 +1,2 @@
+ccflags-y += -I ./kernel/string
+obj-y += string.o

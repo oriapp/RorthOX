@@ -1,0 +1,3 @@
+ccflags-y += -I ./kernel/gdt
+obj-y += gdt.o
+obj-y += gdt.asm.o
