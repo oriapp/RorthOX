@@ -18,6 +18,7 @@ enum protocol_kind
     PROTOCOL_EXIT,          // "# exit <status> <path>": syscall 9, before its "# end"
     PROTOCOL_DEBUG_EXIT,    // "# debug-exit <code> <path>": syscall 27, before the exit device
     PROTOCOL_PROFILE,       // "# profile <name>": the build profile, once at boot
+    PROTOCOL_PLEDGE,        // "# pledge <nr> <path>": a call outside its promises ended the process, before its "# end"
     PROTOCOL_KINDS,
 };
 

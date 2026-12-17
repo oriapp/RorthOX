@@ -526,7 +526,7 @@ int host_snapshot_compare(const struct host_snapshot *a, const struct host_snaps
 struct process *host_load_caller(void)
 {
     struct process *caller = 0;
-    int res = process_load_for_slot("0:/shell.elf", &caller, 0);
+    int res = process_load_for_slot("0:/shell.elf", &caller, 0, RORTHOX_PLEDGE_ALL);
     if (res < 0 || !caller || process_get(0) != caller || !caller->task)
     {
         printf("could not load the caller process (%d)\n", res);

@@ -21,6 +21,10 @@ extern const uint8_t syscall_nargs[SYSCALL_COUNT];
 // until the next syscall or interrupt from ring 3 replaces or clears it (idt.c).
 extern int current_syscall;
 
+// Clears current_syscall and its argument copy, for a syscall that ends its process (exit, a pledge
+// kill) right before task_next: a panic in the idle loop then doesn't show the ended call as running.
+void syscall_record_end(void);
+
 #ifdef __cplusplus
 }
 #endif

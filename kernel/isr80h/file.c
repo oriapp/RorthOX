@@ -5,6 +5,7 @@
 #include "task/process.h"
 #include "memory/heap/kheap.h"
 #include "status.h"
+#include "pledge.h"
 
 #define FILE_TRANSFER_SIZE 4096
 
@@ -22,6 +23,8 @@ SYSCALL_DEFINE2(file_open, struct user_ptr, path_address, int, mode)
     {
         return -EINVARG;
     }
+    // A refused open ends the process here, before the path is read.
+    pledge_check_open(SYSCALL_FILE_OPEN, mode);
 
     char path[RORTHOX_MAX_PATH];
     _Static_assert(sizeof(path) == SYSCALL_STRMAX_file_open_path, "file_open: buffer differs from syscalls.tbl");

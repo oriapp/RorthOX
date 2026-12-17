@@ -18,5 +18,6 @@
 #define EMFILE 13 // too many open files
 #define EFBIG 14 // file too large
 #define ENOSYS 15 // no such syscall
+#define EPERM 16 // operation not permitted
 
 #endif

@@ -46,7 +46,8 @@ static const char *dirs[MAX_DIRS];
 static int dir_count;
 
 // The calling task and the process a successful load "starts".
-static struct task caller;
+static struct process caller_process;
+static struct task caller = { .process = &caller_process };
 static struct task child_task;
 static struct process child;
 
@@ -182,7 +183,7 @@ void PANIC(const char *msg, const char *file, int line)
 // The syscall under test: 6 or 7, and for 7 whether its nodes must reach the loader.
 static int syscall_number;
 
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root)
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root, uint32_t promises)
 {
     if (attempts >= MAX_ATTEMPTS)
     {

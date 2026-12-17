@@ -109,6 +109,7 @@ static void c_table(void)
     static const char *const refused[] = {
         "# end", "# end 0:/t.elf", "# fault 14 0:/t.elf", "# exit 0 x", "# debug-exit 3 0:/t.elf",
         "# profile test", "# profile", "#  end x", "  # fault 14 x", " # exit 0 x", "#   exit   0   x",
+        "# pledge 13 0:/t.elf", "#  pledge x",
         "# end ", "Bail out!", "Bail out! x", "  Bail out! x", "bail OUT!", "BAIL OUT! x",
         "I [5] proc: x", "W [0] x", "E [", "D [x", "  I [5] proc: x", "I  [5] x",
         "\033[1m[PANIC] x", "a\tb", "x\177", "\200x", "ok 1\r",

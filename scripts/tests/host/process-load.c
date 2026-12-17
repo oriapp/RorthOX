@@ -203,7 +203,7 @@ static int load_case(int is_elf, int fault, int n)
         break;
     }
 
-    int res = process_load_for_slot("0:/blank.elf", &out, 1);
+    int res = process_load_for_slot("0:/blank.elf", &out, 1, RORTHOX_PLEDGE_ALL);
     int failed = fault == FAULT_ALLOC ? kalloc_failed() : host_failed;
     if (fault == FAULT_NONE)
     {
@@ -250,7 +250,7 @@ static int slot_case(int slot)
     host_snprintf(what, sizeof(what), "load into %s slot %d", slot == 0 ? "the taken" : "the invalid", slot);
     int calls = kalloc_calls();
     dirty_stack();
-    int res = process_load_for_slot("0:/blank.elf", &out, slot);
+    int res = process_load_for_slot("0:/blank.elf", &out, slot, RORTHOX_PLEDGE_ALL);
     if (res >= 0)
     {
         say("%s: returned %d, expected an error\n", what, res);

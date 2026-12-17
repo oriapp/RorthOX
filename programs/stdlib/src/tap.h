@@ -15,7 +15,7 @@
 // before that when a CPU exception ended it. Lines are cut at 255 characters, and bytes outside
 // 0x20..0x7E become '?'. The count is per program. The kernel drops a line that could pass for
 // one of its own: a note whose text is a kernel line's word (end, fault, exit, debug-exit,
-// profile), "Bail out!", or a kernel log level letter followed by "[".
+// profile, pledge), "Bail out!", or a kernel log level letter followed by "[".
 
 void tap_ready(const char *who);
 void tap_ok(bool ok, const char *name);

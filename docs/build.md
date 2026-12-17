@@ -103,6 +103,17 @@ normalised later. Lock lines must never be edited by hand or cut: CI and review
 must check that the base lock is a prefix of the new lock. This history check
 is not enforced yet; the build only checks against the current lock file.
 
+### Giving a new syscall its category
+
+Every row of `syscalls.tbl` has a category, the fourth column. Pick the group the call needs:
+`stdio` (works on what the program already has), `rpath` (reads paths), `cpath` (creates, removes or
+renames), `proc` (starts programs), `tty` (the shared screen), `klog` (the kernel log) or `debug` (test and tracing
+hooks). `wpath` has no row; `open` asks for it with a writing mode. `-` is only for `exit` and `pledge`; the
+generator refuses an unknown category, or `-` on any other call. The category numbers are locked in `abi.lock`
+(`category 0 stdio` to `category 7 debug`) and `kernel/isr80h/pledge.c` holds the per-call table the kernel checks.
+Changing a call's category later changes behaviour: a program that pledged without it is killed. Run `make abi-lock`
+for the new row and `make syscall-docs` to refresh the reference.
+
 ## Error codes
 
 `include/rorthox/errors.tbl` lists the status codes: number, name and a short

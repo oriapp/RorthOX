@@ -324,3 +324,7 @@ __attribute__((weak)) const char *errmsg(int err) { return "unknown error"; }
 // kernel/isr80h/process.c hands each program it starts to the syscall tracer (kernel/isr80h/trace.c).
 struct process;
 __attribute__((weak)) void trace_process_start(struct process *process, const struct process *parent) {}
+// kernel/isr80h/file.c and fs.c check an open's mode against the promises (kernel/isr80h/pledge.c).
+__attribute__((weak)) void pledge_check_open(uint32_t nr, int mode) {}
+// kernel/isr80h/process.c's exit clears the running syscall's record (kernel/idt/idt.c).
+__attribute__((weak)) void syscall_record_end(void) {}

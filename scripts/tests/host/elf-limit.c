@@ -294,7 +294,7 @@ static int run_process_load(int which, const char *what)
     struct process *out = untouched;
     ledger_reset();
     recording = 1;
-    int res = process_load("0:/big.elf", &out);
+    int res = process_load("0:/big.elf", &out, RORTHOX_PLEDGE_ALL);
     recording = 0;
     int want = which == PROCESS_AT_LIMIT ? 0 : which == RAW_LIMIT_PLUS_1 ? -EINVARG : -ENOMEM;
     ledger_line(what, size, res, want);

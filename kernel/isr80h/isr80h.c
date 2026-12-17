@@ -1,6 +1,7 @@
 #include "isr80h.h"
 #include "syscall.h"
 #include "trace.h"
+#include "pledge.h"
 
 typedef intptr_t (*syscall_entry_t)(const struct syscall_args *args);
 
@@ -33,6 +34,7 @@ const uint8_t syscall_nargs[SYSCALL_COUNT] = {
 // through the checked copies.
 // A traced process (trace.c) gets a log line before the call, for any number, and one after it
 // if the call returns; a call that ends the process or switches tasks has only the first.
+// A call outside the process's promises (syscall 30, pledge.c) ends the process before its handler.
 intptr_t syscall_dispatch(const struct syscall_args *args)
 {
     int traced = trace_current();
@@ -44,6 +46,7 @@ intptr_t syscall_dispatch(const struct syscall_args *args)
     intptr_t result = -ENOSYS;
     if (args->nr < SYSCALL_COUNT && syscall_table[args->nr])
     {
+        pledge_check(args->nr);
         result = syscall_table[args->nr](args);
     }
 

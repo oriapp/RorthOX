@@ -160,7 +160,7 @@ static struct process *setup(int elf)
 {
     start(elf);
     struct process *child = 0;
-    int res = process_load_with_arguments("0:/child", &child, arguments(2));
+    int res = process_load_with_arguments("0:/child", &child, arguments(2), RORTHOX_PLEDGE_ALL);
     if (res < 0 || !child || process_get(1) != child ||
         child->filetype != (elf ? PROCESS_FILETYPE_ELF : PROCESS_FILETYPE_BINARY))
     {
@@ -401,7 +401,7 @@ static int discard_case(int elf, int combo)
     kalloc_fail_at(kalloc_calls() + n);
     host_fail_unmap_at = m;
     struct process *child = (struct process *)0x1234;
-    int res = process_load_with_arguments("0:/child", &child, arguments(3));
+    int res = process_load_with_arguments("0:/child", &child, arguments(3), RORTHOX_PLEDGE_ALL);
     if (!kalloc_failed() || !host_unmap_failed)
     {
         return NOT_REACHED;

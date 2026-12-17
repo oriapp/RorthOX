@@ -55,7 +55,7 @@ static int one(int n)
     }
     host_snapshot_take(&before, message, sizeof(message));
     struct process *out = (void *)0x1234;
-    int rc = process_load("0:/case.bin", &out);
+    int rc = process_load("0:/case.bin", &out, RORTHOX_PLEDGE_ALL);
     int invalid = n < 11 && (lengths[n] == 0 || lengths[n] > WINDOW);
     int want = invalid || n == 12 || n == 17 ? -EINVARG : n >= 13 && n <= 16 ? -EIO : n >= 18 ? -ENOMEM : 0;
     int bad = rc != want;

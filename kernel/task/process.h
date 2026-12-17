@@ -99,6 +99,10 @@ struct process
     bool traced;
     char trace_program[PROCESS_TRACE_PROGRAM_SIZE];
     uint32_t trace_lines;
+
+    // The categories of syscalls the process may make (RORTHOX_PLEDGE_* bits, kernel/isr80h/pledge.c):
+    // set at load from the starter's set (all for the first program), and only narrowed by syscall 30.
+    uint32_t promises;
 };
 
 int process_switch(struct process *process);
@@ -109,11 +113,12 @@ int process_user_span(struct process *process, uint32_t address, int write, uint
 // Argument lists passed to the injector and loader must be trusted kernel nodes.
 int process_inject_arguments(struct process *process, struct command_argument *root_argument);
 void process_get_arguments(struct process *process, int *argc, char ***argv);
-int process_load(const char *filename, struct process **process);
+int process_load(const char *filename, struct process **process, uint32_t promises);
 // A NULL list means no injected arguments; non-NULL lists contain trusted kernel nodes.
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument);
-int process_load_switch(const char *filename, struct process **process);
-int process_load_for_slot(const char *filename, struct process **process, int process_slot);
+// promises is the new process's set of syscall categories: its starter's, or all for the first program.
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises);
+int process_load_switch(const char *filename, struct process **process, uint32_t promises);
+int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises);
 struct process *process_current();
 struct process *process_get(int process_id);
 int process_terminate(struct process *process);

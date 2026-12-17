@@ -78,7 +78,7 @@ void kernel_main()
 
     // Needs the heap, fs, disk and paging
     struct process *process = 0;
-    int res = process_load_switch("0:/shell.elf", &process);
+    int res = process_load_switch("0:/shell.elf", &process, RORTHOX_PLEDGE_ALL); // the first program may make every call
     if (res != RORTHOX_ALL_OK)
     {
         klog_err("kernel", "shell.elf: %s (%d, %s)", errname(res), res, errmsg(res)); // the panic report's log tail says why

@@ -409,7 +409,7 @@ static void invalid_case(int unused1, int unused2)
     start();
     struct process *child = 0;
     host_file_serve(blank, blank_size);
-    if (process_load_for_slot("0:/child", &child, 1) < 0 || !child)
+    if (process_load_for_slot("0:/child", &child, 1, RORTHOX_PLEDGE_ALL) < 0 || !child)
     {
         printf("could not load a second process\n");
         exit(2);
@@ -487,7 +487,7 @@ static void argv_case(int unused1, int unused2)
     struct process *child = 0;
     host_file_serve(blank, blank_size);
     uint32_t mine = USED(caller);
-    if (process_load_with_arguments("0:/child", &child, arguments(2)) < 0 || !child)
+    if (process_load_with_arguments("0:/child", &child, arguments(2), RORTHOX_PLEDGE_ALL) < 0 || !child)
     {
         FAIL("the child with 2 arguments did not load");
         return;
@@ -570,7 +570,7 @@ static void exit_case(int unused1, int unused2)
     start();
     struct process *child = 0;
     host_file_serve(blank, blank_size);
-    if (process_load_with_arguments("0:/child", &child, arguments(3)) < 0 || !child)
+    if (process_load_with_arguments("0:/child", &child, arguments(3), RORTHOX_PLEDGE_ALL) < 0 || !child)
     {
         FAIL("the child did not load");
         return;

@@ -2,6 +2,7 @@
 #include "include/kernel/err.h"
 #include <stdint.h>
 #include "syscall.h"
+#include "isr80h.h"
 #include "task/task.h"
 #include "task/process.h"
 #include "status.h"
@@ -44,7 +45,8 @@ static int isr80h_load_program(const char *name, struct process **process, struc
 
         strcpy(path, prefix);
         strncpy(path + prefix_length, name, sizeof(path) - prefix_length);
-        int res = process_load_with_arguments(path, process, arguments);
+        // The new program gets the caller's promises (syscall 30): never more than its starter.
+        int res = process_load_with_arguments(path, process, arguments, task_current()->process->promises);
         if (res == 0)
         {
             // The caller's trace request (syscall 29) goes to the programs it starts.
@@ -211,6 +213,7 @@ SYSCALL_DEFINE1(exit, int, status)
     {
         PANIC("exit: Cannot terminate process", __FILE__, __LINE__);
     }
+    syscall_record_end();
     task_next();
 
     return 0;

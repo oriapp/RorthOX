@@ -6,6 +6,7 @@
 #include "include/kernel/err.h"
 #include "status.h"
 #include "rorthox/file.h"
+#include "pledge.h"
 
 SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct user_ptr, address)
 {
@@ -49,6 +50,8 @@ SYSCALL_DEFINE2(open_long, struct user_ptr, path_address, int, mode)
     {
         return -EINVARG;
     }
+    // A refused open ends the process here, before the path is read.
+    pledge_check_open(SYSCALL_OPEN_LONG, mode);
     char path[RORTHOX_FS_PATH_MAX];
     _Static_assert(sizeof(path) == SYSCALL_STRMAX_open_long_path, "open_long: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task, path_address, path, sizeof(path));

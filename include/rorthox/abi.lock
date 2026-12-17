@@ -52,3 +52,5 @@ category 4 proc
 category 5 tty
 category 6 klog
 category 7 debug
+syscall 30 pledge int (uint32_t)
+error 16 EPERM

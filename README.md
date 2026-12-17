@@ -223,6 +223,39 @@ To add a syscall, append one row to `include/rorthox/syscalls.tbl`, implement it
 `SYSCALL_DEFINEn` handler and add a behavioural test. Run `make syscall-docs` to
 refresh the reference. [docs/design.md](docs/design.md) explains the idioms behind it.
 
+#### Pledge
+
+A program can give up whole groups of calls with `rorthox_pledge(promises)` (syscall 30). It follows
+OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrinks. Every call in
+[the syscall reference](docs/syscalls.md) has one category, the Category column of
+`include/rorthox/syscalls.tbl`:
+
+| Category | Calls |
+| --- | --- |
+| `stdio` | sum, print, getkey, putchar, malloc, free, get_program_arguments, printc, sleep, read, write, seek, stat, close, get_ticks |
+| `rpath` | open (READ), open_long (READ), readdir |
+| `wpath` | no call of its own: opening a file for WRITE or APPEND |
+| `cpath` | unlink, rename, mkdir, rmdir |
+| `proc` | process_load_start, invoke_system_command |
+| `tty` | terminal_move_cursor |
+| `klog` | klog_read |
+| `debug` | debug_write, debug_exit, trace |
+
+- `exit` (9) and `pledge` (30) belong to no category and always work, so a program can always end itself.
+- A call outside the set kills the program: `-EPERM` is recorded as its exit status and a warning
+  (`pledge: pid N name: call needs category`) goes to the kernel log. Nothing is returned to the caller.
+  `-EPERM` is returned only by `pledge` itself, when the new set asks for a category the program no longer has
+  (a bit that names no category gives `-EINVARG`); the set then stays as it was.
+- Opening a file for WRITE or APPEND (syscalls 13 and 25) needs `wpath` and `cpath`, because both modes can create
+  the file. OpenBSD asks for `cpath` only when the open creates. Opening for READ needs `rpath`.
+- A program started with syscall 6 or 7 gets its starter's set. That is stricter than OpenBSD, where an exec'd
+  program starts without promises unless `execpromises` were set; RorthOX has no separate set for that.
+- The first program (`shell.elf`) starts with every category and never calls pledge, so the programs it starts
+  are unpledged too.
+- The start code every program shares (`programs/stdlib/src/start.c`) calls `get_program_arguments` and `exit`, so a
+  program needs `stdio`. `rorthox_readline` moves the cursor with `terminal_move_cursor`, so a program that reads
+  lines needs `tty` as well.
+
 `sleep` takes milliseconds, not seconds like POSIX `sleep`. The kernel turns them into timer ticks:
 `ceil(ms / 10) + 2` at 100 Hz. The two extra ticks cover a tick that may already be pending when the sleep starts
 and the partial tick that is running, so the whole ticks that follow add up to at least the time asked for, counted

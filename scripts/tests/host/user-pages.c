@@ -156,7 +156,7 @@ static int raw_case(uint32_t size)
     host_file_size(size);
     make_stale();
     struct process *out = 0;
-    int rc = process_load("0:/raw.bin", &out);
+    int rc = process_load("0:/raw.bin", &out, RORTHOX_PLEDGE_ALL);
     if (rc || !out || out->filetype != PROCESS_FILETYPE_BINARY)
     { printf("%s: load returned %d\n", what, rc); return 1; }
     unsigned char *ptr = out->ptr;

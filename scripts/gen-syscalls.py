@@ -79,6 +79,8 @@ def kernel_header(rows, profiles, arch):
     lines.append('')
     lines += [f'#define RORTHOX_PLEDGE_{name.upper()} (1u << {bit})'
               for bit, name in enumerate(CATEGORIES)]
+    # The category names in bit order, for the kernel's log lines.
+    lines.append('#define SYSCALL_CATEGORY_NAMES ' + ', '.join(f'"{name}"' for name in CATEGORIES))
     lines += [
         'extern const char *const syscall_names[SYSCALL_COUNT];',
         'extern const uint32_t syscall_categories[SYSCALL_COUNT];',
@@ -312,6 +314,9 @@ def main():
     for ext, prefix in (('h', '#define'), ('inc', '%define')):
         lines = [f"{prefix} SYSCALL_{row['name'].upper()} {row['nr']}" for row in rows]
         lines.append(f'{prefix} SYSCALL_COUNT {len(rows)}')
+        if ext == 'h':
+            # Every promise category (syscall 30): the set of the first program.
+            lines.append(f'#define RORTHOX_PLEDGE_ALL 0x{(1 << len(CATEGORIES)) - 1:x}')
         write_if_changed(args.out / f'rorthox-syscalls.{ext}', '\n'.join(lines) + '\n')
     write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows, profiles, args.arch))
     write_if_changed(args.out / 'rorthox-syscalls-user.h', user_header(rows, profiles))

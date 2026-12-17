@@ -26,8 +26,8 @@ int __wrap_process_switch(struct process *p)
     if(snapshot && kalloc_is_live(snapshot)) switch_with_snapshot++;
     return __real_process_switch(p);
 }
-int __real_process_load_with_arguments(const char *,struct process **,struct command_argument *);
-int __wrap_process_load_with_arguments(const char *f,struct process **p,struct command_argument *a)
+int __real_process_load_with_arguments(const char *,struct process **,struct command_argument *,uint32_t);
+int __wrap_process_load_with_arguments(const char *f,struct process **p,struct command_argument *a,uint32_t promises)
 {
     loaded++;
     struct command_argument *n=a;
@@ -37,7 +37,7 @@ int __wrap_process_load_with_arguments(const char *f,struct process **p,struct c
            (unsigned long)n-(unsigned long)snapshot >= RORTHOX_MAX_COMMAND_ARGUMENTS*sizeof(*n))
         { user_links++; break; }
     }
-    return __real_process_load_with_arguments(f,p,a);
+    return __real_process_load_with_arguments(f,p,a,promises);
 }
 static int command_case(int mode)
 {

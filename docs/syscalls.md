@@ -53,6 +53,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 27 | `debug_exit` | `TEST_HOOKS` | `debug` | `rorthox_debug_exit` | `int (_In_range_(0, 127) int code)` |
 | 28 | `klog_read` | `all` | `klog` | `rorthox_klog_read` | `int (_Inout_ uint32_t *cursor, _Out_writes_z_(len) char *buf, _In_range_(2, UINT32_MAX) unsigned int len)` |
 | 29 | `trace` | `SYSCALL_TRACE` | `debug` | `rorthox_trace` | `int (_In_z_(32) const char *program)` |
+| 30 | `pledge` | `all` | `-` | `rorthox_pledge` | `int (uint32_t promises)` |
 
 ## Details
 
@@ -162,7 +163,7 @@ opens an absolute 0:/ ASCII long name (path up to 259 characters), returning a n
 
 ### 26 debug_write
 
-writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line the test harness could take for a kernel line: after leading spaces, `#` and a kernel line's word (`end`, `fault`, `exit`, `debug-exit`, `profile`) as the first two words, `Bail out!` in any case, or a kernel log level letter (`E`, `W`, `I`, `D`) followed by a word starting with `[`). The kernel's panic line starts with ESC, so no program can write one
+writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line the test harness could take for a kernel line: after leading spaces, `#` and a kernel line's word (`end`, `fault`, `exit`, `debug-exit`, `profile`, `pledge`) as the first two words, `Bail out!` in any case, or a kernel log level letter (`E`, `W`, `I`, `D`) followed by a word starting with `[`). The kernel's panic line starts with ESC, so no program can write one
 
 ### 27 debug_exit
 
@@ -175,3 +176,7 @@ copies whole kernel log lines, starting at `*cursor` (a byte count since boot; 0
 ### 29 trace
 
 from now on traces the programs this process starts, directly or through the programs they start, whose file name (the part after the last `/`, in any case) is `program`; `""` stops it. Their syscalls go to the kernel log with decoded arguments and results, where any program can read them. Returns 0, or -EINVARG for an unreadable name or one longer than 31 characters
+
+### 30 pledge
+
+narrows the categories of calls this process may make to `promises` (RORTHOX_PLEDGE_* bits, the Category column); the programs it starts get its set when they load. Returns 0; -EINVARG for a bit that names no category and -EPERM for a category the process no longer has, and then nothing changes. A later call outside the set ends the process with status -EPERM; an open for WRITE or APPEND (13, 25) also needs wpath and cpath. exit and pledge always work

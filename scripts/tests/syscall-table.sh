@@ -133,6 +133,8 @@ pinned = {('SYSCALL_' + name.upper(), nr) for nr, name in
 assert pinned <= {('SYSCALL_' + name, nr) for name, nr in expected}
 for ext, directive in (('h', '#define'), ('inc', '%define')):
     lines = (root / ('rorthox-syscalls.' + ext)).read_text().splitlines()
+    # The set of all promise categories (syscall 30) shares the C header; check_categories checks it.
+    lines = [line for line in lines if not line.startswith('#define RORTHOX_PLEDGE_ALL ')]
     assert len(lines) == len(expected) + 1
     entries = [line.split() for line in lines]
     assert all(row[0] == directive for row in entries)
@@ -291,13 +293,7 @@ category_refused() {
     [ "$rc" -eq 1 ] && grep -q "category $1" "$OUT/gen.log" && [ ! -e "$OUT/headers" ]
 }
 check_that 'a new row cannot use the always-allowed category' category_refused -
-pledge_category() {
-    cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
-    printf '%s  pledge  all  -  rorthox_pledge  int (uint32_t promises)\n    next syscall\n' \
-        "$next_number" >> "$OUT/table.tbl"
-    run_gen
-}
-check_that 'syscall 30 pledge may use the always-allowed category' pledge_category
+# The table's own row 30 pledge has category -: check_categories below finds its slot 0.
 check_that 'an unknown category is refused' category_refused unknown
 check_that 'exit must remain always allowed' bash -c '
     sed "/^9 /s/ - / stdio /" include/rorthox/syscalls.tbl > "$1/table.tbl"
@@ -315,8 +311,8 @@ int main(void)
     if (RORTHOX_PLEDGE_STDIO != 1u || RORTHOX_PLEDGE_RPATH != 2u ||
         RORTHOX_PLEDGE_WPATH != 4u || RORTHOX_PLEDGE_CPATH != 8u ||
         RORTHOX_PLEDGE_PROC != 16u || RORTHOX_PLEDGE_TTY != 32u ||
-        RORTHOX_PLEDGE_KLOG != 64u || RORTHOX_PLEDGE_DEBUG != 128u ||
-        syscall_categories[SYSCALL_EXIT] != 0 ||
+        RORTHOX_PLEDGE_KLOG != 64u || RORTHOX_PLEDGE_DEBUG != 128u || RORTHOX_PLEDGE_ALL != 255u ||
+        syscall_categories[SYSCALL_EXIT] != 0 || syscall_categories[SYSCALL_PLEDGE] != 0 ||
         syscall_categories[SYSCALL_SUM] != RORTHOX_PLEDGE_STDIO ||
         syscall_categories[SYSCALL_FILE_OPEN] != RORTHOX_PLEDGE_RPATH ||
         syscall_categories[SYSCALL_PROCESS_LOAD_START] != RORTHOX_PLEDGE_PROC ||

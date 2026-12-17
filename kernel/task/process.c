@@ -697,9 +697,9 @@ int process_get_free_slot()
     return -EISTKN;
 }
 
-static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument);
+static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises);
 
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument)
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises)
 {
     int res = 0;
     int process_slot = process_get_free_slot();
@@ -709,19 +709,19 @@ int process_load_with_arguments(const char *filename, struct process **process, 
         goto out;
     }
 
-    res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument);
+    res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument, promises);
 out:
     return res;
 }
 
-int process_load(const char *filename, struct process **process)
+int process_load(const char *filename, struct process **process, uint32_t promises)
 {
-    return process_load_with_arguments(filename, process, NULL);
+    return process_load_with_arguments(filename, process, NULL, promises);
 }
 
-int process_load_switch(const char *filename, struct process **process)
+int process_load_switch(const char *filename, struct process **process, uint32_t promises)
 {
-    int res = process_load(filename, process);
+    int res = process_load(filename, process, promises);
     if (res == 0)
     {
         process_switch(*process);
@@ -751,9 +751,9 @@ static void process_discard(struct process *process)
     kfree(process);
 }
 
-int process_load_for_slot(const char *filename, struct process **process, int process_slot)
+int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises)
 {
-    return process_load_for_slot_with_arguments(filename, process, process_slot, NULL);
+    return process_load_for_slot_with_arguments(filename, process, process_slot, NULL, promises);
 }
 
 // The path as the loader read it, for the lines that name the process ("# end <path>", the
@@ -777,7 +777,7 @@ static void process_cut_filename(char *filename)
     }
 }
 
-static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument)
+static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises)
 {
     int res = 0;
     struct task *task = 0;
@@ -803,6 +803,8 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     }
 
     process_init(_process);
+    // The set is fixed before the program runs: it never starts with more than its starter.
+    _process->promises = promises;
     res = process_load_data(filename, _process);
     if (res < 0)
     {

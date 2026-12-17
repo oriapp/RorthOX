@@ -57,6 +57,12 @@ static volatile int exception_nested = 0;
 int current_syscall = -1;
 struct syscall_snapshot current_syscall_args = { .nr = -1 };
 
+void syscall_record_end(void)
+{
+    current_syscall = -1;
+    current_syscall_args.nr = -1;
+}
+
 static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct interrupt_frame *frame, uint32_t cr2, const char *msg)
 {
     exception_fatal = 1;

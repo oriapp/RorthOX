@@ -64,7 +64,7 @@ static int one(int mode)
             if ((ph->p_vaddr+ph->p_memsz)&4095) bad |= span(p,ph->p_vaddr+ph->p_memsz,0,-EINVARG,0);
         }
         struct process *foreign=0;
-        if(process_load("0:/foreign.elf",&foreign)!=0) return 1;
+        if(process_load("0:/foreign.elf",&foreign,RORTHOX_PLEDGE_ALL)!=0) return 1;
         void *foreign_memory=process_malloc(foreign,16);
         if(!foreign_memory) return 1;
         bad |= span(p,(uint32_t)(unsigned long)foreign_memory,0,-EINVARG,0);

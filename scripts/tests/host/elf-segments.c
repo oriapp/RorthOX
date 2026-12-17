@@ -368,7 +368,7 @@ static int good_case(const char *what)
     struct host_snapshot before;
     setup(&before);
     struct process *out = untouched;
-    int res = process_load_for_slot("0:/good.elf", &out, 1);
+    int res = process_load_for_slot("0:/good.elf", &out, 1, RORTHOX_PLEDGE_ALL);
     if (res != 0 || out == untouched || !out || process_get(1) != out)
     {
         say("%s: process_load_for_slot returned %d\n", what, res);
@@ -416,7 +416,7 @@ static int bad_case(const char *what, int want)
     struct host_snapshot before;
     struct process *caller = setup(&before);
     struct process *out = untouched;
-    int res = process_load_for_slot("0:/bad.elf", &out, 1);
+    int res = process_load_for_slot("0:/bad.elf", &out, 1, RORTHOX_PLEDGE_ALL);
     if (res != want)
     {
         say("%s: process_load_for_slot returned %d, expected %d%s\n", what, res, want,
@@ -437,7 +437,7 @@ static int flat_case(const char *what)
     struct host_snapshot before;
     setup(&before);
     struct process *out = untouched;
-    int res = process_load_for_slot("0:/flat.bin", &out, 1);
+    int res = process_load_for_slot("0:/flat.bin", &out, 1, RORTHOX_PLEDGE_ALL);
     if (res != 0 || out == untouched || !out || out->filetype != PROCESS_FILETYPE_BINARY ||
         out->size != file_size ||
         kalloc_size(out->ptr) != (file_size + PAGING_PAGE_SIZE - 1) / PAGING_PAGE_SIZE * PAGING_PAGE_SIZE ||
@@ -471,7 +471,7 @@ static int fault_case(int fault, int n)
     {
         host_fail_map_at = n;
     }
-    int res = process_load_for_slot("0:/good.elf", &out, 1);
+    int res = process_load_for_slot("0:/good.elf", &out, 1, RORTHOX_PLEDGE_ALL);
     int failed = fault == FAULT_ALLOC ? kalloc_failed() : host_failed;
     host_snprintf(what, sizeof(what), "good file, %s %d fails", fault == FAULT_ALLOC ? "allocation" : "mapping", n);
     if (!failed)
