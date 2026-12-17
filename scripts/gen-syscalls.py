@@ -5,6 +5,8 @@ import pathlib
 import re
 import sys
 
+import abi_lock
+
 IDENT = r'[A-Za-z_][A-Za-z_0-9]*'
 SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char'}
 RESULT = {'void', 'int', 'uint32_t', 'void *'}
@@ -226,6 +228,9 @@ def main():
     parser.add_argument('--out', type=pathlib.Path, required=True)
     parser.add_argument('--profiles', required=True)
     parser.add_argument('--docs', type=pathlib.Path)
+    lock_options = parser.add_mutually_exclusive_group()
+    lock_options.add_argument('--lock', type=pathlib.Path, default=pathlib.Path('include/rorthox/abi.lock'))
+    lock_options.add_argument('--no-lock', action='store_true')
     args = parser.parse_args()
     profiles_list = args.profiles.split(',')
     profiles = set(profiles_list)
@@ -233,6 +238,8 @@ def main():
         parser.error('--profiles must be all or all,test')
     try:
         rows = parse(args.table)
+        if not args.no_lock:
+            abi_lock.check(rows, args.lock)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

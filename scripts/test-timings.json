@@ -2,6 +2,7 @@
   "about": "Seconds per test for run-tests.sh --shard, from a serial run (-j 1) of the whole suite under TCG with 16 CPUs. Tests not listed here count as the median.",
   "tests": {
     "scripts/smoke.sh": 3.4,
+    "scripts/tests/abi-lock.sh": 2.0,
     "scripts/tests/argument-oom.sh": 23.0,
     "scripts/tests/boot-args.sh": 5.0,
     "scripts/tests/boot-clock.sh": 7.5,

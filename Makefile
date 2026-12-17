@@ -28,7 +28,7 @@ BUILD := $(if $(filter test,$(PROFILE)),build,out/$(PROFILE)/build)
 BIN := $(if $(filter test,$(PROFILE)),bin,out/$(PROFILE)/bin)
 PROFILE_SWITCHES := CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS
 KCONFIG_SOURCES := Kconfig kernel/Kconfig kernel/arch/$(ARCH)/Kconfig kernel/klog/Kconfig kernel/memory/heap/Kconfig kernel/Kconfig.debug
-ifneq ($(strip $(filter-out clean help menuconfig olddefconfig defconfig savedefconfig,$(MAKECMDGOALS)))$(if $(MAKECMDGOALS),,all),)
+ifneq ($(strip $(filter-out clean help abi-lock menuconfig olddefconfig defconfig savedefconfig,$(MAKECMDGOALS)))$(if $(MAKECMDGOALS),,all),)
 ifeq ($(shell PYTHONPATH="$(PYTHONPATH)" python3 -c 'import kconfiglib; assert kconfiglib.VERSION[0] == 14' 2>/dev/null && echo yes),)
 $(error kconfiglib 14.x required; install python3-kconfiglib (or unpack the Ubuntu package and export PYTHONPATH))
 endif
@@ -89,14 +89,17 @@ GEN_CONFIG_ENV := $(BUILD)/config/rorthox-config.env
 include scripts/Makefile.prog
 
 # Each rule writes one file in $(BUILD)/config, one value per line.
-$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py config.mk Makefile $(BUILD)/config/auto.conf
+$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl include/rorthox/abi.lock scripts/gen-syscalls.py scripts/abi_lock.py config.mk Makefile $(BUILD)/config/auto.conf
 	@mkdir -p $(BUILD)/config
 	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config --profiles $(SYSCALL_PROFILES)
 	@touch $@
 
-.PHONY: syscall-docs
+.PHONY: syscall-docs abi-lock
 syscall-docs: $(BUILD)/config/syscalls.stamp
 	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --profiles $(SYSCALL_PROFILES) --docs docs/syscalls.md
+
+abi-lock:
+	@python3 scripts/abi_lock.py --table include/rorthox/syscalls.tbl --lock include/rorthox/abi.lock --update-lock
 
 $(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/syscalls.stamp
 	@mkdir -p $(BUILD)/config
@@ -413,7 +416,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
+	@printf '%s\n' 'Targets: all iso test smoke clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:

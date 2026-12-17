@@ -34,6 +34,31 @@ the relevant objects. A no-op make leaves the image and objects untouched.
 writes `build/compile_commands.json` from saved C compilation commands for
 editor tools.
 
+## Syscall ABI
+
+`include/rorthox/syscalls.tbl` defines the syscall number, name, profile, user
+function and signature. Add a new row at the next number, write its kernel
+handler, then run `make abi-lock` to append the signature to
+`include/rorthox/abi.lock`. Review and commit the table and lock together.
+The ordinary build checks the lock before writing syscall headers; it never
+updates the tracked lock. `make syscall-docs` refreshes the syscall reference.
+
+A locked number cannot be reused or have its name, result type or argument
+types changed, even when its row is retired with profile `none`. Parameter
+names are not locked. Retiring a syscall with profile `none`, or narrowing its
+profile from `all` to `test`, removes it from builds and needs Ori's approval.
+Keep a retired number and its signature reserved. New rows must be appended;
+an unlocked row stops the build until `make abi-lock` is run. This follows the
+append-only table idiom of FreeBSD's `syscalls.master` and Linux's `syscall.tbl`
+while keeping the published types in a separate lock.
+
+The lock does not cover struct layouts, constants, error codes, the calling
+convention or type widths on another architecture (including pointers and
+`size_t` on 64-bit). Keep `__user` in locked pointer types if annotations are
+normalised later. Lock lines must never be edited by hand or cut: CI and review
+must check that the base lock is a prefix of the new lock. This history check
+is not enforced yet; the build only checks against the current lock file.
+
 ## Initcalls
 
 A subsystem that only needs the heap to start registers its start function
