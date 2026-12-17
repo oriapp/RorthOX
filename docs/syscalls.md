@@ -83,11 +83,11 @@ frees an allocation of the process; returns NULL
 
 ### 6 process_load_start
 
-finds the program using [PROGRAM_SEARCH_PATHS](../README.md), loads it and switches to it; a name cut by the 108-byte path returns -EINVARG, other failures return 0. On success the caller resumes with the value 6 (the function is void)
+finds the program using [PROGRAM_SEARCH_PATHS](processes.md#program-lookup), loads it and switches to it; a name cut by the 108-byte path returns -EINVARG, other failures return 0. On success the caller resumes with the value 6 (the function is void)
 
 ### 7 invoke_system_command
 
-runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](../README.md). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error
+runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](processes.md#program-lookup). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error
 
 ### 8 get_program_arguments
 
@@ -143,7 +143,7 @@ removes a file (not a directory) by its short or ASCII long name and frees its c
 
 ### 21 rename
 
-renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Not atomic: see [Writing files](../README.md#writing-files)
+renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Not atomic: see [Writing files](filesystem.md#writing-files)
 
 ### 22 mkdir
 

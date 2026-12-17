@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The test protocol (README "Testing"): what a test program, the shell and the kernel write to the debug
+# The test protocol (docs/testing.md): what a test program, the shell and the kernel write to the debug
 # log, and the harness that reads it. Boots a copy of bin/os.bin with programs/taptest added and runs
 # taptest.elf in modes: two passed checks (plan complete, status 0), a failed check (status 1, the harness
 # says so), main returning 3 (the kernel logs status 3 once, before "# end"), arguments, bad pointers to

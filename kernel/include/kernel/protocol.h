@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 /*
- * The kernel's test protocol lines on the debug log (README "Testing"): the lines the test
+ * The kernel's test protocol lines on the debug log (docs/testing.md): the lines the test
  * harness trusts as the kernel's, not a program's. Each kind has one word, "# <word> ...".
  * A new kind is a new value here and a word in protocol.c: syscall 26 then refuses program
  * lines that look like it without any other change.

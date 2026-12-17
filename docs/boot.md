@@ -1,0 +1,99 @@
+# Booting and the disk image
+
+How RorthOX starts and what the disk image holds. The memory it sets up is in [memory.md](memory.md).
+
+## Boot flow
+
+The default path is my own boot sector:
+
+1. The BIOS loads the boot sector (`kernel/boot/boot.asm`) to 0x7C00.
+2. It loads a flat GDT, sets CR0.PE and far-jumps to 32-bit code.
+3. It reads the kernel area (sectors 1-255, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
+   with one READ SECTORS command (its sector count register is 8 bits, and 0 would mean 256, so the loader asks for at most 255), and jumps there.
+4. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
+   clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
+5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT and kernel heap,
+   runs the initcalls (PIT, filesystems, keyboard, disk, see [docs/build.md](build.md#initcalls)), sets up the
+   TSS and paging, checks the CPU and sets up the FPU (`fpu_init`), loads `0:/shell.elf` and drops into ring 3 with
+   `iret`.
+
+Interrupts stay off while the kernel runs. They are on only in user mode (`task_return` sets EFLAGS.IF), so every
+timer tick, key press and syscall enters the kernel from ring 3. The one exception is the idle loop in `task_next`:
+when every task sleeps, it runs `sti; hlt; cli` (`IRQ_ON_AND_PAUSE`) in ring 0 and looks for a runnable task again
+after each return. An interrupt that arrives there comes from ring 0, so the kernel saves no task state for it and
+keeps its own page directory: the timer tick only counts and wakes sleepers, and the loop picks the next task itself.
+
+The second path is GRUB (`make iso`, `./qemu.sh --iso`):
+
+1. BIOS GRUB 2 boots from the CD and shows a menu with one entry and a 5-second timeout
+   (`kernel/boot/grub.cfg.in`). The entry runs `multiboot /boot/kernel.bin`.
+2. `kernel.bin` is still a flat binary. Its Multiboot 1 header (in `kernel/kernel.asm`, inside the first 8 KiB,
+   checked by the linker script) uses the address fields, so GRUB loads the whole file at 0x100000, zeroes up to
+   the end of `.bss` and jumps to `multiboot_entry`.
+3. `multiboot_entry` checks the magic value in EAX, loads its own copy of the flat GDT, far-jumps to the kernel
+   code segment, loads the data segments and sets the stack to 0x200000.
+4. It then jumps to `kernel_boot_init`, the point in `_start` right after the A20 write (GRUB already turned A20
+   on). From there both paths run the same code: clear `.bss`, set up the PICs, `kernel_main`.
+
+The ISO holds only GRUB, `kernel.bin` and `grub.cfg`. Programs still come from the FAT16 disk `bin/os.bin`, which
+has to be attached as the primary ATA disk. Of the Multiboot information GRUB passes in EBX the kernel reads only
+the command line, for `loglevel=` (see `docs/debugging.md`).
+
+## Disk image
+
+`bin/os.bin` has a boot sector, a kernel area of 255 sectors (130,560 bytes), then FAT16 metadata and data. Its exact
+length is 16,879,616 bytes (32,968 sectors); the geometry comes from `config.mk`:
+
+| Sectors | What |
+|---|---|
+| 0 | boot sector with the BPB |
+| 1-255 | kernel area (`kernel.bin`; the build fails if it doesn't fit) |
+| 256–287 / 288–319 | FAT 1 and FAT 2 (32 sectors each) |
+| 320–351 | root directory (512 entries, including the volume label) |
+| 352–32967 | data (8,154 clusters of 2 KiB) |
+
+The build copies `shell.elf`, `blank.elf` and `dmesg.elf` into the root directory with mtools, so no root access is needed,
+and marks them read-only: opening them for writing or appending returns `-ERDONLY`. To replace one in an image,
+clear the flag first (`mattrib -i bin/os.bin -r ::shell.elf`).
+
+The root has 511 file slots after its volume-label entry; unlike subdirectories it cannot grow. Each file
+uses whole 2 KiB clusters (numbers 2–8,155). The BPB and image length agree; the kernel still checks the
+actual drive capacity through IDENTIFY before allocating clusters. On this default image, writing past the
+remaining 2 KiB clusters returns `-ENOSPC` (earlier images reached this limit in 64 KiB steps); the
+2 GiB - 1 `-EFBIG` limit is unchanged. Existing FAT16 images with the earlier
+64 KiB-cluster, 64-root-entry layout can still be read. An old image holds its own old kernel in sectors 1-199,
+so don't boot from it: boot this kernel from the GRUB ISO with the old image as drive 0, e.g.
+`qemu-system-i386 -m 128 -drive file=old.img,format=raw,index=0 -cdrom bin/rorthox.iso -boot d`.
+Building a new image does not convert an old image or alter the kernel's BPB-based reader.
+
+## Through GRUB
+
+```sh
+./qemu.sh --iso
+```
+
+This builds the ISO and boots it from the CD drive, with `bin/os.bin` still attached as the primary disk for the
+programs. The GRUB menu boots RorthOX after 5 seconds, or straight away with Enter. `--iso` has to be the first
+argument; QEMU flags go after it (`./qemu.sh --iso -display none`). Without the script:
+
+```sh
+qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
+    -cdrom bin/rorthox.iso -boot d -debugcon stdio
+```
+
+## What works
+
+- **Boot:** a 512-byte boot sector with a FAT16 BPB sets up a flat GDT, enters protected mode and loads the kernel
+  with ATA PIO to 1 MiB. The kernel clears its own `.bss` before any C code runs.
+- **GRUB boot:** the same `kernel.bin` carries a Multiboot 1 header, and `make iso` builds a BIOS GRUB ISO with a
+  one-entry menu. Programs still come from the FAT16 disk image.
+- **CPU setup:** GDT with kernel/user code and data segments plus a 104-byte TSS, a 256-vector IDT, both 8259 PICs
+  remapped (IRQs at 0x20-0x2F, only timer, keyboard and cascade unmasked), PIT at 100 Hz (divisor 11932, rounded
+  up so a tick is never shorter than 10 ms of the nominal clock). The FPU is set up for x87 and SSE: CR0.MP and NE
+  on, EM and TS off, CR4.OSFXSR and OSXMMEXCPT on. The kernel needs a CPU with CPUID, an x87 FPU, FXSAVE/FXRSTOR
+  and SSE (a Pentium III, an Athlon XP or newer); on an older one it stops at boot with a panic that names the
+  missing feature.
+
+## Known limitations
+
+- **GRUB path is BIOS only.** No UEFI, and the ISO has only been booted in QEMU (not VirtualBox, not from USB).

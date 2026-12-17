@@ -19,7 +19,7 @@
 #   qemu_require_tcg              skip the test (exit 77) under KVM, for checks that only hold under TCG
 #   host_begin, host_check, host_cases, host_end   host checks (a C file built with kernel sources, run on the host); see the end of this file
 #
-# Test protocol (README "Testing"): programs and the kernel write whole lines to the debug log, and these
+# Test protocol (docs/testing.md): programs and the kernel write whole lines to the debug log, and these
 # helpers read them. The log is append-only, so counting lines is sound (a screen row count is not).
 #   log_count <ere>               how many log lines match <ere>
 #   wait_log <ere> <seconds> [n]  until the log has at least n (default 1) lines matching <ere>; returns 1 at

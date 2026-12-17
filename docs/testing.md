@@ -1,0 +1,157 @@
+# Testing
+
+```sh
+make test
+```
+
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 132 tests (`scripts/smoke.sh` plus
+every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
+failure and prints a summary (`132 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+
+Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
+`# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
+`not ok <n> <name> # <reason>` for a check, `1..<n>` as its last line, and `# <text> <value>` for notes. The kernel
+adds `# exit <status> <path>` when a program ends through syscall 9 (the user library passes `main`'s return
+value), and `# end <path>` when a process is gone (after `# fault <vector> <path>` if a CPU exception ended it).
+Syscall 26 refuses any program line that the harness could take for one of these kernel lines (`#` and a kernel
+line's word as its first two words, `Bail out!`, or what looks like a kernel log line), wherever its spaces are.
+The path in the kernel's lines is the one the loader read: `blank.elf//x` runs blank.elf and is logged as `0:/blank.elf`.
+Syscall 27 ends QEMU through the `isa-debug-exit` device that only the test harness adds. A test waits for these
+lines (`wait_shell`, `run_program`, `wait_ready`,
+`tap_check`, `qemu_wait_exit` in `scripts/qemu-lib.sh`), never for a number of screen rows or a fixed time, and prints
+its own result as TAP too (`check`, `check_that`, `finish`). `programs/taptest` shows every line. The screen is read
+only where it is the feature (console, panic screen, GRUB menu); the gdbstub and the QEMU monitor only for hardware
+state that has no other interface (descriptor tables, registers at a fault, page permissions, the heap table).
+
+Runner options: `make test TEST_JOBS=4` runs four tests at once (default: one per CPU); `./scripts/run-tests.sh
+scripts/tests/panic.sh` runs single tests, with `-j N`, `--list`, `--timeout SECONDS` (default 900) and `--shard 2/4`
+(the selection split by the run times in `scripts/test-timings.json`). Exit status 0 means every test passed or was
+skipped, 1 that one failed, timed out or the run was interrupted, 2 a bad command line. Each test runs in a session
+of its own and leaves nothing running. The reports of a run (`results.json`, `junit.xml`, `summary.md`, and `failed/`
+with the output and logs of each failed test) are in `build/tests/runs/run.XXXXXX/`, or at `--results DIR`.
+`RORTHOX_ACCEL` picks the accelerator for every QEMU the tests start: `tcg` (the default), `kvm`, or `auto` (KVM if
+it works, else TCG, decided once before the first test). `QEMU_CPU` sets the CPU model (default `qemu32`).
+
+
+## Nightly coverage and timings
+
+`.github/workflows/nightly.yml` runs at 02:37 UTC each day after it reaches `main`; it can also be started with
+**Actions → nightly → Run workflow** on a selected branch. A push to `features` triggers a rollout run only when the
+nightly workflow or one of its timing, parity or aggregate helpers changes. The workflow builds one verified production
+artifact and runs the full suite in four forced-TCG shards and four forced-KVM shards. An unavailable KVM device fails
+its axis instead of falling back to TCG. Separately, a flake hunt runs the full suite three times in order (`-j 1`)
+under TCG on one host CPU from the runner's allowed cpuset. Each iteration keeps its own report, including failures;
+the aggregate compares the TCG/KVM results and counts passes per test out of three. It reports failed iterations and
+missing results, and uploads reports and bounded failed-test evidence.
+
+The flake hunt also publishes a **candidate** `test-timings.json` artifact. The refresh tool takes the median of
+successful durations from the three serial TCG reports; failed, skipped, timed-out and missing measurements do not
+become timing weights. With no successful duration, an existing test retains its old weight and a new test retains the
+runner's default. To review a downloaded candidate, compare it with `scripts/test-timings.json`, inspect the three
+iteration reports and the candidate's largest moves, then copy and commit the file manually if the measurements make
+sense. For a local candidate from three result files:
+
+```sh
+python3 -B scripts/timing-refresh.py --current scripts/test-timings.json --out /tmp/test-timings.json \
+    build/tests/runs/flake-{1,2,3}/results.json
+```
+
+The nightly has read-only repository permissions and never commits or publishes a build image.
+
+## What the tests check
+
+Every test boots its own copy of the disk and only reads `bin/`, `build/` and `programs/*/build/`, so tests can run side
+by side; run directly (`bash scripts/tests/heap.sh` after `make all`) a test writes to `build/tests/<name>/`. Tests
+that need extra programs (`programs/*test*`, `programs/syscheck`) add them to a copy of `bin/os.bin`. The out-of-memory
+tests run on a pressure profile, a copy of the source built in the test's directory with a bigger per-process heap
+budget (`scripts/tests/lib/budget-profile.sh`); the real image keeps the shipped value. Some tests compile the real
+kernel source with the host compiler (with sanitizers) to check one function against many inputs (`host_check`).
+
+| Area | Tests | What they check |
+|---|---|---|
+| Boot and CPU setup | `smoke`, `boot-segments`, `kernel-bss`, `descriptor-tables`, `idt-load`, `interrupt-count`, `pic`, `pit`, `boot-clock` | the shell starts and runs programs with exit status 0; the boot sector's segments, stack and A20; GDT, IDT, PIC and PIT state |
+| GRUB boot | `multiboot-header`, `grub-boot` | the Multiboot header, and the ISO booting through GRUB into the same shell |
+| Exceptions and privilege | `exception-frames`, `exceptions`, `kernel-exceptions`, `early-fault`, `kassert`, `panic`, `panic-screen`, `task-flags`, `tss-io` | one frame layout; a user fault ends only that program; kernel faults panic, also before the heap exists; the runtime asserts; ring-3 access to ports and flags |
+| Memory | `heap`, `heap-free`, `heap-checks`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; the debug checks in `kmalloc` and `kfree` (a write past the end or into freed memory panics, bad frees change nothing, the release build leaves them out); user and kernel page permissions; the null page |
+| Programs and processes | `elf-segments`, `elf-unwind`, `elf-limit`, `raw-program`, `load-unwind`, `process-release`, `process-exit`, `task-list`, `program-lookup`, `program-lookup-config`, `config-values`, `program-arguments`, `command-arguments`, `argument-oom`, `fpu-state`, `sleep`, `sleep-idle`, `clock` | loading, refusing and releasing programs; arguments; task switching and sleeping; x87/SSE state per program |
+| Syscall boundary | `syscall-path`, `syscall-table`, `syscall-registers`, `user-pointers` | return values and error codes, syscall table validation, arguments in registers (a bad `esp` or null data selectors are harmless, every register but `eax` comes back), bad user pointers |
+| Console and keyboard | `serial-console`, `tty-scroll`, `tty-backspace`, `printc`, `formatting`, `klog`, `keyboard-burst`, `keyboard-queue`, `keyboard-scancode`, `keyboard-extended`, `readline`, `readline-edit`, `strtok`, `shell-command`, `rtc-helpers` | screen, colours and cursor; the serial console carrying the same protocol lines as the debug port; the kernel log (levels, the ring, line cuts, control bytes); key handling; the user library's string, line and time helpers; the shell's commands |
+| Disk and FAT16 reading | `disk-read`, `fat-chain`, `fat-directory`, `fat-entry`, `fat-lookup`, `fat-fixtures`, `fat-cache`, `fat-cursor`, `fat-vfat-read`, `fs-path`, `file-descriptors`, `file-read`, `path-release`, `open-oom` | ATA errors, chains, directories, lookups, long names, path rules, sector reads per operation, open files |
+| Writing files | `fat-write`, `fat-write-cursor`, `fat-image-model`, `fat-vfat-name`, `fat-vfat-write`, `fat-directory-grow`, `fat-rename`, `fat-random`, `file-open-long`, `file-unlink`, `file-mkdir`, `file-rmdir`, `file-rename`, `file-readdir`, `file-syscalls` | creating, growing, truncating, removing and renaming files and directories, on the host against a disk model and from ring 3 through syscalls 20 to 25; both FATs stay equal and `fsck.fat` agrees |
+| Disk image and build | `image-refresh`, `image-layout`, `old-image-read`, `fat-size`, `symbol-setup`, `release-profile` | `make` rebuilds the image exactly when it should; the layout; old images still read; the kernel is exactly the size the boot sector loads; the release build has no test-only syscalls, writes nothing to the debug port and still sends its panic line to the serial port |
+| Test protocol and helpers | `test-protocol`, `screen-waits`, `debugger-step`, `kvm-debugger`, `accelerator`, `test-isolation` | the debug-log protocol, the wait and TAP helpers, the gdbstub helper under TCG and KVM, `RORTHOX_ACCEL`, tests not disturbing each other |
+| Runner, reports and CI | `runner`, `runner-startup`, `reports`, `select-tests`, `timing-refresh`, `ci-annotations`, `ci-artifact`, `ci-image`, `ci-image-job`, `ci-parity`, `ci-nightly`, `workflow` | the runner's exit statuses, limits and cleanup; its reports; the CI test selector; the build archive, image and workflow rules, without QEMU |
+
+`grub-boot` needs the GRUB packages. Without them it is reported as skipped (`1 skipped` and a `SKIPPED:` line)
+instead of failing; `RORTHOX_REQUIRE_ISO=1 make test` turns that into a failure. With the packages, `grub-boot` and
+the GRUB case of `write-protect` fail when `bin/rorthox.iso` is missing or holds another `kernel.bin` than
+`bin/kernel.bin` (`make test` builds it first). `fsck.fat` (package `dosfstools`)
+is required: without it `fat-fixtures`, `fat-image-model`, `fat-size`, `fat-write`, `file-syscalls`, `image-layout` and `isolation` fail (`image-layout`
+also uses its `mkfs.fat`).
+
+## Running in the CI image
+
+The build image is published at `ghcr.io/oriapp/rorthox-build`. Its content tag
+hashes `ci/Dockerfile` and `configure.sh`; `ci/image.ref` records the public digest.
+Docker is required for the image quick start. The checkout must reside on a Linux filesystem (under WSL, not `/mnt/c`): the tests use FIFOs. From the repository root, build and
+run all tests with one command:
+
+```sh
+./ci/run.sh make test
+```
+
+This is equivalent to running Docker directly with the recorded digest (the
+explicit network and privilege limits also match `ci/run.sh`):
+
+```sh
+docker run --rm --init --user "$(id -u):$(id -g)" --network none \
+  --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g \
+  -v "$PWD:/work" -w /work \
+  ghcr.io/oriapp/rorthox-build@sha256:d69735e024dd1f73b6549da6a7b195f47ced0bc86b953ad7c3fc01893f7938e7 make test
+```
+
+Open the repository in a devcontainer to get the same image and `/work` checkout.
+The default is `RORTHOX_ACCEL=tcg`. Set `RORTHOX_ACCEL=kvm` to require KVM, or
+`RORTHOX_ACCEL=auto` to use KVM if it works and otherwise use TCG (before tests start, never
+as a retry after a test fails). The container receives `/dev/kvm` only when the host user can
+access it; the KVM probe checks whether QEMU really enabled it. The four required CI shards use `RORTHOX_ACCEL=auto` on pushes and pull requests: each
+runner enables access to `/dev/kvm`, probes KVM once, and records the chosen accelerator and reason
+in its report and a public shard notice. If device setup fails (including a timed-out udev settle),
+the shard warns and uses TCG even if KVM is otherwise accessible; if KVM is unavailable or unusable,
+it also runs TCG. Shard 1 additionally runs all tests that require TCG, under forced TCG;
+a failed test is never retried. The required result reports the accelerator of every shard. PR
+code already runs on the same hosted runners with device setup, so its accelerator policy is the
+same as a push, though either run can fall back independently. A later nightly workflow will
+exercise forced KVM and forced TCG separately. Self-hosted runners must never serve
+`pull_request` workflows. The trusted push run is the authoritative result.
+Local KVM has not been verified. The hosted KVM path passed three forced full-suite runs. See the run metadata for the chosen accelerator and reason.
+Local builds without Docker remain available with the documented toolchain.
+
+`ci-parity` checks equal and divergent report fixtures without QEMU. `ci-image` tests KVM's read and write
+access checks independently and refuses a fixture whose device substitutions missed.
+
+CI (`.github/workflows/build.yml`) runs on Ubuntu 24.04 for pushes to `main` or
+`features` and for pull requests. A read-only preparation job pulls the image
+for the current input hash or builds it from its pinned minimal context. The
+required build and four test shards use that image: when inputs change they
+verify and load the candidate archive by SHA-256 and image ID, rather than
+running the old published digest. The build job runs `make all iso` once and
+uploads a production archive with file checksums. A read-only selector compares
+the head of the most recent successful push run on the same non-main branch with the new head, or the pull request's merge base and head. If that successful run cannot be found or is not an ancestor, the full suite runs. The selection notice shows the base commit and how it was chosen.
+A change limited to README.md or docs/ still builds the disk and ISO, but runs
+no tests. Changes limited to top-level scripts/tests/*.sh (plus documentation)
+run the touched tests and smoke; heap-oom also runs argument-oom, elf-unwind and
+open-oom; exceptions also runs tss-io; kernel-exceptions, screen-waits and task-flags also run test-isolation. Every subset also runs select-tests, ci-parity, ci-nightly and workflow, which check the other tests. A deleted test, change to a shared
+host/ or lib/ helper, unknown path, missing history or non-ancestor push runs
+the full suite. Every push to main, manual run and scheduled run also runs the
+full suite. The selector publishes its mode, reason and chosen test list; an
+invalid or failed selection makes the aggregate fail rather than skip tests.
+Four fresh jobs verify that same-run archive and run one shard each without rebuilding production files;
+`results-1` through `results-4` carry JUnit, JSON, summaries and bounded failed
+logs. The extra TCG-only results are in `results-1/tcg-only`; the aggregate runs
+even if a required job fails. It requires all four shards when tests are selected; the TCG-only run is required only for a full run or when a selected test needs TCG. Only trusted branch pushes may publish a tag; publication waits for the required
+build and all four test shards to pass, then checks tool versions before publishing.
+The digest recorded in `ci/image.ref` is a local quick-start/devcontainer pin;
+CI chooses by the input hash instead. A changed image that fails the suite is
+not published. Update `ci/image.ref` after a successful publication. A third same-input trusted push
+while publication is queued may replace an older pending publication job.

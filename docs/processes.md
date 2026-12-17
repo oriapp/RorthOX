@@ -1,0 +1,170 @@
+# Processes, tasks and syscalls
+
+Programs, task switching, sleeping, the keyboard, the console and the syscall interface.
+
+## Subsystems
+
+| Directory | What's in it |
+|---|---|
+| `kernel/boot` | boot sector, GRUB menu template |
+| `kernel/kernel.asm`, `kernel/kernel.c` | entry points (`_start` and `multiboot_entry`), PIC setup, `kernel_main`, panic |
+| `kernel/gdt`, `kernel/idt`, `kernel/task/tss.*` | descriptor tables, 256 interrupt stubs, TSS |
+| `kernel/arch/i686` | VGA terminal and `printf`, debug port, panic screen, PIT driver (tick counter, milliseconds to ticks), FPU setup and the FXSAVE/FXRSTOR routines (`fpu.c`, `fpu.asm`, the only kernel code with x87 or SSE instructions) |
+| `kernel/memory` | heap allocator (`heap/`), paging (`paging/`) |
+| `kernel/disk` | ATA PIO driver (read, write, flush, IDENTIFY) and byte streamer |
+| `kernel/fs` | path parser, VFS, FAT16 (reading and writing) |
+| `kernel/loader/formats` | ELF32 loader |
+| `kernel/task` | tasks, processes, switching to ring 3, sleeping tasks and the idle loop |
+| `kernel/isr80h` | the syscalls (file syscalls in `file.c`) |
+| `kernel/keyboard` | keyboard queue and the PS/2 driver |
+| `kernel/time/rtc` | CMOS clock read at boot ("System Time"); bounded time-string helpers return allocated strings, or NULL on failure |
+| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, error codes |
+
+## Syscalls
+
+The syscall numbers, user functions and results are in [the syscall reference](syscalls.md).
+The user library wraps `int 0x80`; calls preserve the program's x87, MMX and SSE registers.
+To add a syscall, append one row to `include/rorthox/syscalls.tbl`, implement its
+`SYSCALL_DEFINEn` handler and add a behavioural test. Run `make syscall-docs` to
+refresh the reference. [docs/design.md](design.md) explains the idioms behind it.
+
+### Pledge
+
+A program can give up whole groups of calls with `rorthox_pledge(promises)` (syscall 30). It follows
+OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrinks. Every call in
+[the syscall reference](syscalls.md) has one category, the Category column of
+`include/rorthox/syscalls.tbl`:
+
+| Category | Calls |
+| --- | --- |
+| `stdio` | sum, print, getkey, putchar, malloc, free, get_program_arguments, printc, sleep, read, write, seek, stat, close, get_ticks |
+| `rpath` | open (READ), open_long (READ), readdir |
+| `wpath` | no call of its own: opening a file for WRITE or APPEND |
+| `cpath` | unlink, rename, mkdir, rmdir |
+| `proc` | process_load_start, invoke_system_command |
+| `tty` | terminal_move_cursor |
+| `klog` | klog_read |
+| `debug` | debug_write, debug_exit, trace |
+
+- `exit` (9) and `pledge` (30) belong to no category and always work, so a program can always end itself.
+- A call outside the set kills the program: `-EPERM` is recorded as its exit status and a warning
+  (`pledge: pid N name: call needs category`) goes to the kernel log. Nothing is returned to the caller.
+  `-EPERM` is returned only by `pledge` itself, when the new set asks for a category the program no longer has
+  (a bit that names no category gives `-EINVARG`); the set then stays as it was.
+- Opening a file for WRITE or APPEND (syscalls 13 and 25) needs `wpath` and `cpath`, because both modes can create
+  the file. OpenBSD asks for `cpath` only when the open creates. Opening for READ needs `rpath`.
+- A program started with syscall 6 or 7 gets its starter's set. That is stricter than OpenBSD, where an exec'd
+  program starts without promises unless `execpromises` were set; RorthOX has no separate set for that.
+- The first program (`shell.elf`) starts with every category and never calls pledge, so the programs it starts
+  are unpledged too.
+- The start code every program shares (`programs/stdlib/src/start.c`) calls `get_program_arguments` and `exit`, so a
+  program needs `stdio`. `rorthox_readline` moves the cursor with `terminal_move_cursor`, so a program that reads
+  lines needs `tty` as well.
+
+### Sleep and ticks
+
+`sleep` takes milliseconds, not seconds like POSIX `sleep`. The kernel turns them into timer ticks:
+`ceil(ms / 10) + 2` at 100 Hz. The two extra ticks cover a tick that may already be pending when the sleep starts
+and the partial tick that is running, so the whole ticks that follow add up to at least the time asked for, counted
+in ticks as they arrive. `sleep(1)` therefore waits 3 ticks and `sleep(1000)` 102.
+
+`rorthox_get_ticks()` counts delivered PIT ticks since boot, nominally 100 Hz, not wall-clock time. It wraps
+modulo 2^32; use unsigned subtraction (`uint32_t elapsed = now - start`) for bounded intervals. Every value is
+valid, including values with the high bit set: this call does not return errors.
+
+## Program lookup
+
+- **Program lookup:** syscalls 6 and 7 (and so the shell) look a bare program name (no `/` or `:`) up in the
+  directories of `PROGRAM_SEARCH_PATHS` in `config.mk`, in order: by default `0:/` and then `0:/bin/`. The first
+  directory that has the file wins. Only "not found" moves on to the next directory; a name that is there but can't
+  be loaded (a directory, a broken ELF file, an empty or too big raw program) stops the lookup with an error. A name with a `/`
+  or `:` is tried once, relative to `0:/` (`bin/x.elf` means `0:/bin/x.elf`; a drive prefix like `0:/x.elf` isn't
+  understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path. The image
+  the build makes has no `bin/` directory: `shell.elf`, `blank.elf` and `dmesg.elf` are in the root.
+- **Program lookup.** The search list is fixed when the kernel is built. There's no current directory and no
+  environment, so there's no `PATH` to change at run time.
+
+## What works
+
+- **Exceptions:** a CPU exception in a user program ends only that program and the shell keeps working. An exception
+  in kernel code stops the machine with a panic screen showing the reason, `file:line`, the vector and the error
+  code (and CR2 for a page fault), and writes a panic report (registers, backtrace, the last kernel log lines) to the
+  debug port and COM1. An unmasked x87 error in a program (a division by zero after the program unmasked it in its
+  control word, say) is a #MF (vector 16) at the program's next waiting x87 instruction and ends the program the same
+  way.
+- **Programs:** ELF32 executables up to 8 MiB per file by default (each load segment gets its own zeroed memory, mapped
+  writable only when the segment is) and flat binaries up to 1 MiB, loaded at 0x400000 and run in ring 3 with their own
+  16 KiB stack. Program page padding is zeroed before the program runs. Checked syscall copies still accept only the requested allocation bytes,
+  raw file bytes, ELF segment bytes and the stack, not page padding.
+- **Tasks:** 12 process slots, a round-robin task switch on every timer tick, command-line arguments passed to
+  `main(argc, argv)`. Programs can use x87, MMX and SSE instructions, and each task has its own copy of those
+  registers (`ST0-7`, `XMM0-7`, the control words and `MXCSR`: 512 bytes in the FXSAVE format). A new task starts
+  clean (x87 control word 0x037F, `MXCSR` 0x1F80, every register empty and zero). The kernel saves and loads the
+  state only when a different task gets the CPU, not on every syscall or interrupt.
+- **Sleeping:** a program can call `sleep(milliseconds)` (syscall 12). Only that program blocks: the scheduler skips
+  it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
+  its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
+  interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
+- **Syscalls:** 29 calls through `int 0x80` (table below), with the number in `eax` and the arguments in `ebx`, `ecx`,
+  `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
+  syscall behind it returns `-ENOSYS` (-15). Every string or
+  list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
+  a bad pointer can't crash the kernel. The call fails instead and the program carries on. A file read or write
+  checks the whole buffer before it touches the disk.
+- **Console:** 80x25 VGA text with colours, scrolling and backspace across rows, and a kernel `printf`. Programs can
+  move the cursor back and forth across rows without changing the text (syscall 11); a move off the visible page is
+  refused. Kernel debug output also goes to COM1 (16550) and, in the debug and test profiles, to port 0xE9 (QEMU's `debugcon`). Buffer formatting uses `snprintf` and
+  `vsnprintf` with explicit capacities; the boot clock prints `System Time: HH:MM:SS` with leading zeros.
+- **Kernel log from programs:** syscall 28 copies whole lines of the kernel log ring to a program, from a cursor it
+  keeps, and `dmesg.elf` prints the whole log with it.
+- **Keyboard:** PS/2 scancode set 1 with Shift symbols, Caps Lock and the keypad. Num Lock starts on, so the keypad
+  types digits right away as before, whatever state the BIOS or GRUB left the keyboard in. The driver keeps track of
+  it: with it off, the keypad digits and the decimal point type nothing, while keypad `+ - * /` and Enter still work. The arrows, Home, End, Insert, Delete, Page Up and Page Down arrive as their own key codes,
+  0x100-0x109 (`KEY_*` in `config.mk`), whatever the Num Lock state. Print Screen and Pause type nothing.
+- **Shell:** reads a line, splits it at spaces and runs the first word as a program (`blank.elf hello world`).
+  Commands may have up to 32 words, including the program name; longer commands print the limit and run nothing.
+  Command lists are freed after use; running out of memory while parsing runs nothing, not a partial command.
+  While typing, Left/Right, Home/End, Backspace and Delete work anywhere in the line; Up, Down, Insert and the page
+  keys are ignored. There are no built-in commands.
+- **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`
+  and a line reader with the editing keys above (`rorthox_terminal_readline`).
+
+## Known limitations
+
+- **The kernel log is shared.** Any program can read the whole kernel log with syscall 28 (`dmesg.elf`), so it
+  sees the names and process ids of every program that starts or ends and the names other programs failed to load.
+  For any refused load it holds the path the program passed to load or run, so a program can put text of its own in
+  it and push older lines out; never the other words of its command, file data or the contents of user buffers.
+- **Command length.** A command with more than 32 words (program name included) is refused. The shell prints the
+  maximum and returns to the prompt. Other command errors still produce no diagnostic.
+- **Keyboard.** The per-process key queue holds 1024 unread keys; more are dropped. The keyboard LEDs aren't set,
+  so the Num Lock light can disagree with the state the driver keeps. With Num Lock off the keypad keys don't act as
+  arrows, Home and so on (they type nothing), and Shift doesn't flip the keypad between digits and those keys.
+  The driver drops the two bytes after each E1 (Pause), so a cut-off Pause sequence swallows up to two real key bytes.
+- **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.
+  With echo on it also stops at 1023 characters; without echo only the buffer size limits it. There's no history,
+  no overwrite mode and no scrolling inside a line: the whole line has to stay on the visible page. The screen is
+  shared, so if another program prints while a line is being edited, the echo and the cursor get out of step with
+  the line.
+- **One shared screen.** There's no per-program console: any program can move the cursor anywhere on the page
+  (syscall 11) and overwrite text that the kernel or another program printed.
+- **FPU and SSE.** Only the legacy FXSAVE state is switched (x87, MMX, `XMM0-7`, `MXCSR`). There's no XSAVE:
+  CR4.OSXSAVE stays off, so AVX instructions are invalid opcodes. A CPU without SSE can't boot RorthOX at all.
+  An unmasked SSE error should be a #XM (vector 19) that ends the program, but QEMU's TCG never raises #XM (it
+  only sets the flag in `MXCSR`), so that path hasn't been run. On AMD CPUs before Zen 2, FXSAVE and FXRSTOR leave
+  out the last x87 instruction and data pointers (FIP, FDP, FOP) unless an x87 exception is pending
+  (CVE-2006-1056), and QEMU's TCG never saves or loads them. The kernel clears them (FNINIT) before it loads a
+  task's state, so a program never sees another program's pointers; on those CPUs and under TCG it can read zero
+  instead of its own once another task has run.
+- **Shared clock.** Every process can read the same delivered tick counter; timing is not isolated between processes.
+- **Sleep timing.** A sleep is counted in 10 ms timer ticks as they arrive, not in calibrated time: it is at least
+  `ceil(ms / 10) + 2` ticks, so even `sleep(1)` waits 3 ticks. Under QEMU's TCG a late tick can make a sleep
+  up to one tick shorter than QEMU's virtual clock says, and the tick catch-up of KVM's in-kernel PIT isn't taken
+  into account. There's no upper bound on when a sleeper runs again: once it is due it waits for its turn in the
+  round robin like any other task.
+- **No way to end a sleep early.** Nothing cancels a sleep. Keys typed meanwhile go into the program's key queue
+  (if it's the one that gets the keyboard) and wait there; they don't wake it. A program started from the shell keeps
+  the keyboard while it sleeps, and the longest sleep is 2,147,483,647 ms (about 24.9 days), so a program that
+  sleeps that long holds the keyboard until a reboot.
+- **Idle only when every task sleeps.** The shell waits for keys by polling `getkey`, so while it runs the CPU never
+  halts, even when the program it started is asleep. Sleeping doesn't change which program gets the keys either.

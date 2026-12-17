@@ -5,7 +5,7 @@
 # Boots bin/os.bin in QEMU without a display, waits for the shell's ready marker on the debug log
 # (port 0xE9), runs blank.elf with two arguments through the shell and checks how it ended:
 # no kernel panic, exit status 0, and the shell starts the next program (blank.elf again, status 0).
-# The QEMU helpers and the log protocol are in scripts/qemu-lib.sh (README "Testing").
+# The QEMU helpers and the log protocol are in scripts/qemu-lib.sh (docs/testing.md).
 #
 # Usage:  ./scripts/smoke.sh            (or: make smoke)
 # Env:    IMAGE=bin/os.bin   OUT=build/smoke ($RORTHOX_TEST_ROOT/smoke when that is set)

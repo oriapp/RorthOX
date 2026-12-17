@@ -1,6 +1,6 @@
 # Shared ring-3 probe session for the syscall tests: syscheck.elf modes run one after the other in one
 # boot, each through the shell, and are judged by the program's TAP lines, its "# end" lines in the debug
-# log, and the shell still starting programs afterwards (README "Testing"). The caller sets OUT and
+# log, and the shell still starting programs afterwards (docs/testing.md). The caller sets OUT and
 # IMAGE (a copy of bin/os.bin with syscheck.elf in it) and ends with syscheck_finish and finish.
 # Each invocation of a QEMU-bearing test must run under timeout 120.
 
