@@ -6,9 +6,9 @@ INCLUDES= -I ../stdlib/src -I$(CONFIG_DIR)
 FLAGS= -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -Wno-unused-function -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
 all: $(BUILD_DIR)/dmesg.elf
 
-$(BUILD_DIR)/dmesg.elf: ${FILES} $(STDLIB) linker.ld $(CONFIG_DIR)/rorthox-config.ld
+$(BUILD_DIR)/dmesg.elf: ${FILES} $(STDLIB) ../linker.ld $(CONFIG_DIR)/rorthox-config.ld
 	@mkdir -p $(dir $@)
-	i686-elf-gcc -g -Wl,-L,$(CONFIG_DIR) -T ./linker.ld -o $(BUILD_DIR)/dmesg.elf -ffreestanding -O0 -nostdlib -fpic -g ${FILES} $(STDLIB)
+	i686-elf-gcc -g -Wl,-L,$(CONFIG_DIR) -T ../linker.ld -o $(BUILD_DIR)/dmesg.elf -ffreestanding -O0 -nostdlib -fpic -g ${FILES} $(STDLIB)
 
 $(BUILD_DIR)/dmesg.o: ./dmesg.c
 	@mkdir -p $(dir $@)
