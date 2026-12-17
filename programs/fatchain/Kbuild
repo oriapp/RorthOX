@@ -1,0 +1,3 @@
+prog-y := fatchain
+fatchain-y := fatchain.o pattern.asm.o
+image := test

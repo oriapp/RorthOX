@@ -1,0 +1,4 @@
+prog-y := disktest
+disktest-y := disktest.o
+image := test
+ccflags-y := -I$(srctree)/kernel

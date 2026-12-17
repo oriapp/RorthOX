@@ -1,0 +1,65 @@
+# User programs share the kernel's command tracking and build in parallel.
+PROG_CFLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP -fdebug-prefix-map=$(abspath $(srctree))=.
+PROG_AFLAGS = -f elf
+PROG_LDFLAGS = -g -Wl,-L,$(CONFIG_DIR) -T $(srctree)/programs/linker.ld -ffreestanding -O0 -nostdlib -fpic -g
+PROG_ROOT := $(if $(filter .,$(PROGRAM_OUT)),,$(PROGRAM_OUT)/)
+STDLIB_TARGET := $(PROG_ROOT)programs/stdlib/stdlib.elf
+STDLIB_DIR := $(PROG_ROOT)programs/stdlib/build
+
+# Read each manifest with fresh directory-local variables. Save source and flags on
+# the object, not in globals that the next Kbuild could overwrite.
+define read_program
+$(eval prog-y :=)
+$(eval prog-1 :=)
+$(eval image :=)
+$(eval ccflags-y :=)
+$(eval include $(srctree)/programs/$(1)/Kbuild)
+$(eval prog-y += $(prog-1))
+$(if $(or $(filter main,$(image)),$(filter test,$(PROFILE))),,$(eval prog-y :=))
+$(if $(prog-y),$(if $(filter-out $(1),$(prog-y)),$(error programs/$(1)/Kbuild has incorrect prog-y),$(if $(filter $(1),$(prog-y)),,$(error programs/$(1)/Kbuild has incorrect prog-y))))
+$(if $(prog-y),$(if $(filter main test,$(image)),,$(error programs/$(1)/Kbuild needs image := main or test)))
+$(foreach obj,$($(1)-y),$(eval PROG_SRC_$(PROG_ROOT)programs/$(1)/build/$(obj) := $(if $(filter $(srctree)/%,$($(obj)-src)),$($(obj)-src),$(srctree)/programs/$(1)/$(or $($(obj)-src),$(if $(filter %.asm.o,$(obj)),$(patsubst %.o,%,$(obj)),$(patsubst %.o,%.c,$(obj))))))$(eval undefine $(obj)-src))
+$(if $(prog-y),$(eval PROGRAM_TARGETS += $(PROG_ROOT)programs/$(1)/build/$(1).elf)$(eval PROGRAM_BUILD_DIRS += $(PROG_ROOT)programs/$(1)/build)$(eval PROG_OBJECTS += $(addprefix $(PROG_ROOT)programs/$(1)/build/,$($(1)-y)))$(eval PROG_LINK_$(PROG_ROOT)programs/$(1)/build/$(1).elf := $(addprefix $(PROG_ROOT)programs/$(1)/build/,$($(1)-y)))$(foreach obj,$($(1)-y),$(eval PROG_INCLUDES_$(PROG_ROOT)programs/$(1)/build/$(obj) := -I$(srctree)/programs/stdlib/src -I$(CONFIG_DIR) $(ccflags-y) -I$(srctree)/programs/$(1)/)$(eval PROG_DIR_$(PROG_ROOT)programs/$(1)/build/$(obj) := $(1))))
+$(if $(and $(prog-y),$(filter main,$(image))),$(eval IMAGE_FILES += $(PROG_ROOT)programs/$(1)/build/$(1).elf))
+$(eval undefine $(1)-y)
+endef
+
+# The library is built once, then linked with every program.
+include $(srctree)/programs/stdlib/Kbuild
+STDLIB_OBJECTS := $(addprefix $(STDLIB_DIR)/,$(lib-y))
+$(foreach obj,$(lib-y),$(eval PROG_SRC_$(STDLIB_DIR)/$(obj) := $(if $(filter rorthox.asm.o,$(obj)),$(BUILD)/config/rorthox-syscalls.asm,$(srctree)/programs/stdlib/src/$(if $(filter %.asm.o,$(obj)),$(patsubst %.o,%,$(obj)),$(patsubst %.o,%.c,$(obj))))))
+$(foreach obj,$(lib-y),$(eval PROG_INCLUDES_$(STDLIB_DIR)/$(obj) := -I$(srctree)/programs/stdlib/src -I$(CONFIG_DIR)))
+PROG_OBJECTS += $(STDLIB_OBJECTS)
+$(foreach dir,$(sort $(notdir $(patsubst %/,%,$(dir $(wildcard $(srctree)/programs/*/Kbuild))))),$(if $(filter-out stdlib,$(dir)),$(call read_program,$(dir))))
+$(foreach target,$(PROGRAM_TARGETS),$(eval $(target): $(PROG_LINK_$(target))))
+PROG_ASM_OBJECTS := $(foreach obj,$(PROG_OBJECTS),$(if $(filter %.asm,$(PROG_SRC_$(obj))),$(obj)))
+PROG_C_OBJECTS := $(filter-out $(PROG_ASM_OBJECTS),$(PROG_OBJECTS))
+PROG_C_SOURCES := $(foreach obj,$(PROG_C_OBJECTS),$(PROG_SRC_$(obj)))
+# A generated assembly stub uses a different filename than its object basename.
+$(foreach obj,$(PROG_OBJECTS),$(eval $(obj): $(PROG_SRC_$(obj)) FORCE))
+$(PROG_C_OBJECTS): | $(CONFIG_H)
+$(PROG_ASM_OBJECTS): $(CONFIG_INC)
+$(BUILD)/config/rorthox-syscalls.asm: $(BUILD)/config/syscalls.stamp
+	@test -f $@
+$(STDLIB_DIR)/rorthox.asm.o: $(BUILD)/config/rorthox-syscalls.asm
+
+cmd_prog_cc = $(CROSS_COMPILE)gcc $(PROG_INCLUDES_$@) $(if $(filter $(STDLIB_DIR)/%,$@),,-I$(srctree)/programs/$(PROG_DIR_$@)/) $(PROG_CFLAGS) -std=gnu99 -c $(PROG_SRC_$@) -o $@
+quiet_cmd_prog_cc = CC      $@
+$(PROG_C_OBJECTS): %.o: FORCE
+	@mkdir -p $(dir $@)
+	$(call if_changed_dep,prog_cc)
+cmd_prog_as = nasm $(PROG_AFLAGS) -I$(BUILD)/config/ $(PROG_SRC_$@) -o $@
+quiet_cmd_prog_as = AS      $@
+$(PROG_ASM_OBJECTS): %.o: FORCE
+	@mkdir -p $(dir $@)
+	$(call if_changed_dep,prog_as)
+cmd_prog_lib = $(CROSS_COMPILE)ld -m elf_i386 -relocatable $(STDLIB_OBJECTS) -o $@
+quiet_cmd_prog_lib = LD      $@
+$(STDLIB_TARGET): $(STDLIB_OBJECTS) FORCE
+	@mkdir -p $(dir $@)
+	$(call if_changed,prog_lib)
+cmd_prog_link = $(CROSS_COMPILE)gcc $(PROG_LDFLAGS) -o $@ $(PROG_LINK_$@) $(STDLIB_TARGET)
+quiet_cmd_prog_link = LD      $@
+$(PROGRAM_TARGETS): $(STDLIB_TARGET) $(srctree)/programs/linker.ld $(BUILD)/config/rorthox-config.ld FORCE
+	@mkdir -p $(dir $@)
+	$(call if_changed,prog_link)

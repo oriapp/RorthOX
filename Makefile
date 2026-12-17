@@ -56,7 +56,7 @@ $(call read_kbuild,)
 FILES = $(KBUILD_OBJECTS)
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
 FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fno-omit-frame-pointer -finline-functions -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
-KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -Wformat-security $(KCFLAGS)
+KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -Wformat-security -fdebug-prefix-map=$(abspath $(srctree))=. $(KCFLAGS)
 # -Os can shrink-wrap fat16 frames, so backtraces may skip its direct caller.
 KBUILD_OBJ_CFLAGS_$(BUILD)/fs/fat/fat16.o += -Os
 
@@ -66,9 +66,6 @@ FAT1_SECTOR := $(RESERVED_SECTORS)
 FAT2_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + $(SECTORS_PER_FAT))))
 ROOT_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + 2 * $(SECTORS_PER_FAT))))
 
-# Files copied into the FAT16 filesystem of the disk image (with mtools, no root needed).
-IMAGE_FILES = $(if $(filter test,$(PROFILE)),./programs/shell/build/shell.elf ./programs/blank/build/blank.elf ./programs/dmesg/build/dmesg.elf,out/$(PROFILE)/programs/shell/build/shell.elf out/$(PROFILE)/programs/blank/build/blank.elf out/$(PROFILE)/programs/dmesg/build/dmesg.elf)
-
 PROGRAM_OUT := $(if $(filter test,$(PROFILE)),.,out/$(PROFILE))
 CONFIG_DIR := $(abspath $(BUILD)/config)
 comma := ,
@@ -77,6 +74,7 @@ CONFIG_H := $(BUILD)/config/rorthox-config.h
 CONFIG_INC := $(BUILD)/config/rorthox-config.inc
 CONFIG_LD := $(BUILD)/config/rorthox-config.ld
 CONFIG_ENV := $(BUILD)/config/rorthox-config.env
+include scripts/Makefile.prog
 
 # Each rule writes one file in $(BUILD)/config, one value per line.
 $(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py config.mk Makefile
@@ -328,7 +326,7 @@ endif
 $(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
 # NASM -MD omits %include files, so retain a normal dependency for shared asm values.
 $(filter %.asm.o,$(FILES)): $(CONFIG_INC) $(BUILD)/config/syscalls.stamp
-all: $(BIN)/os.bin $(BIN)/kernel.debug $(BUILD)/compile_commands.json
+all: $(BIN)/os.bin $(BIN)/kernel.debug $(BUILD)/compile_commands.json $(CONFIG_ENV)
 $(BIN):
 	@mkdir -p $@
 $(FILES): | $(BIN)
@@ -350,10 +348,9 @@ $(BIN)/rorthox.iso: $(BIN)/kernel.bin ./kernel/boot/grub.cfg.in config.mk Makefi
 	@if ! grub-mkrescue -d /usr/lib/grub/i386-pc -o $@.tmp $(BUILD)/iso; then rm -f $@.tmp; exit 1; fi
 	mv $@.tmp $@
 
-# Recursive user builds run first. Hash only the shipped program paths and bytes;
-# refreshing the image on every make would erase files written into the disk.
+# Hash the built files; on a no-op build the image retains files written at runtime.
 .PHONY: image_files_check
-image_files_check: | user_programs
+image_files_check: $(PROGRAM_TARGETS)
 
 $(BUILD)/config/image-files.sha256: image_files_check
 	@mkdir -p $(BUILD)/config
@@ -371,7 +368,7 @@ $(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha
 	printf '\370\377\377\377' | dd of=$@ bs=$(SECTOR_SIZE) seek=$(FAT2_SECTOR) conv=notrunc status=none
 	# A matching root label is required for a clean fsck.fat check.
 	printf 'RORTHOX    \010' | dd of=$@ bs=$(SECTOR_SIZE) seek=$(ROOT_SECTOR) conv=notrunc status=none
-	mcopy -i $@ $(IMAGE_FILES) ::
+	SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-946684800} mcopy -i $@ $(IMAGE_FILES) ::
 	# The shipped programs are read-only, so the file syscalls can't overwrite them.
 	mattrib -i $@ +r $(addprefix ::,$(notdir $(IMAGE_FILES)))
 	mdir -i $@ ::
@@ -402,75 +399,21 @@ cmd_boot = nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $@
 quiet_cmd_boot = AS      $@
 $(BIN)/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC) FORCE | $(BIN)
 	$(call if_changed,boot)
-$(BUILD)/compile_commands.json: $(FILES) scripts/gen-compile-commands.py FORCE
-	@python3 scripts/gen-compile-commands.py $@.tmp $(filter-out %.asm.o,$(FILES))
+$(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-commands.py FORCE
+	@python3 scripts/gen-compile-commands.py $@.tmp $(filter-out %.asm.o,$(FILES)) $(PROG_C_OBJECTS)
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
 	@printf '%s\n' 'Targets: all iso test smoke clean help syscall-docs debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
 
-# Test programs (syscheck.elf, heaptest.elf, heapfree.elf, oomtest.elf, pathtest.elf, printoom.elf, tasktest.elf, flagstest.elf, faulttest.elf, disktest.elf, fatchain.elf, elftest.elf, ttytest.elf, libtest.elf, looktest.elf, filetest.elf, fstest.elf, pagetest.elf, budget.elf, fputest.elf, taptest.elf, klogtest.elf, profprobe.elf) go only into the test images that scripts/tests/ build, not into IMAGE_FILES.
-user_programs: | $(CONFIG_H) $(CONFIG_INC) $(CONFIG_LD) $(CONFIG_ENV)
-	cd ./programs/stdlib && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/stdlib/build)" OUT="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
-	cd ./programs/blank && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/blank/build)" STDLIB="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
-	cd ./programs/shell && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/shell/build)" STDLIB="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
-	cd ./programs/dmesg && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" BUILD_DIR="$(abspath $(PROGRAM_OUT)/programs/dmesg/build)" STDLIB="$(abspath $(PROGRAM_OUT)/programs/stdlib/stdlib.elf)" all
-ifeq ($(PROFILE),test)
-	cd ./programs/heaptest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/syscheck && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/heapfree && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/oomtest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/pathtest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/printoom && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/tasktest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/flagstest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/faulttest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/disktest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/fatchain && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/elftest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/ttytest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/libtest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/looktest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/filetest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/fstest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/pagetest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/budget && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/fputest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/taptest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/klogtest && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-	cd ./programs/profprobe && $(MAKE) CONFIG_DIR="$(CONFIG_DIR)" all
-endif
-
+user_programs: $(PROGRAM_TARGETS) $(CONFIG_ENV)
 user_programs_clean:
-	cd ./programs/stdlib && $(MAKE) clean
-	cd ./programs/blank && $(MAKE) clean
-	cd ./programs/shell && $(MAKE) clean
-	cd ./programs/dmesg && $(MAKE) clean
-ifeq ($(PROFILE),test)
-	cd ./programs/heaptest && $(MAKE) clean
-	cd ./programs/syscheck && $(MAKE) clean
-	cd ./programs/heapfree && $(MAKE) clean
-	cd ./programs/oomtest && $(MAKE) clean
-	cd ./programs/pathtest && $(MAKE) clean
-	cd ./programs/printoom && $(MAKE) clean
-	cd ./programs/tasktest && $(MAKE) clean
-	cd ./programs/flagstest && $(MAKE) clean
-	cd ./programs/faulttest && $(MAKE) clean
-	cd ./programs/disktest && $(MAKE) clean
-	cd ./programs/fatchain && $(MAKE) clean
-	cd ./programs/elftest && $(MAKE) clean
-	cd ./programs/ttytest && $(MAKE) clean
-	cd ./programs/libtest && $(MAKE) clean
-	cd ./programs/looktest && $(MAKE) clean
-	cd ./programs/filetest && $(MAKE) clean
-	cd ./programs/fstest && $(MAKE) clean
-	cd ./programs/pagetest && $(MAKE) clean
-	cd ./programs/budget && $(MAKE) clean
-	cd ./programs/fputest && $(MAKE) clean
-	cd ./programs/taptest && $(MAKE) clean
-	cd ./programs/klogtest && $(MAKE) clean
-	cd ./programs/profprobe && $(MAKE) clean
-endif
+	@for dir in $(PROGRAM_BUILD_DIRS) $(STDLIB_DIR); do \
+		if [ -d "$$dir" ]; then \
+			find "$$dir" -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf -- {} +; \
+		fi; \
+	done
+	rm -f $(STDLIB_TARGET)
 
 # clean intentionally removes all profiles, not just the selected one; always use
 # PROFILE=test (the default) to also clean the shared test program build paths.
@@ -526,5 +469,5 @@ clean: user_programs_clean
 
 .PHONY: all iso user_programs user_programs_clean smoke test clean debug run replay-record replay debug-faults
 
--include $(FILES:.o=.d)
--include $(foreach target,$(FILES) $(BIN)/kernel.bin $(BIN)/boot.bin $(BUILD)/kernel.elf $(BIN)/kernel.debug,$(dir $(target)).$(notdir $(target)).cmd)
+-include $(FILES:.o=.d) $(PROG_OBJECTS:.o=.d)
+-include $(foreach target,$(FILES) $(BIN)/kernel.bin $(BIN)/boot.bin $(BUILD)/kernel.elf $(BIN)/kernel.debug $(PROG_OBJECTS) $(PROGRAM_TARGETS) $(STDLIB_TARGET),$(dir $(target)).$(notdir $(target)).cmd)

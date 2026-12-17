@@ -1,0 +1,5 @@
+prog-y := heapfree
+heapfree-y := heapfree.o heap.o
+image := test
+ccflags-y := -I$(srctree)/kernel
+heap.o-src := $(srctree)/kernel/memory/heap/heap.c

@@ -1,0 +1,5 @@
+prog-y := syscheck
+syscheck-y := syscheck.o rawcall.o
+image := test
+ccflags-y := -I$(srctree)/kernel
+rawcall.o-src := ../filetest/rawcall.asm

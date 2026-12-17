@@ -1,0 +1,1 @@
+lib-y := start.asm.o rorthox.asm.o rorthox.o stdlib.o stdio.o string.o memory.o start.o tap.o

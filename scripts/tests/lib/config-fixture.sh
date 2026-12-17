@@ -16,13 +16,13 @@ build_tree_copy() {
     local dest="$1" source
     mkdir -p "$dest/scripts" "$dest/include/rorthox"
     cp -p Makefile config.mk "$dest/"
-    cp -p scripts/Kbuild.include scripts/gen-syscalls.py scripts/gen-compile-commands.py \
+    cp -p scripts/Kbuild.include scripts/Makefile.prog scripts/gen-syscalls.py scripts/gen-compile-commands.py \
         scripts/check-kernel-fpu.py "$dest/scripts/"
     cp -p include/rorthox/syscalls.tbl "$dest/include/rorthox/"
     while IFS= read -r source; do
         mkdir -p "$dest/$(dirname "$source")"
         cp -p "$source" "$dest/$source"
-    done < <(find kernel \( -name Kbuild -o -name linker.ld -o -path 'kernel/arch/i686/Makefile' \))
+    done < <(find kernel programs \( -name Kbuild -o -name linker.ld -o -path 'kernel/arch/i686/Makefile' \))
 }
 
 CFG="$OUT/config"

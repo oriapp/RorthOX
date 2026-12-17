@@ -1,0 +1,4 @@
+prog-y := pagetest
+pagetest-y := pagetest.o
+image := test
+ccflags-y := -I$(srctree)/kernel

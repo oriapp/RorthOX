@@ -1,0 +1,4 @@
+prog-y := shell
+shell-y := shell.o
+shell.o-src := src/shell.c
+image := main

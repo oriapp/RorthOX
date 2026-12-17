@@ -1,0 +1,3 @@
+prog-y := elftest
+elftest-y := elftest.o
+image := test

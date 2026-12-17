@@ -1,0 +1,5 @@
+prog-y := oomtest
+oomtest-y := oomtest.o heap_snapshot.o
+image := test
+ccflags-y := -I$(srctree)/kernel
+heap_snapshot.o-src := ../heapsnapshot/heap_snapshot.c

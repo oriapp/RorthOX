@@ -1,0 +1,3 @@
+prog-y := fputest
+fputest-y := fputest.o
+image := test

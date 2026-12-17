@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/kbuild
 rm -rf "$OUT"
 mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
 TREE="$OUT/tree"
 mkdir -p "$TREE"
 git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$TREE"
@@ -18,6 +19,7 @@ objects() { find "$TREE/build" -name '*.o' ! -name kernelfull.o -printf '%P\n' |
 # Compare mtimes in nanoseconds rather than the human-readable recipe output.
 snapshot() { find "$TREE/build" -name '*.o' ! -name kernelfull.o -printf '%P %T@\n' | sort > "$OUT/$1"; }
 read_files() { (cd "$TREE" && make -s --eval 'kbuild-files: ; @echo $(FILES)' kbuild-files); }
+read_program_sources() { (cd "$TREE" && make -s --eval 'kbuild-sources: ; @echo $(PROG_C_SOURCES)' kbuild-sources); }
 if ! mk all; then cat "$OUT/make.log"; exit 1; fi
 snapshot baseline
 cp "$TREE/bin/kernel.bin" "$OUT/kernel.first"
@@ -138,15 +140,80 @@ check "a new Kbuild entry links its source" "$RESULTS" 'new object' line
 # Unrelated fixture commands and objects removed from FILES must not leak into the database.
 mkdir -p "$TREE/build/tests/kbuild"
 printf '%s\n' 'savedcmd_build/tests/kbuild/stale.o := cc -c ./kernel/stale.c -o build/tests/kbuild/stale.o' > "$TREE/build/tests/kbuild/.stale.o.cmd"
-if mk all && python3 - "$TREE/build/compile_commands.json" "$(read_files)" <<'PY'
+if mk all && python3 - "$TREE/build/compile_commands.json" "$(read_files)" "$(read_program_sources)" <<'PY'
 import json,sys
 entries=json.load(open(sys.argv[1]))
 objects=[p for p in sys.argv[2].split() if p.endswith('.o') and not p.endswith('.asm.o')]
 expected={'./kernel/'+p.removeprefix('build/').removesuffix('.o')+'.c' for p in objects}
+expected.update(sys.argv[3].split())
 files={e['file'] for e in entries}
-assert len(files)==len(entries)==len(expected) and files==expected,(files^expected)
+assert len(entries)==len(objects)+len(sys.argv[3].split()) and files==expected,(files^expected)
 assert all(e.get('directory') and e.get('command') for e in entries)
 PY
 then record 'compile database'; fi
 check "the compilation database describes only current C sources" "$RESULTS" 'compile database' line
+# A new manifest is sufficient to build and optionally install a program.
+mkdir -p "$TREE/programs/probe"
+cat > "$TREE/programs/probe/probe.c" <<'C'
+int main(void) { return 0; }
+C
+printf 'prog-y := probe\nprobe-y := probe.o\nimage := test\n' > "$TREE/programs/probe/Kbuild"
+if mk all && test -f "$TREE/programs/probe/build/probe.elf" &&
+    ! mdir -i "$TREE/bin/os.bin" ::probe.elf > /dev/null 2>&1; then
+    record 'test manifest'
+fi
+check "a test manifest builds an ELF outside the shipped image" "$RESULTS" 'test manifest' line
+sed -i 's/image := test/image := main/' "$TREE/programs/probe/Kbuild"
+if mk all && mdir -i "$TREE/bin/os.bin" ::probe.elf > /dev/null 2>&1 &&
+    mattrib -i "$TREE/bin/os.bin" ::probe.elf | grep -Eq 'R'; then
+    record 'main manifest'
+fi
+check "a main manifest installs a read-only ELF" "$RESULTS" 'main manifest' line
+
+# Rebuild two tracked copies with the same source timestamps. One path uses
+# serial make, the other uses parallel make; the manifest fixes image order.
+cp -a "$TREE" "$OUT/serial"
+SERIAL="$OUT/serial"
+(cd "$SERIAL" && make -s clean > /dev/null && make -s -j1 all > "$OUT/serial.log" 2>&1)
+(cd "$TREE" && make -s clean > /dev/null && make -s -j16 all > "$OUT/parallel.log" 2>&1)
+if cmp -s "$SERIAL/bin/os.bin" "$TREE/bin/os.bin"; then record 'parallel image'; fi
+check "parallel and serial builds make the same disk image" "$RESULTS" 'parallel image' line
+
+# The debug prefix map must leave both the executable and debug info
+# independent of the absolute directory holding the source tree.
+cp -a "$TREE" "$OUT/other-path"
+OTHER="$OUT/other-path"
+(cd "$OTHER" && make -s clean > /dev/null && make -s -j16 all > "$OUT/path.log" 2>&1)
+if cmp -s "$OTHER/bin/os.bin" "$TREE/bin/os.bin" &&
+    cmp -s "$OTHER/bin/kernel.bin" "$TREE/bin/kernel.bin"; then
+    record 'path independent'
+fi
+check "two source paths build identical disk and loaded kernel bytes" "$RESULTS" 'path independent' line
+
+# A missing program build include must fail rather than silently making an empty image.
+mv "$TREE/scripts/Makefile.prog" "$TREE/scripts/Makefile.prog.tmp"
+if ! mk all; then record 'missing program rules'; fi
+mv "$TREE/scripts/Makefile.prog.tmp" "$TREE/scripts/Makefile.prog"
+check "missing program build rules stop make" "$RESULTS" 'missing program rules' line
+
+printf 'prog-y := probe other\nprobe-y := probe.o\nimage := main\n' > "$TREE/programs/probe/Kbuild"
+if ! mk all; then record 'invalid program name'; fi
+check "a manifest cannot name an extra program" "$RESULTS" 'invalid program name' line
+printf 'prog-y := probe\nprobe-y := probe.o\nprobe.o-src := $(srctree)/programs/probe/probe.c\nimage := main\n' > "$TREE/programs/probe/Kbuild"
+if mk all; then record 'absolute program source'; fi
+check "a source prefixed with srctree builds in its own directory" "$RESULTS" 'absolute program source' line
+
+if mk clean; then
+    preserved=1
+    while IFS= read -r keep; do
+        if [ ! -f "$TREE/$keep" ]; then preserved=0; break; fi
+    done < <(git ls-files 'programs/**/build/.keep')
+    if [ "$preserved" -eq 1 ] &&
+        [ -z "$(cd "$TREE" && find programs -path 'programs/*/build/*' ! -name .keep -print -quit)" ] &&
+        [ ! -e "$TREE/programs/stdlib/stdlib.elf" ]; then
+        record 'program clean'
+    fi
+fi
+check "clean keeps tracked placeholders and removes program objects" "$RESULTS" 'program clean' line
+
 tap_end kbuild

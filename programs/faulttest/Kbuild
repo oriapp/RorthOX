@@ -1,0 +1,3 @@
+prog-y := faulttest
+faulttest-y := faulttest.o faultprobe.asm.o
+image := test

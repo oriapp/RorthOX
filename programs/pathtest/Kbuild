@@ -1,0 +1,4 @@
+prog-y := pathtest
+pathtest-y := pathtest.o
+image := test
+ccflags-y := -I$(srctree)/kernel

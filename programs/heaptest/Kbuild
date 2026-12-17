@@ -1,0 +1,4 @@
+prog-y := heaptest
+heaptest-y := heaptest.o
+image := test
+ccflags-y := -I$(srctree)/kernel

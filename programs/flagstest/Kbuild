@@ -1,0 +1,3 @@
+prog-y := flagstest
+flagstest-y := flagstest.o flagsprobe.asm.o
+image := test

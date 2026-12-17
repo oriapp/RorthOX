@@ -1,0 +1,4 @@
+prog-y := libtest
+libtest-y := libtest.o
+image := test
+ccflags-y := -I$(srctree)/kernel

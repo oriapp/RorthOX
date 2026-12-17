@@ -1,0 +1,3 @@
+prog-y := filetest
+filetest-y := filetest.o rawcall.asm.o
+image := test
