@@ -50,7 +50,7 @@ static void pledge_kill(uint32_t nr, uint32_t missing)
 
     struct process *process = task->process;
     const char *category = "?";
-    for (int bit = 0; bit < ARRAY_SIZE(pledge_category_names); bit++)
+    for (size_t bit = 0; bit < ARRAY_SIZE(pledge_category_names); bit++)
     {
         if (missing & (1u << bit))
         {

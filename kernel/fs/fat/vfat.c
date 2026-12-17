@@ -308,14 +308,15 @@ int vfat_lfn_encode(const char *name, const uint8_t alias[11], uint8_t *records,
     {
         return -EINVARG;
     }
-    int len = strlen(name), count = (len + 12) / 13;
+    int len = strlen(name);
+    uint32_t count = (len + 12) / 13;
     if (capacity < count * 32)
     {
         return -EINVARG;
     }
     static const uint8_t offsets[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
     uint8_t checksum = vfat_checksum(alias);
-    for (int i = 0; i < count; i++)
+    for (uint32_t i = 0; i < count; i++)
     {
         uint8_t *record = records + i * 32;
         int ordinal = count - i;

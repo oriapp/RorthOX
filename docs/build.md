@@ -41,7 +41,7 @@ Makefile: `KBUILD_COMMON_CFLAGS` and `KBUILD_WARN_CFLAGS`. The rest is per
 side: the kernel keeps the frame pointer for backtraces and builds with
 `-mgeneral-regs-only`, the programs leave the frame pointer out.
 
-Every warning is an error (`-Werror`). On top of `-Wall` the build turns on
+Every warning is an error (`-Werror`). On top of `-Wall` the build turns on `-Wextra`,
 `-Wshadow`, `-Wstrict-prototypes`, `-Wold-style-definition`,
 `-Wmissing-prototypes`, `-Wpointer-arith`, `-Wundef`, `-Wredundant-decls` and
 `-Wformat=2`. In practice that means:

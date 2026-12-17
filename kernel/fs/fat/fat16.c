@@ -537,7 +537,7 @@ out:
 
 static void fat16_to_proper_string(char **out, const char *in, size_t size)
 {
-    int i = 0;
+    size_t i = 0;
     // Remember unsed bytes will be spaces
     // Look for space of a null terminator
     while (*in != 0x00 && *in != 0x20)
@@ -570,7 +570,7 @@ static void fat16_get_full_relative_filename(struct fat_directory_item *item, ch
     }
 }
 
-struct fat_directory_item *fat_16_clone_directory_item(struct fat_directory_item *item, int size)
+struct fat_directory_item *fat_16_clone_directory_item(struct fat_directory_item *item, size_t size)
 {
     struct fat_directory_item *item_copy = 0;
     if (size < sizeof(struct fat_directory_item))
@@ -709,7 +709,7 @@ static int fat16_read_internal_from_stream(struct disk *disk, struct disk_stream
             part = total;
         }
         uint64_t pos = (uint64_t) fat16_cluster_to_sector(private, current) * disk->sector_size + within;
-        if (pos > INT_MAX || part > INT_MAX - pos)
+        if (pos > INT_MAX || (uint64_t) part > INT_MAX - pos)
         {
             return -EIO;
         }
@@ -1692,7 +1692,7 @@ static int fat16_prepare_write(struct disk *disk)
         !h->sectors_per_cluster || (h->sectors_per_cluster & (h->sectors_per_cluster - 1)) ||
         h->fat_copies != 2 || !h->reserved_sectors || !h->sectors_per_fat ||
         !h->root_dir_entries || h->hidden_sectors || !limit ||
-        data != private->root_directory.ending_sector_pos || data > capacity || data * 512 > INT_MAX)
+        data != (uint64_t) private->root_directory.ending_sector_pos || data > capacity || data * 512 > INT_MAX)
     {
         return -EIO;
     }
@@ -1706,7 +1706,7 @@ static int fat16_prepare_write(struct disk *disk)
         sectors = 0x10000000;
     }
     uint32_t available = sectors > data ? (sectors - (uint32_t) data) / h->sectors_per_cluster : 0;
-    private->max_writable = available + 1 < (uint32_t) limit ? available + 1 : limit;
+    private->max_writable = available + 1 < (uint32_t) limit ? available + 1 : (uint32_t) limit;
     char first[512];
     char second[512];
     for (int i = 0; i < h->sectors_per_fat; i++)

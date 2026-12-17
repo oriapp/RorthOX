@@ -65,7 +65,7 @@ static int payload(int argc, char **argv)
     char line[200];
     strcpy(line, "looktest: payload ");
     strcpy(line + strlen(line), itoa(argc));
-    for (int i = 0; i < argc && strlen(line) + strlen(argv[i]) + 3 < sizeof(line); i++)
+    for (int i = 0; i < argc && strlen(line) + strlen(argv[i]) + 3 < (int) sizeof(line); i++)
     {
         strcpy(line + strlen(line), " ");
         strcpy(line + strlen(line), argv[i]);
@@ -100,7 +100,7 @@ int main(int argc, char **argv)
         const char *what[] = { "syscall 7: a broken ELF file in the root is refused", "syscall 7: an empty file in the root is refused",
                                "syscall 7: a file over the raw program limit in the root is refused", "syscall 7: a name found nowhere" };
         const int want[] = { -2, -2, -2, -1 };
-        for (int i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         {
             int res = system_with_tag(names[i], "x");
             say("s7", names[i], itoa(res));

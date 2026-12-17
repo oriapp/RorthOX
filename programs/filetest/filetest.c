@@ -268,7 +268,7 @@ static int write_mode(void)
         }
         total += n;
     }
-    CHECK(rorthox_stat(out, &st) == 0 && st.filesize == total && total > 0, "copy size", total);
+    CHECK(rorthox_stat(out, &st) == 0 && st.filesize == (uint32_t) total && total > 0, "copy size", total);
     CHECK(rorthox_close(in) == 0 && rorthox_close(out) == 0, "copy close", 0);
 
     fd = rorthox_open("0:/SUB/NOTE.TXT", RORTHOX_FILE_APPEND);
@@ -499,7 +499,7 @@ static int nospace_mode(void)
     CHECK(n == -ENOSPC, "the write that did not fit", n);
     CHECK(total > 0 && total % 65536 == 0, "bytes written before -ENOSPC", total);
     struct rorthox_file_stat st;
-    CHECK(rorthox_stat(fd, &st) == 0 && st.filesize == total, "size after -ENOSPC", st.filesize);
+    CHECK(rorthox_stat(fd, &st) == 0 && st.filesize == (uint32_t) total, "size after -ENOSPC", st.filesize);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_CUR) == total, "position after -ENOSPC", 0);
     CHECK(rorthox_write(fd, buf, 1) == -ENOSPC, "one more byte", 0);
     CHECK(rorthox_close(fd) == 0, "close", 0);

@@ -164,7 +164,7 @@ void terminal_initialize(vga_color_t bg_colour)
 {
     // Clear the BIOS stuff
     video_mem = (volatile uint16_t *)(0xB8000);
-    int x, y;
+    size_t x, y;
     terminal_row = 0;
     terminal_col = 0;
     termianl_background_color = bg_colour;
@@ -200,7 +200,7 @@ void terminal_initialize(vga_color_t bg_colour)
 void print(const char *str)
 {
     size_t len = strlen(str);
-    int i;
+    size_t i;
     for (i = 0; i < len; i++)
     {
         terminal_writechar(str[i], 15);
@@ -213,7 +213,7 @@ void print(const char *str)
 void printc(const char *str, unsigned int color)
 {
     size_t len = strlen(str);
-    int i;
+    size_t i;
     for (i = 0; i < len; i++)
     {
         terminal_writechar(str[i], color);

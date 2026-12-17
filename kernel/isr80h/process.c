@@ -22,9 +22,9 @@ static const char *const program_search_paths[] = { RORTHOX_PROGRAM_SEARCH_PATHS
 static int isr80h_load_program(const char *name, struct process **process, struct command_argument *arguments)
 {
     char path[RORTHOX_MAX_PATH];
-    int name_length = strnlen(name, sizeof(path));
+    size_t name_length = strnlen(name, sizeof(path));
     int bare = name_length > 0;
-    for (int i = 0; i < name_length; i++)
+    for (size_t i = 0; i < name_length; i++)
     {
         if (name[i] == '/' || name[i] == ':')
         {
@@ -37,7 +37,7 @@ static int isr80h_load_program(const char *name, struct process **process, struc
     for (int i = 0; i < count; i++)
     {
         const char *prefix = bare ? program_search_paths[i] : "0:/";
-        int prefix_length = strnlen(prefix, sizeof(path));
+        size_t prefix_length = strnlen(prefix, sizeof(path));
         if (prefix_length >= sizeof(path) || name_length >= sizeof(path) - prefix_length)
         {
             continue;

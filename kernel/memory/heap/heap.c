@@ -72,7 +72,7 @@ static int heap_get_entry_type(HEAP_BLOCK_TABLE_ENTRY entry)
 int heap_get_start_block(struct heap *heap, uint32_t total_blocks)
 {
     struct heap_table *table = heap->table;
-    int bc = 0;
+    uint32_t bc = 0;
     int bs = -1;
 
     for (size_t i = 0; i < table->total; i++)
