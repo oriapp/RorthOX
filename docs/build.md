@@ -34,6 +34,33 @@ the relevant objects. A no-op make leaves the image and objects untouched.
 writes `build/compile_commands.json` from saved C compilation commands for
 editor tools.
 
+## Warnings
+
+The kernel and the programs compile with the same two flag lists from the top
+Makefile: `KBUILD_COMMON_CFLAGS` and `KBUILD_WARN_CFLAGS`. The rest is per
+side: the kernel keeps the frame pointer for backtraces and builds with
+`-mgeneral-regs-only`, the programs leave the frame pointer out.
+
+Every warning is an error (`-Werror`). On top of `-Wall` the build turns on
+`-Wshadow`, `-Wstrict-prototypes`, `-Wold-style-definition`,
+`-Wmissing-prototypes`, `-Wpointer-arith`, `-Wundef`, `-Wredundant-decls` and
+`-Wformat=2`. In practice that means:
+
+- A function without parameters is declared `f(void)`, never `f()`.
+- A function used in one file only is `static`. A function another file calls
+  has its prototype in the module header. Some functions stay global because
+  a test or a gdb script finds them by name, or assembly calls them: look for
+  the name in `scripts/` before making one `static`.
+- Byte offsets on a `void *` go through `(uint8_t *)` or `uintptr_t`.
+- The kernel `printf`, `snprintf` and `vsnprintf`, `klog` and the programs'
+  `printf` carry `format(printf)`, so the compiler checks their arguments. The
+  programs' `printf` only knows `%i` and `%s`, so a `%u` compiles but prints a
+  bare `u`.
+
+`-Wno-unused-parameter` stays. Callbacks share one signature (filesystem
+operations, interrupt callbacks, syscall handlers), and many of them don't need
+every argument. Marking each one unused would add noise without finding bugs.
+
 ## Syscall ABI
 
 `include/rorthox/syscalls.tbl` defines the syscall number, name, profile, user

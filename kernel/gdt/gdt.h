@@ -29,6 +29,8 @@ struct gdt_structured
 void gdt_load(struct gdt *gdt, int limit);
 void gdt_structured_to_gdt(struct gdt *gdt, struct gdt_structured *structured_gdt, int total_entires);
 void gdt_init(void);
+// Writes one 8-byte descriptor from its base, limit and type.
+void encodeGdtEntry(uint8_t *target, struct gdt_structured source);
 
 #ifdef __cplusplus
 }

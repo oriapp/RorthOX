@@ -96,16 +96,16 @@ static const kybd_extended_scancode extended_scancodes[] = {
   {0x00, 0}
 };
 
-int classic_keyboard_init();
+int classic_keyboard_init(void);
 void classic_keyboard_handle_interrupt(struct interrupt_frame *frame);
-void keyboard_toggle_capslock();
+void keyboard_toggle_capslock(void);
 
 struct keyboard classic_keyboard = {
     .name = {"Classic"}, // Not supporting the mac one's
     .init = classic_keyboard_init,
 };
 
-int classic_keyboard_init()
+int classic_keyboard_init(void)
 {
     idt_register_interrupt_callback(ISR_KEYBOARD_INTERRUPT, classic_keyboard_handle_interrupt);
 
@@ -122,7 +122,7 @@ int classic_keyboard_init()
     return 0;
 }
 
-uint8_t classic_keyboard_scancode_to_char(uint8_t scancode)
+static uint8_t classic_keyboard_scancode_to_char(uint8_t scancode)
 {
     int shift = modifier_keys.lshift || modifier_keys.rshift;
     int caps = keyboard_get_capslock(&classic_keyboard) == KEYBOARD_CAPS_LOCK_ON;
@@ -241,13 +241,13 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
     }
 }
 
-void keyboard_toggle_capslock()
+void keyboard_toggle_capslock(void)
 {
     KEYBOARD_CAPS_LOCK_STATE old_state = keyboard_get_capslock(&classic_keyboard);
     keyboard_set_capslock(&classic_keyboard, old_state == KEYBOARD_CAPS_LOCK_ON ? KEYBOARD_CAPS_LOCK_OFF : KEYBOARD_CAPS_LOCK_ON);
 }
 
-struct keyboard *classic_init()
+struct keyboard *classic_init(void)
 {
     return &classic_keyboard; // the address
 }

@@ -63,6 +63,7 @@ check "removing KCFLAGS rebuilds all C objects" "$RESULTS" 'flags restored' line
 # An isolated local flag must affect only its own object, then link the image.
 cat > "$TREE/kernel/probe.h" <<'C'
 #define KBUILD_PROBE_VALUE 7
+int kbuild_probe_symbol(void);
 C
 cat > "$TREE/kernel/probe.c" <<'C'
 #include "probe.h"

@@ -63,7 +63,7 @@ int pit_init(void)
 }
 subsys_initcall(pit_init);
 
-uint32_t pit_get_ticks()
+uint32_t pit_get_ticks(void)
 {
     return jiffies;
 }

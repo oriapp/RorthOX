@@ -62,7 +62,8 @@ int diskstreamer_read(struct disk_stream *stream, void *out, int total)
 
         for (int i = 0; i < total_to_read; i++)
         {
-            *(char*)out++ = buf[offset+i];
+            *(char *)out = buf[offset+i];
+            out = (char *)out + 1;
         }
 
         stream->pos += total_to_read;

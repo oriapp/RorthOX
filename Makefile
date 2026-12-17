@@ -67,8 +67,12 @@ endef
 $(call read_kbuild,)
 FILES = $(KBUILD_OBJECTS)
 INCLUDES = -I./kernel -I./include -I$(BUILD)/config
-FLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fno-omit-frame-pointer -finline-functions -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP
-KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -Wformat-security -fdebug-prefix-map=$(abspath $(srctree))=. $(KCFLAGS)
+# The kernel and the programs share these two lists (scripts/Makefile.prog). docs/build.md#warnings
+# says why -Wno-unused-parameter stays.
+KBUILD_COMMON_CFLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -finline-functions -fno-builtin -nostdlib -nostartfiles -nodefaultlibs -O0 -Iinc -MMD -MP
+KBUILD_WARN_CFLAGS = -Wall -Werror -Wno-unused-parameter -Wshadow -Wstrict-prototypes -Wold-style-definition -Wmissing-prototypes -Wpointer-arith -Wundef -Wredundant-decls -Wformat=2
+FLAGS = $(KBUILD_COMMON_CFLAGS) -fno-omit-frame-pointer $(KBUILD_WARN_CFLAGS)
+KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -fdebug-prefix-map=$(abspath $(srctree))=. $(KCFLAGS)
 # -Os can shrink-wrap fat16 frames, so backtraces may skip its direct caller.
 KBUILD_OBJ_CFLAGS_$(BUILD)/fs/fat/fat16.o += -Os
 

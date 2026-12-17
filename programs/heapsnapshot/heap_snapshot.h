@@ -34,4 +34,9 @@ int heap_snapshot_free(void);
 // The free run in the copy starting at or after block *start. Returns its length, 0 if there is none.
 int heap_snapshot_next_run(int *start);
 
+// The debugger breaks on these two by name; programs don't call them.
+void heap_snapshot_wait(unsigned char *buffer, volatile unsigned int *ack, unsigned int sequence, unsigned int size,
+    void *wrapper);
+void heap_snapshot_end(unsigned int requests);
+
 #endif

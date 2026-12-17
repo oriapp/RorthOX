@@ -14,7 +14,7 @@ typedef int KEYBOARD_CAPS_LOCK_STATE;
 
 struct process;
 
-typedef int (*KEYBOARD_INIT_FUNCTION)();
+typedef int (*KEYBOARD_INIT_FUNCTION)(void);
 
 
 struct keyboard
@@ -33,7 +33,7 @@ void keyboard_set_capslock(struct keyboard *keyboard, KEYBOARD_CAPS_LOCK_STATE s
 KEYBOARD_CAPS_LOCK_STATE keyboard_get_capslock(struct keyboard *keyboard);
 // A key is a byte (1-255) or one of the RORTHOX_KEY_* values. 0 means no key.
 void keyboard_push(uint16_t key);
-uint16_t keyboard_pop();
+uint16_t keyboard_pop(void);
 
 #ifdef __cplusplus
 }

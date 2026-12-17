@@ -41,7 +41,7 @@ void panic(const char *msg)
 
 // switch the page directory to the kernel page directory
 // including the registers
-void kernel_page()
+void kernel_page(void)
 {
     kernel_registers();
     paging_switch(kernel_chunk);
@@ -49,7 +49,7 @@ void kernel_page()
 
 // Both boot paths (the boot sector and GRUB) reach this from _start in kernel.asm.
 // Runs with IF=0. No step may enable interrupts: the first IRQ arrives at the iret into the shell.
-void kernel_main()
+void kernel_main(void)
 {
     terminal_initialize(KERNEL_BACKGROUND_COLOR); // first: panic() and every later step print through it
 

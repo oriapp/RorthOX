@@ -23,7 +23,7 @@ static uint16_t terminal_col = 0;
 static uint8_t terminal_color = 0;
 static uint8_t termianl_background_color = 0;
 
-void checkIndent();
+void checkIndent(void);
 
 /// @brief Puts a char into video memory
 /// @param x pos
@@ -46,7 +46,7 @@ void terminal_putchar(int x, int y, char c, char colour)
 
 /// @brief Simulates delete key: moves back one cell (to the last column of the row above at
 /// column 0) and erases that cell
-void terminal_backspace()
+void terminal_backspace(void)
 {
     if (terminal_row == 0 && terminal_col == 0)
     {
@@ -116,18 +116,6 @@ void terminal_writechar(char c, char colour)
     update_cursor(terminal_col, terminal_row);
 }
 
-/// @brief Enables cursor
-/// @param cursor_start  pos
-/// @param cursor_end pos
-void enable_cursor(uint8_t cursor_start, uint8_t cursor_end)
-{
-    outb(0x3D4, 0x0A);
-    outb(0x3D5, (insb(0x3D5) & 0xC0) | cursor_start);
-
-    outb(0x3D4, 0x0B);
-    outb(0x3D5, (insb(0x3D5) & 0xE0) | cursor_end);
-}
-
 /// @brief moves cursor to coordinates
 /// @param x pos
 /// @param y pos
@@ -160,14 +148,6 @@ void update_cursor(uint8_t x, uint8_t y)
 //     outb(VGA_CTRL_PORT, VGA_CTRL_DISABLE_CURSOR);
 //     outb(VGA_DATA_PORT, cursor_end & 0x1F);
 // }
-
-void console_sync_cursor(void)
-{
-    outb(0x3D4, 0x0F);
-    outb(0x3D5, (uint8_t)(cursor_pos & 0xFF));
-    outb(0x3D4, 0x0E);
-    outb(0x3D5, (uint8_t)((cursor_pos >> 8) & 0xFF));
-}
 
 /// @brief Initilize values and screen, also deletes BIOS info and etc
 void terminal_background_color(vga_color_t colour);
@@ -258,7 +238,7 @@ static void terminal_scroll(void)
 }
 
 /// @brief call when using video memory directly, avoid overflowing a row or the screen
-void checkIndent()
+void checkIndent(void)
 {
     if (terminal_col >= VGA_WIDTH)
     {
@@ -283,7 +263,7 @@ int printf(const char *format, ...)
     return count;
 }
 
-void print_bool(int b)
+static void print_bool(int b)
 {
     if (b)
     {
@@ -295,7 +275,7 @@ void print_bool(int b)
     }
 }
 
-void print_bin(unsigned int x)
+static void print_bin(unsigned int x)
 {
     print("0b");
     char buf[33];

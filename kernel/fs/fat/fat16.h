@@ -6,7 +6,16 @@
 extern "C" {
 #endif
 
-const struct filesystem *fat16_init();
+const struct filesystem *fat16_init(void);
+
+// Internal to fat16.c; declared here because the tests find them by name.
+struct fat_directory;
+struct fat_directory_item;
+struct fat_item;
+struct fat_directory_item *fat_16_clone_directory_item(struct fat_directory_item *item, int size);
+struct fat_directory *fat16_load_fat_directory(struct disk *disk, struct fat_directory_item *item);
+struct fat_item *fat16_new_fat_item_for_directory_item(struct disk *disk, struct fat_directory_item *item);
+struct fat_item *fat16_get_directory_entry(struct disk *disk, struct path_part *path);
 
 #ifdef __cplusplus
 }

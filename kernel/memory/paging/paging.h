@@ -29,7 +29,7 @@ struct paging_4gb_chunk
 
 struct paging_4gb_chunk *paging_new_4gb(uint8_t flags);
 void paging_switch(struct paging_4gb_chunk *directory);
-void enable_paging();
+void enable_paging(void);
 
 // Mutate inactive task directories only, with IF=0 and kernel CR3 loaded.
 // Reloading task CR3 invalidates translations before return; no global pages,

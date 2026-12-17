@@ -22,13 +22,13 @@ enum
     cmos_data = 0x71
 };
 
-int get_update_in_progress_flag()
+static inline int get_update_in_progress_flag(void)
 {
     outb((unsigned short)cmos_address, 0x0A);
     return (insb((unsigned short)cmos_data) & 0x80);
 }
 
-unsigned char get_RTC_register(int reg)
+static inline unsigned char get_RTC_register(int reg)
 {
     outb((unsigned short)cmos_address, reg);
     return insb((unsigned short)cmos_data);
@@ -36,7 +36,7 @@ unsigned char get_RTC_register(int reg)
 
 int timezone_offset = 180; // -3 hours (in minutes)
 
-void read_rtc()
+static inline void read_rtc(void)
 {
     unsigned char century = 0;
     unsigned char last_second;
@@ -155,7 +155,7 @@ static int rtc_format_token(char *buffer, size_t capacity, char token)
     return snprintf(buffer, capacity, "%s%d", value < 10 ? " " : "", value);
 }
 
-char *getformattedtime(const char *format)
+static inline char *getformattedtime(const char *format)
 {
     if (!format)
         return NULL;
@@ -190,7 +190,7 @@ char *getformattedtime(const char *format)
     return result;
 }
 
-char *gettime()
+static inline char *gettime(void)
 {
     size_t capacity = sizeof("255:255:255");
     char *result = kmalloc(capacity);
@@ -205,7 +205,7 @@ char *gettime()
     return result;
 }
 
-void printtime()
+static inline void printtime(void)
 {
     char time[sizeof("255:255:255\n")];
     read_rtc();

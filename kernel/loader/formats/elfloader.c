@@ -54,12 +54,7 @@ struct elf32_shdr *elf_section(struct elf_header *header, int index)
 void *elf_phdr_phys_address(struct elf_file *file, struct elf32_phdr *phdr)
 {
     unsigned int index = phdr - elf_pheader(elf_header(file));
-    return file->segment_memory[index] + (phdr->p_vaddr & (PAGING_PAGE_SIZE - 1));
-}
-
-char *elf_str_table(struct elf_header *header)
-{
-    return (char*) header +elf_section(header, header->e_shstrndx)->sh_offset;
+    return (uint8_t *)file->segment_memory[index] + (phdr->p_vaddr & (PAGING_PAGE_SIZE - 1));
 }
 
 void *elf_virtual_base(struct elf_file *file)
@@ -82,7 +77,7 @@ void *elf_phys_end(struct elf_file *file)
     return file->physical_end_address;
 }
 
-int elf_validate_loaded(struct elf_file *file)
+static int elf_validate_loaded(struct elf_file *file)
 {
     if (file->in_memory_size < sizeof(elf_signature) || !elf_valid_signature(file->elf_memory))
     {
@@ -160,7 +155,7 @@ int elf_validate_loaded(struct elf_file *file)
     return entry_found ? RORTHOX_ALL_OK : -EINVARG;
 }
 
-int elf_process_phdr_pt_load(struct elf_file *elf_file, struct elf32_phdr *phdr)
+static int elf_process_phdr_pt_load(struct elf_file *elf_file, struct elf32_phdr *phdr)
 {
     if (!phdr->p_memsz)
     {
@@ -178,26 +173,26 @@ int elf_process_phdr_pt_load(struct elf_file *elf_file, struct elf32_phdr *phdr)
     elf_file->segment_memory[index] = memory;
     if (phdr->p_filesz)
     {
-        memcpy(memory + page_offset, elf_memory(elf_file) + phdr->p_offset, phdr->p_filesz);
+        memcpy((uint8_t *)memory + page_offset, (uint8_t *)elf_memory(elf_file) + phdr->p_offset, phdr->p_filesz);
     }
 
     if (elf_file->virtual_base_address >= (void*) phdr->p_vaddr || elf_file->virtual_base_address == 0x00)
     {
         elf_file->virtual_base_address = (void*) phdr->p_vaddr;
 
-        elf_file->physical_base_address = memory + page_offset;
+        elf_file->physical_base_address = (uint8_t *)memory + page_offset;
     }
 
     unsigned int end_virtual_address = phdr->p_vaddr + phdr->p_memsz;
     if (elf_file->virtual_end_address <= (void*)(end_virtual_address) || elf_file->virtual_end_address == 0x00)
     {
         elf_file->virtual_end_address = (void*) end_virtual_address;
-        elf_file->physical_end_address = memory + page_offset + phdr->p_memsz;
+        elf_file->physical_end_address = (uint8_t *)memory + page_offset + phdr->p_memsz;
     }
     return 0;
 }
 
-int elf_process_pheader(struct elf_file *elf_file, struct elf32_phdr *phdr)
+static int elf_process_pheader(struct elf_file *elf_file, struct elf32_phdr *phdr)
 {
     int res = 0;
     switch (phdr->p_type)
@@ -210,7 +205,7 @@ int elf_process_pheader(struct elf_file *elf_file, struct elf32_phdr *phdr)
     return res;
 }
 
-int elf_process_pheaders(struct elf_file *elf_file)
+static int elf_process_pheaders(struct elf_file *elf_file)
 {
     int res = 0;
     struct elf_header *header = elf_header(elf_file);
@@ -227,7 +222,7 @@ int elf_process_pheaders(struct elf_file *elf_file)
     return res;
 }
 
-int elf_process_loaded(struct elf_file *elf_file)
+static int elf_process_loaded(struct elf_file *elf_file)
 {
     int res = 0;
     struct elf_header *header = elf_header(elf_file);
@@ -324,7 +319,7 @@ int elf_load(const char *filename, struct elf_file **file_out)
     memcpy(elf_file->elf_memory, signature, sizeof(signature));
     if (stat.filesize > sizeof(signature))
     {
-        res = fread(elf_file->elf_memory + sizeof(signature), stat.filesize - sizeof(signature), 1, fd);
+        res = fread((uint8_t *)elf_file->elf_memory + sizeof(signature), stat.filesize - sizeof(signature), 1, fd);
         if (res < 0)
         {
             goto out;

@@ -1,5 +1,5 @@
 # User programs share the kernel's command tracking and build in parallel.
-PROG_CFLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -fomit-frame-pointer -finline-functions -fno-builtin -Werror -Wno-unused-label -Wno-cpp -Wno-unused-parameter -nostdlib -nostartfiles -nodefaultlibs -Wall -O0 -Iinc -MMD -MP -fdebug-prefix-map=$(abspath $(srctree))=.
+PROG_CFLAGS = $(KBUILD_COMMON_CFLAGS) -fomit-frame-pointer $(KBUILD_WARN_CFLAGS) -fdebug-prefix-map=$(abspath $(srctree))=.
 PROG_AFLAGS = -f elf
 PROG_LDFLAGS = -g -Wl,-L,$(GEN_CONFIG_DIR) -T $(srctree)/programs/linker.ld -ffreestanding -O0 -nostdlib -fpic -g
 PROG_ROOT := $(if $(filter .,$(PROGRAM_OUT)),,$(PROGRAM_OUT)/)

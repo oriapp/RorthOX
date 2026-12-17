@@ -96,7 +96,7 @@ void keyboard_push(uint16_t c)
     process->keyboard.tail++;
 }
 
-uint16_t keyboard_pop()
+uint16_t keyboard_pop(void)
 {
     if (!task_current())
     {

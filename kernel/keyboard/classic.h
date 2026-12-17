@@ -20,7 +20,7 @@ typedef struct {
 #define ISR_KEYBOARD_INTERRUPT (RORTHOX_PIC_MASTER_VECTOR_BASE + 1)
 #define KEYBOARD_INPUT_PORT 0x60
 
-struct keyboard *classic_init();
+struct keyboard *classic_init(void);
 
 #ifdef __cplusplus
 }

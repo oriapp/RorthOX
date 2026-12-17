@@ -89,7 +89,7 @@ out:
     return root_command;
 }
 
-int rorthox_getkeyblock()
+int rorthox_getkeyblock(void)
 {
     int val = 0;
     do

@@ -86,7 +86,7 @@ bool paging_is_aligned(void *addr)
     return ((uint32_t)addr % PAGING_PAGE_SIZE) == 0;
 }
 
-int paging_get_indexes(void *virtual_address, uint32_t *directory_index_out, uint32_t *table_index_out)
+static int paging_get_indexes(void *virtual_address, uint32_t *directory_index_out, uint32_t *table_index_out)
 {
     int res = 0;
     if (!paging_is_aligned(virtual_address))
@@ -265,7 +265,7 @@ void *paging_get_physical_address(uint32_t *directory, void *virt)
 {
     void *virt_addr_new = (void*) paging_align_to_lower_page(virt);
     void *difference = (void*)((uint32_t) virt - (uint32_t) virt_addr_new);
-    return (void*)((paging_get(directory, virt_addr_new) & 0xFFFFF000) + difference);
+    return (void*)((paging_get(directory, virt_addr_new) & 0xFFFFF000) + (uint32_t)difference);
 }
 
 int paging_user_translate(uint32_t *directory, uint32_t address, int write, void **physical)

@@ -119,7 +119,7 @@ int process_load(const char *filename, struct process **process, uint32_t promis
 int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises);
 int process_load_switch(const char *filename, struct process **process, uint32_t promises);
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises);
-struct process *process_current();
+struct process *process_current(void);
 struct process *process_get(int process_id);
 int process_terminate(struct process *process);
 int process_open_file(struct process *process, const char *path, int mode);
@@ -127,6 +127,7 @@ int process_open_file_policy(struct process *process, const char *path, int mode
 int process_file_descriptor(struct process *process, int handle);
 int process_close_file(struct process *process, int handle);
 void process_close_files(struct process *process);
+int process_map_memory(struct process *process);
 
 #ifdef __cplusplus
 }

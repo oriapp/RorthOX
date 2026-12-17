@@ -150,7 +150,7 @@ static int ata_select(unsigned int lba)
 }
 
 // Read 1 to 256 sectors from the primary master with LBA28 PIO (READ SECTORS).
-int disk_read_sector(unsigned int lba, int total, void *buf)
+static int disk_read_sector(unsigned int lba, int total, void *buf)
 {
     if (!buf || total < 1 || total > ATA_MAX_SECTORS)
     {

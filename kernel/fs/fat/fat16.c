@@ -222,7 +222,7 @@ static const struct filesystem fat16_fs =
         .rename = fat16_rename
     };
 
-const struct filesystem *fat16_init()
+const struct filesystem *fat16_init(void)
 {
     return &fat16_fs;
 }
@@ -248,7 +248,7 @@ static int fat16_init_private(struct disk *disk, struct fat_private *private)
     return 0;
 }
 
-int fat16_sector_to_absolute(struct disk *disk, int sector)
+static int fat16_sector_to_absolute(struct disk *disk, int sector)
 {
     return sector * disk->sector_size;
 }
@@ -364,7 +364,7 @@ static int fat16_directory_next(struct fat_directory_cursor *cursor, struct fat_
     return 1;
 }
 
-int fat16_get_total_items_for_directory(struct disk *disk, uint32_t directory_start_sector)
+static int fat16_get_total_items_for_directory(struct disk *disk, uint32_t directory_start_sector)
 {
     struct fat_private *private = disk->fs_private;
     uint32_t data = private->root_directory.ending_sector_pos;
@@ -402,7 +402,7 @@ int fat16_get_total_items_for_directory(struct disk *disk, uint32_t directory_st
     return res < 0 ? res : total;
 }
 
-int fat16_get_root_directory(struct disk *disk, struct fat_private *fat_private, struct fat_directory *directory)
+static int fat16_get_root_directory(struct disk *disk, struct fat_private *fat_private, struct fat_directory *directory)
 {
     int res = 0;
     struct fat_directory_item *dir = 0x00;
@@ -535,7 +535,7 @@ out:
     return res;
 }
 
-void fat16_to_proper_string(char **out, const char *in, size_t size)
+static void fat16_to_proper_string(char **out, const char *in, size_t size)
 {
     int i = 0;
     // Remember unsed bytes will be spaces
@@ -558,7 +558,7 @@ void fat16_to_proper_string(char **out, const char *in, size_t size)
     **out = 0x00;
 }
 
-void fat16_get_full_relative_filename(struct fat_directory_item *item, char *out, int max_len)
+static void fat16_get_full_relative_filename(struct fat_directory_item *item, char *out, int max_len)
 {
     memset(out, 0x00, max_len);
     char *out_tmp = out;
@@ -754,7 +754,7 @@ static int fat16_read_internal(struct disk *disk, struct fat_file_descriptor *de
                                           desc->pos, total, out, &desc->cursor);
 }
 
-void fat16_free_directory(struct fat_directory *directory)
+static void fat16_free_directory(struct fat_directory *directory)
 {
     if (!directory)
     {
@@ -769,7 +769,7 @@ void fat16_free_directory(struct fat_directory *directory)
     kfree(directory);
 }
 
-void fat16_fat_item_free(struct fat_item *item)
+static void fat16_fat_item_free(struct fat_item *item)
 {
     if (item->type == FAT_ITEM_TYPE_DIRECTORY)
     {
@@ -893,7 +893,7 @@ struct fat_item *fat16_new_fat_item_for_directory_item(struct disk *disk, struct
     return f_item;
 }
 
-struct fat_item *fat16_find_item_in_directory(struct disk *disk, struct fat_directory *directory, const char *name)
+static struct fat_item *fat16_find_item_in_directory(struct disk *disk, struct fat_directory *directory, const char *name)
 {
     struct fat_item *f_item = ERR_PTR(-ENOENT);
     char tmp_filename[RORTHOX_MAX_PATH];

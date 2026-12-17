@@ -34,7 +34,7 @@ static void bad(const char *what, const char *path, uint32_t cursor, void *out, 
     bad_cases++;
     if (res != -EINVARG || written)
     {
-        printf("fstest: bad FAIL %s cursor %i result %i%s\n", what, cursor, res, written ? " wrote" : "");
+        printf("fstest: bad FAIL %s cursor %i result %i%s\n", what, (int)cursor, res, written ? " wrote" : "");
         tap_fail("bad", what);
         tap_note("bad result", res);
         bad_failed++;
@@ -561,7 +561,7 @@ int main(int argc, char **argv)
             ((out.attributes & 0x10) && out.filesize) ||
             !zero_tail(out.name, sizeof(out.name)) || !zero_tail(out.short_name, sizeof(out.short_name)) ||
             out.reserved[0] || out.reserved[1] || out.reserved[2]) goto fail;
-        printf("entry %i %i %i %s | %s\n", next, out.filesize, out.attributes, out.name, out.short_name);
+        printf("entry %i %i %i %s | %s\n", next, (int)out.filesize, (int)out.attributes, out.name, out.short_name);
         // The same entry on the debug log: "# entry <cursor> <size> <attributes> <name> | <short name>".
         char fields[320];
         strcpy(fields, itoa(out.filesize));

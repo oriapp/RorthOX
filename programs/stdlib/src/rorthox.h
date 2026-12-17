@@ -23,7 +23,7 @@ struct process_arguments
 
 /* Other user-library functions are implemented in C. */
 // Blocks until a byte or special key is available; keep the result in an int.
-int rorthox_getkeyblock();
+int rorthox_getkeyblock(void);
 // Counts ASCII-space-separated words, stopping at RORTHOX_MAX_COMMAND_ARGUMENTS + 1.
 int rorthox_command_word_count(const char *command);
 // The caller owns the returned list; failure returns NULL, never a partial list.

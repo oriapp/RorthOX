@@ -6,7 +6,7 @@
 #include "disk/disk.h"
 #include "fat/fat16.h"
 #include "status.h"
-#include "kernel.h"
+#include "include/kernel/tty.h"
 #include "include/kernel/err.h"
 #include "include/kernel/init.h"
 
@@ -15,7 +15,7 @@
 const struct filesystem *filesystems[RORTHOX_MAX_FILESYSTEMS]; // An array of fs pointers
 struct file_descriptor *file_descriptors[RORTHOX_MAX_FILE_DESCRIPTORS];
 
-static const struct filesystem **fs_get_free_filesystem()
+static const struct filesystem **fs_get_free_filesystem(void)
 {
     int i;
     for (i = 0; i < RORTHOX_MAX_FILESYSTEMS; i++)
@@ -44,12 +44,12 @@ void fs_insert_filesystem(const struct filesystem *filesystem)
     *fs = filesystem;
 }
 
-static void fs_static_load()
+static void fs_static_load(void)
 {
     fs_insert_filesystem(fat16_init());
 }
 
-void fs_load()
+static void fs_load(void)
 {
     memset(filesystems, 0, sizeof(filesystems));
     fs_static_load();
@@ -125,7 +125,7 @@ const struct filesystem *fs_resolve(struct disk *disk)
     return fs;
 }
 
-FILE_MODE file_get_mode_by_string(const char *str)
+static FILE_MODE file_get_mode_by_string(const char *str)
 {
     FILE_MODE mode = FILE_MODE_INVALID;
     if (strncmp(str, "r", 1) == 0)

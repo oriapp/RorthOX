@@ -114,10 +114,10 @@ struct task *task_new(struct process *process);
 void task_publish(struct task *task);
 // Destroy a detached task whose page directory is inactive.
 void task_discard(struct task *task);
-struct task *task_current();
+struct task *task_current(void);
 // The task whose x87/SSE state is in the CPU, or NULL.
 struct task *task_fpu_owner(void);
-struct task *task_get_next();
+struct task *task_get_next(void);
 // Unlink and destroy a published task.
 int task_free(struct task *task);
 
@@ -126,23 +126,23 @@ int task_free(struct task *task);
 // No master PIC interrupt may still be in service: a caller coming from an IRQ sends its EOI
 // first. The 8259 holds back that IRQ and every lower-priority one while it is in service
 // (IRQ0 blocks both the tick and the keyboard), so the idle halt could wait forever.
-void task_next() __attribute__((noreturn));
+void task_next(void) __attribute__((noreturn));
 // Marks the current task sleeping until the PIT counter reaches deadline, then task_next().
 // Does not return: the caller's kernel stack is dropped. Set the task's saved eax first.
 void task_sleep_until(uint32_t deadline) __attribute__((noreturn));
 // Wakes every sleeping task whose deadline is due at now (wrap-safe). IF=0, from the PIT tick.
 void task_wake_sleepers(uint32_t now);
 int task_switch(struct task *task);
-int task_page();
+int task_page(void);
 int task_page_task(struct task *task);
 
-void task_run_first_ever_task();
+void task_run_first_ever_task(void);
 
 // Will drop us into user land
 void task_return(struct registers *regs) __attribute__((noreturn));
 
 void restore_general_purpose_registers(struct registers *regs);
-void user_registers();
+void user_registers(void);
 
 void task_current_save_state(struct interrupt_frame *frame);
 

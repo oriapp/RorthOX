@@ -392,6 +392,11 @@ static unsigned int least_ticks(int milliseconds)
     return (milliseconds + 9) / 10 + 2;
 }
 
+// sleep.sh and lib/sleep_peer.py break on these three by symbol.
+void lt_sleeper_woke(void);
+void lt_peer_sample(unsigned int number, unsigned int tick);
+void lt_peer_done(unsigned int samples);
+
 // sleep.sh breaks here (by symbol) once the sleeper's sleep(1000) has returned and checks from
 // the host that the sleeper runs again: runnable, past its deadline, in its own page directory.
 __attribute__((noinline, noipa)) void lt_sleeper_woke(void)

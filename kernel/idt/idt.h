@@ -62,10 +62,13 @@ _Static_assert(offsetof(struct interrupt_frame, esp) == 48, "the CPU puts the ri
 _Static_assert(offsetof(struct interrupt_frame, ss) == 52, "the CPU puts the ring 3 ss at 52");
 _Static_assert(sizeof(struct interrupt_frame) == 56, "struct interrupt_frame must stay 56 bytes");
 
-void idt_init();
+void idt_init(void);
 void pic_send_eoi(int interrupt);
-void enable_interrupts();
-void disable_interrupts();
+void enable_interrupts(void);
+void disable_interrupts(void);
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback);
+// Called from the stubs in idt.asm only.
+void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr2);
+void *isr80h_handler(int command, struct interrupt_frame *frame);
 
 #endif // !IDT_H

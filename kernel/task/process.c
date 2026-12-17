@@ -28,7 +28,7 @@ static void process_init(struct process *process)
     memset(process, 0, sizeof(struct process));
 }
 
-struct process *process_current()
+struct process *process_current(void)
 {
     return current_process;
 }
@@ -128,7 +128,7 @@ void *process_malloc(struct process *process, size_t size)
     }
 
     process_check_user_memory(ptr);
-    int res = paging_map_to(process->task->page_directory, ptr, ptr, paging_align_address(ptr+size), PAGING_IS_WRITEABLE | PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
+    int res = paging_map_to(process->task->page_directory, ptr, ptr, paging_align_address((uint8_t *)ptr + size), PAGING_IS_WRITEABLE | PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
     if (res < 0)
     {
         // Range mapping is atomic: no user mapping was published on failure.
@@ -252,7 +252,7 @@ void process_free(struct process *process, void *ptr)
         return;
     }
 
-    int res = paging_map_to(process->task->page_directory, allocation->ptr, allocation->ptr, paging_align_address(allocation->ptr + allocation->size), PAGING_IS_PRESENT | PAGING_IS_WRITEABLE);
+    int res = paging_map_to(process->task->page_directory, allocation->ptr, allocation->ptr, paging_align_address((uint8_t *)allocation->ptr + allocation->size), PAGING_IS_PRESENT | PAGING_IS_WRITEABLE);
     if (res < 0)
     {
         return;
@@ -267,7 +267,7 @@ void process_free(struct process *process, void *ptr)
     kfree(ptr);
 }
 
-int process_terminate_allocation(struct process *process)
+static int process_terminate_allocation(struct process *process)
 {
     int i;
     for (i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)
@@ -296,19 +296,19 @@ static void process_release_remaining_allocations(struct process *process)
     }
 }
 
-int process_free_binary_data(struct process *process)
+static int process_free_binary_data(struct process *process)
 {
     kfree(process->ptr);
     return 0;
 }
 
-int process_free_elf_data(struct process *process)
+static int process_free_elf_data(struct process *process)
 {
     elf_close(process->elf_file);
     return 0;
 }
 
-int process_free_program_data(struct process *process)
+static int process_free_program_data(struct process *process)
 {
     int res = 0;
     
@@ -328,7 +328,7 @@ int process_free_program_data(struct process *process)
     return res;
 }
 
-void process_switch_to_any()
+static void process_switch_to_any(void)
 {
     int i;
     for (i = 0; i < RORTHOX_MAX_PROCESSES; i++)
@@ -462,7 +462,7 @@ void process_get_arguments(struct process *process, int *argc, char ***argv)
     *argv = process->arguments.argv;
 }
 
-int process_count_command_arguments(struct command_argument *root_argument)
+static int process_count_command_arguments(struct command_argument *root_argument)
 {
     struct command_argument *current = root_argument;
     int i = 0;
@@ -618,10 +618,10 @@ static int process_load_data(const char *filename, struct process *process)
     return res;
 }
 
-int process_map_binary(struct process *process)
+static int process_map_binary(struct process *process)
 {
     process_check_user_memory(process->ptr);
-    return paging_map_to(process->task->page_directory, (void*) RORTHOX_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address(process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
+    return paging_map_to(process->task->page_directory, (void*) RORTHOX_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address((uint8_t *)process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
 }
 
 static int process_map_elf(struct process *process)
@@ -645,7 +645,7 @@ static int process_map_elf(struct process *process)
         {
             flags |= PAGING_IS_WRITEABLE;
         }
-        res = paging_map_to(process->task->page_directory, paging_align_to_lower_page((void*)phdr->p_vaddr), paging_align_to_lower_page(phdr_phys_address), paging_align_address(phdr_phys_address+phdr->p_memsz), flags);
+        res = paging_map_to(process->task->page_directory, paging_align_to_lower_page((void*)phdr->p_vaddr), paging_align_to_lower_page(phdr_phys_address), paging_align_address((uint8_t *)phdr_phys_address + phdr->p_memsz), flags);
         if (res < 0)
         {
             break;
@@ -680,13 +680,13 @@ int process_map_memory(struct process *process)
 
     // Finally map the stack
     process_check_user_memory(process->stack);
-    res = paging_map_to(process->task->page_directory, (void*)RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address(process->stack + USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
+    res = paging_map_to(process->task->page_directory, (void*)RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address((uint8_t *)process->stack + USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
 
 out:
     return res;
 }
 
-int process_get_free_slot()
+static int process_get_free_slot(void)
 {
     for (int i = 0; i < RORTHOX_MAX_PROCESSES; i++)
     {

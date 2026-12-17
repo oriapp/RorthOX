@@ -8,7 +8,7 @@ static int heap_validate_table(void *ptr, void *end, struct heap_table *table)
 {
     int res = 0;
 
-    size_t table_size = (size_t)(end - ptr);
+    size_t table_size = (size_t)((uint8_t *)end - (uint8_t *)ptr);
     size_t total_blocks = table_size / RORTHOX_HEAP_BLOCK_SIZE;
     if (table->total != total_blocks)
     {
@@ -104,12 +104,12 @@ int heap_get_start_block(struct heap *heap, uint32_t total_blocks)
     return bs;
 }
 
-void *heap_block_to_address(struct heap *heap, int block)
+static void *heap_block_to_address(struct heap *heap, int block)
 {
-    return heap->saddr + (block * RORTHOX_HEAP_BLOCK_SIZE);
+    return (uint8_t *)heap->saddr + (block * RORTHOX_HEAP_BLOCK_SIZE);
 }
 
-void heap_mark_blocks_taken(struct heap *heap, int start_block, int total_blocks)
+static void heap_mark_blocks_taken(struct heap *heap, int start_block, int total_blocks)
 {
     int end_block = (start_block + total_blocks) - 1;
 
@@ -149,7 +149,7 @@ out:
     return address;
 }
 
-void heap_mark_blocks_free(struct heap *heap, int starting_block)
+static void heap_mark_blocks_free(struct heap *heap, int starting_block)
 {
     struct heap_table *table = heap->table;
     for (int i = starting_block; i < (int)table->total; i++)

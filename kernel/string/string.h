@@ -27,8 +27,8 @@ int atoi(char* str);
 // Buffer formats: %d %i %u %x %X %c %s %% and %02d; NULL %s prints (null).
 // Return the required length, or -1 for unsupported formats/count overflow.
 // Nonzero sizes retain a terminated prefix; size zero permits a NULL destination.
-int snprintf(char *str, size_t size, const char *format, ...);
-int vsnprintf(char *str, size_t size, const char *format, va_list args);
+int snprintf(char *str, size_t size, const char *format, ...) __attribute__((format(printf, 3, 4)));
+int vsnprintf(char *str, size_t size, const char *format, va_list args) __attribute__((format(printf, 3, 0)));
 
 #ifdef __cplusplus
 }

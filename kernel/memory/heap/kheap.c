@@ -1,7 +1,7 @@
 #include "kheap.h"
 #include "heap.h"
 #include "config.h"
-#include "kernel.h"
+#include "include/kernel/tty.h"
 #include "memory/memory.h"
 #include "include/kernel/kconfig.h"
 #include "include/kernel/klog.h"
@@ -21,7 +21,7 @@ struct heap_table kernel_heap_table;
 static uint32_t kheap_sizes[KHEAP_CHECKED_BLOCKS];
 static uint8_t kheap_poisoned[(KHEAP_CHECKED_BLOCKS + 7) / 8];
 
-void kheap_init()
+void kheap_init(void)
 {
     // 104857600 (heap size in byte) / 4096 (block size) = 25600
     int total_table_entries = RORTHOX_HEAP_SIZE_BYTES / RORTHOX_HEAP_BLOCK_SIZE;

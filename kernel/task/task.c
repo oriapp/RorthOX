@@ -34,7 +34,7 @@ struct task *task_head = 0;
 
 int task_init(struct task *task, struct process *process);
 
-struct task *task_current()
+struct task *task_current(void)
 {
     return current_task;
 }
@@ -96,7 +96,7 @@ void task_publish(struct task *task)
 
 // The first runnable task after the current one, wrapping from the tail to the head, so the
 // current task itself comes last. NULL if the list is empty or every task sleeps.
-struct task *task_get_next()
+struct task *task_get_next(void)
 {
     struct task *start = (current_task && current_task->next) ? current_task->next : task_head;
     struct task *task = start;
@@ -184,7 +184,7 @@ int task_free(struct task *task)
     return 0;
 }
 
-void task_next()
+void task_next(void)
 {
     KASSERT(irqs_disabled());
     if (!task_head)
@@ -258,7 +258,7 @@ int task_switch(struct task *task)
     return 0;
 }
 
-void task_save_state(struct task *task, struct interrupt_frame *frame)
+static void task_save_state(struct task *task, struct interrupt_frame *frame)
 {
     task->registers.ip = frame->ip;
     task->registers.cs = frame->cs;
@@ -504,7 +504,7 @@ void task_current_save_state(struct interrupt_frame *frame)
     Take us out of the kernel page (page directory)
     and loads us into the task page directory.
 */
-int task_page()
+int task_page(void)
 {
     user_registers();
     task_switch(current_task);
@@ -524,7 +524,7 @@ int task_page_task(struct task *task)
     the way have have written this code allows for it to be implemented more easily later on.
     Multitasking is just flipping the register back and forth.
 */
-void task_run_first_ever_task()
+void task_run_first_ever_task(void)
 {
     if (!current_task)
     {

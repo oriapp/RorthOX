@@ -36,6 +36,9 @@ void heap_free(struct heap *heap, void *ptr);
 // Number of blocks in the allocation that starts at ptr, 0 if ptr doesn't start one.
 // Reads the table only.
 uint32_t heap_allocation_blocks(struct heap *heap, void *ptr);
+// First block of a free run of total_blocks blocks, -ENOMEM if there is none.
+int heap_get_start_block(struct heap *heap, uint32_t total_blocks);
+void *heap_malloc_blocks(struct heap *heap, uint32_t total_blocks);
 
 #ifdef __cplusplus
 }

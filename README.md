@@ -35,7 +35,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 | [docs/processes.md](docs/processes.md) | subsystems, syscalls and pledge, sleeping, program lookup, keyboard, console |
 | [docs/filesystem.md](docs/filesystem.md) | file syscalls, directory listing, the write order and its limits |
 | [docs/testing.md](docs/testing.md) | the test protocol, the tests, the nightly run, the CI image |
-| [docs/build.md](docs/build.md) | build sources, Kconfig, the syscall table, initcalls, programs |
+| [docs/build.md](docs/build.md) | build sources, warnings, Kconfig, the syscall table, initcalls, programs |
 | [docs/debugging.md](docs/debugging.md) | build profiles, kernel log, tracer, gdb, replay |
 | [docs/syscalls.md](docs/syscalls.md), [docs/errors.md](docs/errors.md), [docs/design.md](docs/design.md) | the syscall reference, error codes, design notes |
 
