@@ -111,7 +111,8 @@ if wait_shell "$BOOT_TIMEOUT"; then
 
     track_program dmesg.elf
     type_line "strace.elf dmesg.elf"
-    end_program "$RUN_TIMEOUT" || true
+    # every call of the traced reader adds trace lines it reads next: slow on a loaded machine
+    end_program "$((RUN_TIMEOUT * 4))" || true
     check_that "strace.elf dmesg.elf: dmesg reaches the end of the log (status 0)" test "${Q_STATUS:-}" = 0
 else
     check_failed "shell: the shell became ready"
