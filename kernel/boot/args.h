@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "include/kernel/kconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -10,6 +11,8 @@ extern "C" {
 
 // Bytes of the boot loader's command line the kernel keeps, the terminating NUL included.
 #define BOOT_ARGS_SIZE 128
+// Bytes of a strace= program name, the terminating NUL included.
+#define BOOT_ARGS_STRACE_SIZE 32
 
 // Multiboot 1 information (spec 0.6.96, 3.3): flags at offset 0, cmdline at offset 16.
 // Flags bit 2 says cmdline holds the physical address of a NUL-terminated string.
@@ -23,7 +26,15 @@ struct boot_args
     int loglevel;     // KLOG_ERR .. KLOG_DEBUG from the last valid loglevel= word, or -1: none
     int bad_loglevel; // loglevel= words whose value is none of err warn info debug 0 1 2 3
     int initcall_debug; // 1 when a word is initcall_debug, else 0
+    char strace[BOOT_ARGS_STRACE_SIZE]; // the name of the last strace=<program> word that fits, or ""
+    int bad_strace;   // strace= words whose name is longer than BOOT_ARGS_STRACE_SIZE - 1
 };
+
+// The program the syscall tracer traces wherever it starts (kernel/isr80h/trace.c), "" for none:
+// the last strace= word's name, set by boot_args_init. Only a build with CONFIG_SYSCALL_TRACE has it.
+#if IS_ENABLED(CONFIG_SYSCALL_TRACE)
+extern char boot_args_strace[BOOT_ARGS_STRACE_SIZE];
+#endif
 
 // The physical address of the Multiboot information, 0 when there is none (boot sector path).
 // kernel.asm's multiboot_entry writes it before .bss is cleared; only boot_args_init reads it.
@@ -38,12 +49,14 @@ int boot_args_copy(char *dst, size_t size, const char *src);
 
 // Reads the words of cmdline (NUL-terminated, split on spaces, quotes are ordinary characters).
 // Every word counts, the first one too: QEMU's -kernel puts the kernel path there, GRUB 2 doesn't.
-// Only loglevel=<err|warn|info|debug|0..3> and initcall_debug do something; other words are ignored.
+// Only loglevel=<err|warn|info|debug|0..3>, initcall_debug and strace=<program> do something; other
+// words are ignored.
 void boot_args_parse(const char *cmdline, struct boot_args *args);
 
 // Reads the Multiboot command line, if the kernel was started through multiboot_entry and the
 // loader gave one, and applies it (loglevel= sets the console level of the kernel log,
-// initcall_debug turns on do_initcalls' log lines, or warns in a build without them). Call
+// initcall_debug turns on do_initcalls' log lines, or warns in a build without them, strace= names
+// the program the syscall tracer traces, or warns in a build without it). Call
 // once with IF=0 and paging off, before kheap_init: QEMU's Multiboot information lies in the
 // heap's block table, which kheap_init overwrites, and its command line right after .bss (a
 // wider .bss clear or a lower boot stack would wipe it). A loader that puts either under the

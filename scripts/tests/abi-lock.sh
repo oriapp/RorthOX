@@ -12,6 +12,8 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 TABLE=include/rorthox/syscalls.tbl
 LOCK=include/rorthox/abi.lock
+# The Kconfig options the table's rows name, all on as in the test build.
+OPTIONS=$(awk '$1 ~ /^[0-9]+$/ && $3 != "all" && $3 != "none" { print $3 }' "$TABLE" | sort -u | paste -sd, -)
 
 # edit.py <in> <out> {<nr> <old> <new>}...: in the first line of syscall <nr>'s row replace <old> by <new>
 # (<new> "-" deletes the row and its description lines). Rows are found before any edit, so a swap works.
@@ -59,7 +61,7 @@ gen() {   # <table> [<lock>|--no-lock]: the generator as the Makefile runs it, i
     fi
     rm -rf "$OUT/headers"
     python3 scripts/gen-syscalls.py --table "$1" "${options[@]}" --out "$OUT/headers" \
-        --options TEST_HOOKS --enabled TEST_HOOKS > "$OUT/gen.log" 2>&1
+        --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/gen.log" 2>&1
 }
 accepted() { gen "$@" && [ -s "$OUT/headers/rorthox-syscalls.h" ]; }
 refused() {   # <table> <lock> <word>: exit status 1, the message names <word>, no header is written

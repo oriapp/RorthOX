@@ -56,7 +56,7 @@ QEMU's own Multiboot loader passes `-append` (the disk still holds the programs)
 qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0 -kernel bin/kernel.bin -append loglevel=debug
 ```
 
-Every word of the command line is read; words other than `loglevel=` and `initcall_debug` are ignored. A `loglevel=`
+Every word of the command line is read; words other than `loglevel=`, `initcall_debug` and `strace=` are ignored. A `loglevel=`
 with any other value is ignored and logs a warning; the last valid `loglevel=` wins, and without
 one the build's level stays. The kernel keeps the first 127 bytes, and a byte that isn't printable
 ASCII (a tab, a newline, UTF-8) ends the line there too; the word such a cut goes through is
@@ -79,6 +79,57 @@ no time. Under QEMU TCG the counter follows the host clock, so the number is rou
 in the kernel only with `CONFIG_INITCALL_DEBUG` (debug and test profiles); a release kernel logs
 one `boot` warning for the word instead. An initcall that returns non-zero is logged as a warning
 in every profile, and the boot goes on.
+
+## Syscall tracer
+
+Debug and test builds (`CONFIG_SYSCALL_TRACE`) can log every syscall of chosen programs, with
+the arguments and results decoded from the syscall table. Release builds have no tracer: no
+code, no `strace.elf`, and syscall 29 returns `-ENOSYS`.
+
+A program is traced when its file name (the part after the last `/`, in any case) matches a name
+you gave in one of two ways:
+
+- the boot word `strace=<program>`, for example `strace=blank.elf`, traces every program of that
+  name. The name is at most 31 characters; the last `strace=` that fits wins, and a longer one is
+  counted and logged as a warning. A build without the tracer warns `strace: not in this build`.
+- `strace.elf <program> [arguments]` in the shell starts the program traced. It sets the name
+  through syscall 29 (`trace`), runs the program through syscall 7 and clears the name again, so
+  the same program started later from the shell isn't traced. Any program can call syscall 29 itself;
+  `""` stops the tracing. A traced program passes the request on to the programs it starts.
+
+The lines are info-level kernel log lines under `trace`:
+
+```
+I [250] trace: pid 1 > file_open("0:/MISSING.TXT", 0)
+I [250] trace: pid 1 < file_open = -10 ENOENT
+I [251] trace: pid 1 > file_read(1, 0x003fef6c, 64)
+I [251] trace: pid 1 < file_read = 14 arg2="hello \"trace\"\n"
+I [252] trace: pid 1 > file_open(0x00000010 <bad>, 0)
+```
+
+`>` is the call as it enters, `<` its result. An error result is followed by its name. A call
+that doesn't return (exit, a successful program start) has only the `>` line. A syscall number
+the kernel doesn't have is shown as `syscall_<nr>(` with the six raw words. Strings the call reads
+are printed in quotes; buffers it reads are shown from the start, up to 32 bytes. After the call,
+the data it wrote is added as ` arg<n>=` (counting from 1), only when the call succeeded and
+only what it wrote, again at most 32 bytes. `"` and `\` and bytes that aren't printable are escaped
+(`\n`, `\t`, `\r`, `\xNN`). The `klog_read` cursor is shown as a number in brackets, `[300]`.
+A pointer the kernel can't read is marked `<bad>`; the tracer copies user
+memory only through the checked copy routines, so it can't fault. It doesn't follow pointers inside
+a structure. A line longer than one log line is cut with `...`.
+
+Three things to know:
+
+- Traced data lands in the kernel log, and every program can read the log through syscall 28
+  (`klog_read`, `dmesg.elf`). Debug and test builds only; don't trace a program that handles
+  secrets.
+- The log ring is 16 KiB. A traced program that polls (the shell asking for keys in a loop,
+  `get_ticks` in a wait) writes two lines per call and pushes everything older out of the ring in
+  a moment. Trace short programs, and read the log soon.
+- Each traced process gets at most 512 lines. After that the tracer logs one line saying the limit
+  was reached and stops tracing that process (a traced program it starts later gets its own 512).
+  A traced log reader such as `dmesg.elf` reads its own trace lines, so it only reaches the end of
+  the log once the limit stops them.
 
 ## gdb
 

@@ -28,6 +28,7 @@
 #include "gdt/gdt.h"
 #include "config.h"
 #include "include/kernel/kconfig.h"
+#include "isr80h/trace.h"
 #include "status.h"
 #include "time/rtc/rtc.h"
 
@@ -83,6 +84,7 @@ void kernel_main()
         klog_err("kernel", "shell.elf: %s (%d, %s)", errname(res), res, errmsg(res)); // the panic report's log tail says why
         panic("Failed to load shell.elf\n");
     }
+    trace_process_start(process, 0); // strace=shell.elf traces the first program too
 
     printc(";- >", VGA_COLOR_LIGHT_CYAN);
     printf("%s", __TIMESTAMP__);

@@ -1,0 +1,3 @@
+prog-y := trcset
+trcset-y := trcset.o
+image := test

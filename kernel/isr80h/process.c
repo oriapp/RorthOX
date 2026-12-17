@@ -14,6 +14,7 @@
 #include "include/kernel/klog.h"
 #include "include/kernel/kconfig.h"
 #include "include/kernel/protocol.h"
+#include "trace.h"
 
 static const char *const program_search_paths[] = { RORTHOX_PROGRAM_SEARCH_PATHS };
 
@@ -44,6 +45,11 @@ static int isr80h_load_program(const char *name, struct process **process, struc
         strcpy(path, prefix);
         strncpy(path + prefix_length, name, sizeof(path) - prefix_length);
         int res = process_load_with_arguments(path, process, arguments);
+        if (res == 0)
+        {
+            // The caller's trace request (syscall 29) goes to the programs it starts.
+            trace_process_start(*process, task_current()->process);
+        }
         if (res != -ENOENT)
         {
             return res;

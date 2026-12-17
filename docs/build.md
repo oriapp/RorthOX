@@ -53,10 +53,16 @@ append-only table idiom of FreeBSD's `syscalls.master` and Linux's `syscall.tbl`
 while keeping the published types in a separate lock.
 
 The profile column is `all`, `none` or the name of a Kconfig bool option
-(`TEST_HOOKS`): the row is built only when that option is on. The Makefile
+(`TEST_HOOKS`, `SYSCALL_TRACE`): the row is built only when that option is on. The Makefile
 passes the generator every bool option of `auto.conf` (`--options`) and the
 ones the profile turns on (`--enabled`); a profile that names no option stops
 the build.
+
+`SYSCALL_TRACE` (`kernel/Kconfig.debug`, on in the debug and test profiles) builds the syscall
+tracer: `kernel/isr80h/trace.c`, syscall 29 and the `strace` program (`programs/strace`, in the
+main image). Without it `trace.h` supplies empty inline functions, so the release kernel has no
+tracer symbol, no `strace.elf`, and syscall 29 returns `-ENOSYS`. See
+[the tracer](debugging.md#syscall-tracer).
 
 The signature carries type facts as annotations in front of each argument
 ([the syscall reference](syscalls.md) lists them): which way a user pointer's

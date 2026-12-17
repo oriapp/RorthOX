@@ -8,7 +8,8 @@
  *   parse   fixed command lines: loglevel=<name or 0..3> sets the level, the last valid one wins, the
  *           first word counts (GRUB 2 passes only the arguments), a leading kernel path word (QEMU)
  *           is ignored, quotes are ordinary characters, any other value counts as bad; the word
- *           initcall_debug, exactly, turns on initcall debugging
+ *           initcall_debug, exactly, turns on initcall debugging; strace=<program> names the program
+ *           the tracer follows: the last name of at most 31 characters wins, a longer one is counted
  *   copy    fixed lines: a whole line is copied as it is, a long line is cut to 127 bytes and the word
  *           the cut went through is dropped (loglevel=3x can't become loglevel=3), a byte that isn't
  *           printable ASCII ends the copy the same way
@@ -92,6 +93,16 @@ static void initcall_is(const char *line, int want, int level)
     expect(args.initcall_debug == want && args.loglevel == level && args.bad_loglevel == 0, what);
 }
 
+static void strace_is(const char *line, const char *want, int bad)
+{
+    struct boot_args args = { 99, 99, 99 };
+    char what[300];
+    boot_args_parse(line, &args);
+    snprintf(what, sizeof(what), "\"%s\" names \"%s\", %d bad (got \"%s\", %d)", line, want, bad, args.strace,
+             args.bad_strace);
+    expect(strcmp(args.strace, want) == 0 && args.bad_strace == bad, what);
+}
+
 static void case_parse(void)
 {
     parse_is("loglevel=debug", KLOG_DEBUG, 0);
@@ -136,6 +147,21 @@ static void case_parse(void)
     initcall_is("initcall", 0, -1);
     initcall_is("INITCALL_DEBUG", 0, -1);
     initcall_is("\"initcall_debug\"", 0, -1);
+
+    /* strace=<program>: the last name that fits (31 characters) wins; a longer one counts as bad */
+    strace_is("strace=trctest.elf", "trctest.elf", 0);
+    strace_is("bin/kernel.bin strace=blank.elf loglevel=err", "blank.elf", 0);
+    strace_is("strace=a.elf strace=b.elf", "b.elf", 0);
+    strace_is("strace=a.elf strace=", "", 0);
+    strace_is("strace=", "", 0);
+    strace_is("strace", "", 0);
+    strace_is("xstrace=a.elf", "", 0);
+    strace_is("STRACE=a.elf", "", 0);
+    strace_is("\"strace=a.elf\"", "", 0);
+    strace_is("strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0);
+    strace_is("strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", 1);
+    strace_is("strace=a.elf strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "a.elf", 1);
+    parse_is("strace=a.elf loglevel=warn strace=b.elf", KLOG_WARN, 0);
 }
 
 /* ---- copy ---- */
@@ -280,6 +306,24 @@ static void case_init(void)
     {
         expect(initcall_debug == 0 && warns == 1 && level_sets == 0, "initcall_debug warns once in a build without it");
     }
+
+    strcpy(low + 0x100, "bin/kernel.bin strace=trctest.elf");
+#if IS_ENABLED(CONFIG_SYSCALL_TRACE)
+    memset(boot_args_strace, 0, sizeof(boot_args_strace));
+    init_run(LOW_BASE);
+    expect(strcmp(boot_args_strace, "trctest.elf") == 0 && warns == 0, "strace= names the program the tracer follows");
+    strcpy(low + 0x100, "strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    memset(boot_args_strace, 0, sizeof(boot_args_strace));
+    init_run(LOW_BASE);
+    expect(boot_args_strace[0] == 0 && warns == 1, "a name that is too long names nothing and warns once");
+#else
+    // a build without the tracer has no boot_args_strace
+    init_run(LOW_BASE);
+    expect(warns == 1, "strace= warns once in a build without the tracer");
+    strcpy(low + 0x100, "strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    init_run(LOW_BASE);
+    expect(warns == 1, "a name that is too long warns once");
+#endif
 
     /* 128 bytes, no NUL, right before the unmapped page: a read of byte 129 would fault */
     char *edge = guard - BOOT_ARGS_SIZE;

@@ -1,5 +1,6 @@
 #include "isr80h.h"
 #include "syscall.h"
+#include "trace.h"
 
 typedef intptr_t (*syscall_entry_t)(const struct syscall_args *args);
 
@@ -27,12 +28,27 @@ const uint8_t syscall_nargs[SYSCALL_COUNT] = {
 // eax comes straight from ring 3: refuse any number past the table (the unsigned compare also refuses
 // negative numbers) and any slot without a handler (a row this profile leaves out, e.g. 26 and 27 in
 // release, or a retired row with profile `none`). Both return -ENOSYS.
-// The arguments are already in args (arch_syscall_args); nothing here reads user memory.
+// The arguments are already in args (arch_syscall_args); only the tracer reads user memory here,
+// through the checked copies.
+// A traced process (trace.c) gets a log line before the call, for any number, and one after it
+// if the call returns; a call that ends the process or switches tasks has only the first.
 intptr_t syscall_dispatch(const struct syscall_args *args)
 {
-    if (args->nr >= SYSCALL_COUNT || !syscall_table[args->nr])
+    int traced = trace_current();
+    if (traced)
     {
-        return -ENOSYS;
+        trace_enter(args);
     }
-    return syscall_table[args->nr](args);
+
+    intptr_t result = -ENOSYS;
+    if (args->nr < SYSCALL_COUNT && syscall_table[args->nr])
+    {
+        result = syscall_table[args->nr](args);
+    }
+
+    if (traced)
+    {
+        trace_exit(args, result);
+    }
+    return result;
 }

@@ -43,3 +43,4 @@ error 12 ENOSPC
 error 13 EMFILE
 error 14 EFBIG
 error 15 ENOSYS
+syscall 29 trace int (const char __user *)

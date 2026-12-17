@@ -10,6 +10,10 @@
 // so it stays 0.
 __attribute__((section(".data"))) uint32_t multiboot_info_addr = 0;
 
+#if IS_ENABLED(CONFIG_SYSCALL_TRACE)
+char boot_args_strace[BOOT_ARGS_STRACE_SIZE];
+#endif
+
 // The bytes of the Multiboot information read here: flags up to and including cmdline.
 #define BOOT_INFO_BYTES ((MULTIBOOT_INFO_CMDLINE_FIELD + 1) * 4)
 
@@ -64,6 +68,27 @@ void boot_args_init(void)
         {
             klog_warn("boot", "initcall_debug: not in this build (CONFIG_INITCALL_DEBUG)");
         }
+    }
+    if (args.bad_strace)
+    {
+        klog_warn("boot", "strace: a program name longer than %d characters ignored", BOOT_ARGS_STRACE_SIZE - 1);
+    }
+    if (args.strace[0])
+    {
+#if IS_ENABLED(CONFIG_SYSCALL_TRACE)
+        for (i = 0; i < sizeof(boot_args_strace); i++)
+        {
+            boot_args_strace[i] = args.strace[i];
+        }
+#else
+        klog_warn("boot", "strace: not in this build (CONFIG_SYSCALL_TRACE)");
+#endif
+    }
+    // The name was part of the line: no copy of it stays on the stack either.
+    clear = args.strace;
+    for (i = 0; i < sizeof(args.strace); i++)
+    {
+        clear[i] = 0;
     }
     if (cut)
     {

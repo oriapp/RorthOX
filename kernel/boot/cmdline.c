@@ -78,14 +78,19 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
 {
     static const char key[] = "loglevel=";
     const size_t key_len = sizeof(key) - 1;
+    static const char strace_key[] = "strace=";
+    const size_t strace_key_len = sizeof(strace_key) - 1;
     const char *p = cmdline;
     const char *word;
     size_t len;
+    size_t i;
     int level;
 
     args->loglevel = -1;
     args->bad_loglevel = 0;
     args->initcall_debug = 0;
+    args->strace[0] = '\0';
+    args->bad_strace = 0;
     while (*p)
     {
         while (*p == ' ')
@@ -101,6 +106,21 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
         if (boot_args_word_is(word, len, "initcall_debug"))
         {
             args->initcall_debug = 1;
+            continue;
+        }
+        // strace=<program>: the last one that fits wins; strace= alone names nothing.
+        if (len >= strace_key_len && boot_args_word_is(word, strace_key_len, strace_key))
+        {
+            if (len - strace_key_len >= BOOT_ARGS_STRACE_SIZE)
+            {
+                args->bad_strace++;
+                continue;
+            }
+            for (i = 0; i < len - strace_key_len; i++)
+            {
+                args->strace[i] = word[strace_key_len + i];
+            }
+            args->strace[i] = '\0';
             continue;
         }
         if (len < key_len || !boot_args_word_is(word, key_len, key))

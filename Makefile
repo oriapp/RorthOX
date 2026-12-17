@@ -432,7 +432,7 @@ help:
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:
-	@for dir in $(PROGRAM_BUILD_DIRS) $(STDLIB_DIR); do \
+	@for dir in $(sort $(PROGRAM_BUILD_DIRS) $(wildcard $(PROG_ROOT)programs/*/build)) $(STDLIB_DIR); do \
 		if [ -d "$$dir" ]; then \
 			find "$$dir" -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf -- {} +; \
 		fi; \

@@ -8,3 +8,4 @@ obj-y += fs.o
 obj-y += misc.o
 obj-y += klog.o
 obj-$(CONFIG_TEST_HOOKS) += debug.o
+obj-$(CONFIG_SYSCALL_TRACE) += trace.o

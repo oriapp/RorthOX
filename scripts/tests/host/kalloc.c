@@ -9,7 +9,7 @@
 #include <sys/mman.h>
 
 #define ARENA_SIZE (64 * 1024 * 1024)
-#define MAX_ALLOCS 8192
+#define MAX_ALLOCS 32768
 
 struct allocation
 {
@@ -321,3 +321,6 @@ __attribute__((weak)) void klog(int level, const char *subsys, const char *fmt, 
 // Their arguments name the status codes; a check that reads the names links kernel/klog/errname.c.
 __attribute__((weak)) const char *errname(int err) { return "E?"; }
 __attribute__((weak)) const char *errmsg(int err) { return "unknown error"; }
+// kernel/isr80h/process.c hands each program it starts to the syscall tracer (kernel/isr80h/trace.c).
+struct process;
+__attribute__((weak)) void trace_process_start(struct process *process, const struct process *parent) {}

@@ -39,6 +39,10 @@ struct process_arguments
     int argc;
     char **argv;
 };
+
+// A traced program's name with its NUL (syscall 29 and the boot word strace=).
+#define PROCESS_TRACE_PROGRAM_SIZE 32
+
 struct process
 {
     // The process ID
@@ -87,6 +91,14 @@ struct process
     // The status the process passed to syscall 9 (0 until then; a fault leaves it 0).
     // process_terminate frees the process right after, so nothing reads it: a later wait must copy it first.
     int exit_status;
+
+    // The syscall tracer (CONFIG_SYSCALL_TRACE, kernel/isr80h/trace.c): traced is decided when the
+    // process is loaded and only goes off when trace_lines, the lines logged for it, reach the
+    // tracer's budget; trace_program is the name syscall 29 asked for, for the programs this process
+    // starts (they inherit it). All stay 0 without the tracer.
+    bool traced;
+    char trace_program[PROCESS_TRACE_PROGRAM_SIZE];
+    uint32_t trace_lines;
 };
 
 int process_switch(struct process *process);

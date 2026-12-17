@@ -13,4 +13,13 @@ config INITCALL_DEBUG
       its result and its time in CPU cycles when the boot command line
       has the word initcall_debug.
 
+config SYSCALL_TRACE
+    bool "Syscall tracer"
+    help
+      Log the syscalls of chosen programs to the kernel log, with their
+      arguments and results decoded from the syscall table. The boot
+      word strace=<program> traces every program of that name; syscall
+      29 (the strace program) traces the programs the caller starts.
+      Traced data lands in the kernel log, which every program can read.
+
 endmenu
