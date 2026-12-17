@@ -76,12 +76,3 @@ DEBUG_EXIT_PORT = 0xf4
 
 # First of the 8 I/O ports of the 16550 UART the kernel log also goes to (COM1).
 SERIAL_PORT = 0x3f8
-
-# Profile switches: debug, test, release. Only these rows choose build features.
-PROFILES = debug test release
-CONFIG_DEBUGCON = y y n
-CONFIG_TEST_HOOKS = y y n
-CONFIG_SERIAL = y y y
-CONFIG_KLOG_DEBUG = y y n
-KLOG_CONSOLE_LEVEL = debug info info
-CONFIG_HEAP_CHECKS = y y n

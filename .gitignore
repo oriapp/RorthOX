@@ -8,6 +8,9 @@
 *.debug
 *.ppm
 /build/config/
+/build/.config
+/build/.config.old
+/build/defconfig
 /build/iso/
 /build/smoke/
 /build/tests/

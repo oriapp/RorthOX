@@ -14,15 +14,16 @@
 # Reproduce the tracked build graph in isolated Makefile fixtures.
 build_tree_copy() {
     local dest="$1" source
-    mkdir -p "$dest/scripts" "$dest/include/rorthox"
-    cp -p Makefile config.mk "$dest/"
+    mkdir -p "$dest/scripts" "$dest/include/rorthox" "$dest/configs"
+    cp -p Makefile config.mk Kconfig "$dest/"
+    cp -p configs/*_defconfig "$dest/configs/"
     cp -p scripts/Kbuild.include scripts/Makefile.prog scripts/gen-syscalls.py scripts/gen-compile-commands.py \
-        scripts/check-kernel-fpu.py "$dest/scripts/"
+        scripts/check-kernel-fpu.py scripts/kconfig.py "$dest/scripts/"
     cp -p include/rorthox/syscalls.tbl "$dest/include/rorthox/"
     while IFS= read -r source; do
         mkdir -p "$dest/$(dirname "$source")"
         cp -p "$source" "$dest/$source"
-    done < <(find kernel programs \( -name Kbuild -o -name linker.ld -o -path 'kernel/arch/i686/Makefile' \))
+    done < <(find kernel programs \( -name Kbuild -o -name Kconfig -o -name Kconfig.debug -o -name linker.ld -o -path 'kernel/arch/i686/Makefile' \))
 }
 
 CFG="$OUT/config"

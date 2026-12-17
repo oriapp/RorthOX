@@ -1,7 +1,7 @@
 #include "tap.h"
 #include "rorthox-config.h"
-#ifndef CONFIG_TEST_HOOKS
-#error "CONFIG_TEST_HOOKS must be defined by rorthox-config.h"
+#ifndef RORTHOX_PROFILE
+#error "RORTHOX_PROFILE must be defined by rorthox-config.h"
 #endif
 #include "rorthox.h"
 #include "stdlib.h"
@@ -32,7 +32,7 @@ static void tap_begin(const char *text)
 
 static void tap_write(void)
 {
-#if CONFIG_TEST_HOOKS
+#ifdef CONFIG_TEST_HOOKS
     rorthox_debug_write(tap_line);
 #else
     (void)tap_line;
@@ -126,7 +126,7 @@ int tap_done(void)
 
 void tap_exit(void)
 {
-#if CONFIG_TEST_HOOKS
+#ifdef CONFIG_TEST_HOOKS
     rorthox_debug_exit(tap_done());
 #else
     rorthox_exit(tap_done());

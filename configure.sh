@@ -6,7 +6,7 @@
 # Install the system packages first (this is the only step that needs sudo):
 #
 #   sudo apt-get install -y build-essential bison flex libgmp3-dev libmpc-dev \
-#        libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools python3
+#        libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3 python3-kconfiglib
 #
 # Optional BIOS-only GRUB ISO packages (do not install grub-pc):
 #   sudo apt-get install -y grub-common grub-pc-bin xorriso mtools

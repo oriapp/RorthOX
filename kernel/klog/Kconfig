@@ -1,0 +1,15 @@
+menu "Kernel log"
+
+config KLOG_DEBUG
+    bool "Debug-level kernel logging"
+    help
+      Include debug-level messages in the kernel log.
+
+config KLOG_CONSOLE_LEVEL
+    int "Console logging level (0 error, 1 warning, 2 info, 3 debug)"
+    range 0 3
+    default 2
+    help
+      Lowest priority of messages sent to the consoles.
+
+endmenu

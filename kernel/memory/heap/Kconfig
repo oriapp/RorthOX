@@ -1,0 +1,4 @@
+config HEAP_CHECKS
+    bool "Check kernel heap allocations"
+    help
+      Track and validate kernel heap allocations at runtime.

@@ -10,6 +10,7 @@ include kernel/arch/$(ARCH)/Makefile
 
 # Profile selection and derived paths must not be supplied as make overrides.
 $(foreach key,PROFILES PROFILE_INDEX SYSCALL_PROFILES BUILD BIN PROGRAM_OUT,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
+$(foreach key,CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS CONFIG_KLOG_CONSOLE_LEVEL,$(if $(filter command line environment environment override,$(origin $(key))),$(error $(key) must be set by Kconfig, not on the command line or in the environment)))
 
 PROFILE ?= test
 ifneq ($(filter test smoke,$(MAKECMDGOALS)),)
@@ -20,27 +21,38 @@ endif
 ifneq ($(words $(PROFILE)),1)
 $(error unknown PROFILE $(PROFILE); use debug, test or release)
 endif
-ifneq ($(filter $(PROFILE),$(PROFILES)),$(PROFILE))
+ifneq ($(filter $(PROFILE),debug test release),$(PROFILE))
 $(error unknown PROFILE $(PROFILE); use debug, test or release)
 endif
 BUILD := $(if $(filter test,$(PROFILE)),build,out/$(PROFILE)/build)
 BIN := $(if $(filter test,$(PROFILE)),bin,out/$(PROFILE)/bin)
-PROFILE_INDEX := $(if $(filter debug,$(PROFILE)),1,$(if $(filter test,$(PROFILE)),2,3))
-profile_value = $(word $(PROFILE_INDEX),$(strip $(if $(filter $(1),$(PROFILE_SWITCHES)),$(or $(CONFIG_PROFILE_$(1)),$($(1))),$($(1)))))
-profile_bool = $(if $(filter y,$(call profile_value,$(1))),1,0)
 PROFILE_SWITCHES := CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS
-PROFILE_LEVEL := $(call profile_value,KLOG_CONSOLE_LEVEL)
-LEVEL_NUMBER := $(if $(filter debug,$(PROFILE_LEVEL)),3,$(if $(filter info,$(PROFILE_LEVEL)),2,$(if $(filter warn,$(PROFILE_LEVEL)),1,0)))
-$(foreach key,$(PROFILE_SWITCHES),$(if $(filter-out y n,$(call profile_value,$(key))),$(error invalid $(key) for $(PROFILE))))
+KCONFIG_SOURCES := Kconfig kernel/Kconfig kernel/arch/$(ARCH)/Kconfig kernel/klog/Kconfig kernel/memory/heap/Kconfig kernel/Kconfig.debug
+ifneq ($(strip $(filter-out clean help menuconfig olddefconfig defconfig savedefconfig,$(MAKECMDGOALS)))$(if $(MAKECMDGOALS),,all),)
+ifeq ($(shell PYTHONPATH="$(PYTHONPATH)" python3 -c 'import kconfiglib; assert kconfiglib.VERSION[0] == 14' 2>/dev/null && echo yes),)
+$(error kconfiglib 14.x required; install python3-kconfiglib (or unpack the Ubuntu package and export PYTHONPATH))
+endif
+include $(BUILD)/config/auto.conf
+endif
+$(BUILD)/config/auto.conf $(BUILD)/config/autoconf.h &: configs/$(PROFILE)_defconfig $(KCONFIG_SOURCES) scripts/kconfig.py $(wildcard $(BUILD)/.config)
+	@ARCH=$(ARCH) python3 scripts/kconfig.py sync --build $(BUILD) --profile $(PROFILE)
 
+.PHONY: menuconfig olddefconfig defconfig savedefconfig
+menuconfig:
+	@mkdir -p $(BUILD)
+	@ARCH=$(ARCH) KCONFIG_CONFIG=$(abspath $(BUILD)/.config) srctree=. python3 -m menuconfig
+	@ARCH=$(ARCH) python3 scripts/kconfig.py sync --build $(BUILD) --profile $(PROFILE)
+olddefconfig:
+	@ARCH=$(ARCH) python3 scripts/kconfig.py sync --build $(BUILD) --profile $(PROFILE)
+defconfig:
+	@rm -f $(BUILD)/.config
+	@ARCH=$(ARCH) python3 scripts/kconfig.py sync --build $(BUILD) --profile $(PROFILE)
+savedefconfig:
+	@ARCH=$(ARCH) python3 scripts/kconfig.py savedefconfig --build $(BUILD) --profile $(PROFILE)
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL
-$(foreach key,$(CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
-
-# Preserve the three profile choices while exposing Linux-style y/n to Kbuild.
-$(foreach key,$(PROFILE_SWITCHES),$(eval CONFIG_PROFILE_$(key) := $($(key))))
-$(foreach key,$(PROFILE_SWITCHES),$(eval $(key) := $(call profile_value,$(key))))
+GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
+$(foreach key,$(GEN_CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
 define read_kbuild
 $(eval obj-y :=)
@@ -67,17 +79,17 @@ FAT2_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + $(SECTORS_PER_FAT))))
 ROOT_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + 2 * $(SECTORS_PER_FAT))))
 
 PROGRAM_OUT := $(if $(filter test,$(PROFILE)),.,out/$(PROFILE))
-CONFIG_DIR := $(abspath $(BUILD)/config)
+GEN_CONFIG_DIR := $(abspath $(BUILD)/config)
 comma := ,
-SYSCALL_PROFILES := all$(if $(filter 1,$(call profile_bool,CONFIG_TEST_HOOKS)),$(comma)test)
-CONFIG_H := $(BUILD)/config/rorthox-config.h
-CONFIG_INC := $(BUILD)/config/rorthox-config.inc
-CONFIG_LD := $(BUILD)/config/rorthox-config.ld
-CONFIG_ENV := $(BUILD)/config/rorthox-config.env
+SYSCALL_PROFILES := all$(if $(filter y,$(CONFIG_TEST_HOOKS)),$(comma)test)
+GEN_CONFIG_H := $(BUILD)/config/rorthox-config.h
+GEN_CONFIG_INC := $(BUILD)/config/rorthox-config.inc
+GEN_CONFIG_LD := $(BUILD)/config/rorthox-config.ld
+GEN_CONFIG_ENV := $(BUILD)/config/rorthox-config.env
 include scripts/Makefile.prog
 
 # Each rule writes one file in $(BUILD)/config, one value per line.
-$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py config.mk Makefile
+$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscalls.py config.mk Makefile $(BUILD)/config/auto.conf
 	@mkdir -p $(BUILD)/config
 	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config --profiles $(SYSCALL_PROFILES)
 	@touch $@
@@ -86,7 +98,7 @@ $(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl scripts/gen-syscall
 syscall-docs: $(BUILD)/config/syscalls.stamp
 	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --profiles $(SYSCALL_PROFILES) --docs docs/syscalls.md
 
-$(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
+$(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/syscalls.stamp
 	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'#ifndef RORTHOX_BUILD_CONFIG_H' \
@@ -113,8 +125,8 @@ $(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'#define RORTHOX_DEBUG_EXIT_PORT $(DEBUG_EXIT_PORT)' \
 		'#define RORTHOX_SERIAL_PORT $(SERIAL_PORT)' \
 		'#define RORTHOX_PROFILE "$(PROFILE)"' \
-		$(foreach key,$(PROFILE_SWITCHES),'#define $(key) $(call profile_bool,$(key))') \
-		'#define KLOG_CONSOLE_LEVEL $(LEVEL_NUMBER)' \
+		'#include "autoconf.h"' \
+		'#define KLOG_CONSOLE_LEVEL $(CONFIG_KLOG_CONSOLE_LEVEL)' \
 		$(foreach key,$(KEY_CONFIG_KEYS),'#define RORTHOX_$(key) $(strip $($(key)))') \
 		'#define RORTHOX_COMMAND_ARGUMENT_SIZE $(COMMAND_ARGUMENT_SIZE)' \
 		'#define RORTHOX_MAX_COMMAND_ARGUMENTS $(strip $(MAX_COMMAND_ARGUMENTS))' \
@@ -126,7 +138,7 @@ $(CONFIG_H): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'#endif' > $@.tmp
 	@mv $@.tmp $@
 
-$(CONFIG_INC): config.mk Makefile $(BUILD)/config/syscalls.stamp
+$(GEN_CONFIG_INC): config.mk Makefile $(BUILD)/config/auto.conf $(BUILD)/config/syscalls.stamp
 	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'%define RESERVED_SECTORS $(RESERVED_SECTORS)' \
@@ -146,19 +158,19 @@ $(CONFIG_INC): config.mk Makefile $(BUILD)/config/syscalls.stamp
 		'%define PIC_MASTER_VECTOR_BASE $(PIC_MASTER_VECTOR_BASE)' \
 		'%define PIC_SLAVE_VECTOR_BASE $(PIC_SLAVE_VECTOR_BASE)' \
 		'%define TOTAL_INTERRUPTS $(TOTAL_INTERRUPTS)' \
-		$(foreach key,$(PROFILE_SWITCHES),'%define $(key) $(call profile_bool,$(key))') \
+		$(foreach key,$(PROFILE_SWITCHES),'%define $(key) $(if $(filter y,$($(key))),1,0)') \
 		'%define RORTHOX_PROFILE "$(PROFILE)"' \
-		'%define KLOG_CONSOLE_LEVEL $(LEVEL_NUMBER)' > $@.tmp
+		'%define KLOG_CONSOLE_LEVEL $(CONFIG_KLOG_CONSOLE_LEVEL)' > $@.tmp
 	@mv $@.tmp $@
 
-$(CONFIG_LD): config.mk Makefile
+$(GEN_CONFIG_LD): config.mk Makefile
 	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'KERNEL_LOAD_ADDRESS = $(KERNEL_LOAD_ADDRESS);' \
 		'PROGRAM_LOAD_ADDRESS = $(PROGRAM_LOAD_ADDRESS);' > $@.tmp
 	@mv $@.tmp $@
 
-$(CONFIG_ENV): config.mk Makefile
+$(GEN_CONFIG_ENV): config.mk Makefile $(BUILD)/config/auto.conf
 	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'RORTHOX_NAME="$(RORTHOX_NAME)"' \
@@ -166,15 +178,15 @@ $(CONFIG_ENV): config.mk Makefile
 		'QEMU_RAM_MIB=$(QEMU_RAM_MIB)' \
 		'DEBUG_EXIT_PORT=$(DEBUG_EXIT_PORT)' \
 		'RORTHOX_PROFILE=$(PROFILE)' \
-		'KLOG_CONSOLE_LEVEL=$(LEVEL_NUMBER)' \
-		$(foreach key,$(PROFILE_SWITCHES),'$(key)=$(call profile_bool,$(key))') \
+		'KLOG_CONSOLE_LEVEL=$(CONFIG_KLOG_CONSOLE_LEVEL)' \
+		$(foreach key,$(PROFILE_SWITCHES),'$(key)=$(if $(filter y,$($(key))),1,0)') \
 		'PROCESS_HEAP_LIMIT_BYTES=$(strip $(PROCESS_HEAP_LIMIT_BYTES))' \
 		'ELF_FILE_LIMIT_BYTES=$(strip $(ELF_FILE_LIMIT_BYTES))' \
 		'PIC_MASTER_VECTOR_BASE=$(PIC_MASTER_VECTOR_BASE)' \
 		'PIC_SLAVE_VECTOR_BASE=$(PIC_SLAVE_VECTOR_BASE)' > $@.tmp
 	@mv $@.tmp $@
 
-NUMERIC_CONFIG_KEYS := $(filter-out RORTHOX_NAME RORTHOX_VERSION PROGRAM_SEARCH_PATHS $(PROFILE_SWITCHES) KLOG_CONSOLE_LEVEL,$(CONFIG_KEYS))
+NUMERIC_CONFIG_KEYS := $(filter-out RORTHOX_NAME RORTHOX_VERSION PROGRAM_SEARCH_PATHS,$(GEN_CONFIG_KEYS))
 KEY_CONFIG_KEYS := KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN
 
 # Quote each token before the shell sees it, including an invalid apostrophe.
@@ -319,14 +331,11 @@ ifneq ($(shell printf '%s\n' '$(RORTHOX_NAME)' '$(RORTHOX_VERSION)' | LC_ALL=C g
 $(error RORTHOX_NAME and RORTHOX_VERSION must use ASCII letters, digits, dots, underscores or hyphens)
 endif
 
-ifneq ($(filter $(call profile_value,KLOG_CONSOLE_LEVEL),debug info warn err),$(call profile_value,KLOG_CONSOLE_LEVEL))
-$(error invalid KLOG_CONSOLE_LEVEL for $(PROFILE))
-endif
 
-$(filter-out %.asm.o,$(FILES)): | $(CONFIG_H)
+$(filter-out %.asm.o,$(FILES)): | $(GEN_CONFIG_H)
 # NASM -MD omits %include files, so retain a normal dependency for shared asm values.
-$(filter %.asm.o,$(FILES)): $(CONFIG_INC) $(BUILD)/config/syscalls.stamp
-all: $(BIN)/os.bin $(BIN)/kernel.debug $(BUILD)/compile_commands.json $(CONFIG_ENV)
+$(filter %.asm.o,$(FILES)): $(GEN_CONFIG_INC) $(BUILD)/config/syscalls.stamp
+all: $(BIN)/os.bin $(BIN)/kernel.debug $(BUILD)/compile_commands.json $(GEN_CONFIG_ENV)
 $(BIN):
 	@mkdir -p $@
 $(FILES): | $(BIN)
@@ -375,7 +384,7 @@ $(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha
 
 cmd_cc = $(CROSS_COMPILE)gcc $(INCLUDES) $(KBUILD_OBJ_FLAGS_$@) $(KBUILD_CFLAGS) $(KBUILD_OBJ_CFLAGS_$@) -std=gnu99 -c $(srctree)/kernel/$*.c -o $@
 quiet_cmd_cc = CC      $(patsubst $(BUILD)/%,%,$@)
-$(BUILD)/%.o: $(srctree)/kernel/%.c FORCE | $(CONFIG_H)
+$(BUILD)/%.o: $(srctree)/kernel/%.c FORCE | $(GEN_CONFIG_H)
 	@mkdir -p $(dir $@)
 	$(call if_changed_dep,cc)
 cmd_as = nasm $(ARCH_AFLAGS) -g -I$(BUILD)/config/ -MD $(@:.o=.d) -MP $(srctree)/kernel/$*.asm -o $@
@@ -383,11 +392,11 @@ quiet_cmd_as = AS      $(patsubst $(BUILD)/%,%,$@)
 $(BUILD)/%.asm.o: $(srctree)/kernel/%.asm FORCE
 	@mkdir -p $(dir $@)
 	$(call if_changed_dep,as)
-cmd_kernel = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o; size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); if [ $$size -gt $$max ]; then echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; rm -f $@; exit 1; fi; echo "kernel.bin: $$size of $$max bytes"
+cmd_kernel = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o; size=$$(wc -c < $@); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); if [ $$size -gt $$max ]; then echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; rm -f $@; exit 1; fi; echo "kernel.bin: $$size of $$max bytes"
 quiet_cmd_kernel = LD      $@
-$(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(CONFIG_LD) config.mk scripts/check-kernel-fpu.py FORCE
+$(BIN)/kernel.bin: $(FILES) ./kernel/linker.ld $(GEN_CONFIG_LD) config.mk scripts/check-kernel-fpu.py FORCE
 	$(call if_changed,kernel)
-cmd_elf = $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,--oformat,elf32-i386 -Wl,-L,$(CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o && $(CROSS_COMPILE)objcopy -O binary $@ $@.bin && (cmp -s $@.bin $(BIN)/kernel.bin || { echo "error: $@ doesn't hold the bytes of $(BIN)/kernel.bin"; rm -f $@ $@.bin $(BIN)/kernel.bin; exit 1; }) && rm -f $@.bin
+cmd_elf = $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,--oformat,elf32-i386 -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -O0 -nostdlib $(BUILD)/kernelfull.o && $(CROSS_COMPILE)objcopy -O binary $@ $@.bin && (cmp -s $@.bin $(BIN)/kernel.bin || { echo "error: $@ doesn't hold the bytes of $(BIN)/kernel.bin"; rm -f $@ $@.bin $(BIN)/kernel.bin; exit 1; }) && rm -f $@.bin
 quiet_cmd_elf = LD      $@
 $(BUILD)/kernel.elf: $(BIN)/kernel.bin FORCE
 	$(call if_changed,elf)
@@ -397,16 +406,16 @@ $(BIN)/kernel.debug: $(BUILD)/kernel.elf FORCE
 	$(call if_changed,debug)
 cmd_boot = nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $@
 quiet_cmd_boot = AS      $@
-$(BIN)/boot.bin: ./kernel/boot/boot.asm $(CONFIG_INC) FORCE | $(BIN)
+$(BIN)/boot.bin: ./kernel/boot/boot.asm $(GEN_CONFIG_INC) FORCE | $(BIN)
 	$(call if_changed,boot)
 $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-commands.py FORCE
 	@python3 scripts/gen-compile-commands.py $@.tmp $(filter-out %.asm.o,$(FILES)) $(PROG_C_OBJECTS)
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke clean help syscall-docs debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
+	@printf '%s\n' 'Targets: all iso test smoke clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
 
-user_programs: $(PROGRAM_TARGETS) $(CONFIG_ENV)
+user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:
 	@for dir in $(PROGRAM_BUILD_DIRS) $(STDLIB_DIR); do \
 		if [ -d "$$dir" ]; then \
@@ -464,6 +473,7 @@ clean: user_programs_clean
 	rm -rf $(BIN)/kernel.bin $(BIN)/kernel.debug
 	rm -rf $(BIN)/os.bin $(BIN)/rorthox.iso $(BIN)/rorthox.iso.tmp $(BUILD)/iso
 	rm -rf $(FILES) $(FILES:.o=.d) $(BUILD)/arch/i686
+	@if [ -d $(BUILD) ]; then find $(BUILD) -type f \( -name '*.o' -o -name '*.d' \) -delete; fi
 	@for dir in build bin; do if [ -d "$$dir" ]; then find "$$dir" -type f \( -name ".*.cmd" -o -name "*.d" \) -delete; fi; done
 	rm -rf $(BUILD)/compile_commands.json $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests $(BUILD)/qemu.log
 

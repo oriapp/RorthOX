@@ -1,0 +1,3 @@
+mainmenu "RorthOX configuration"
+
+source "kernel/Kconfig"

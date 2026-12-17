@@ -1,0 +1,4 @@
+source "kernel/arch/$(ARCH)/Kconfig"
+source "kernel/klog/Kconfig"
+source "kernel/memory/heap/Kconfig"
+source "kernel/Kconfig.debug"

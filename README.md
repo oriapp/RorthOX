@@ -450,17 +450,22 @@ counted a directory's entries without following its cluster chain.
 `make all` builds the test profile in `bin/` and `build/` (also the default for `make test`).
 `make PROFILE=debug all` and `make PROFILE=release all` put their outputs under
 `out/debug/` and `out/release/` respectively. `./qemu.sh` boots the debug image by default;
-`PROFILE=release ./qemu.sh` boots the release image. See [debugging](docs/debugging.md).
+`PROFILE=release ./qemu.sh` boots the release image. The profiles are Kconfig
+selections in `configs/{test,debug,release}_defconfig`; local edits are kept in
+each profile's `.config`. See [build configuration](docs/build.md) and
+[debugging](docs/debugging.md).
 
 ## Building
 
-You need Linux (or WSL on Windows), and an i686-elf cross compiler that `configure.sh` builds for you.
+You need Linux (or WSL on Windows), kconfiglib 14.x, and an i686-elf cross compiler
+that `configure.sh` builds for you. The apt line below installs kconfiglib;
+[build configuration](docs/build.md) also explains how to unpack it without sudo.
 
 ### Linux (Ubuntu 24.04)
 
 ```sh
 sudo apt-get install -y build-essential bison flex libgmp3-dev libmpc-dev \
-     libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3
+     libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3 python3-kconfiglib
 git clone https://github.com/oriapp/RorthOX.git
 cd RorthOX
 ./configure.sh                            # builds binutils 2.42 + GCC 13.2 into ~/opt/cross

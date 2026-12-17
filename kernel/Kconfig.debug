@@ -1,0 +1,9 @@
+menu "Debug facilities"
+
+config TEST_HOOKS
+    bool "Guest test hooks"
+    depends on DEBUGCON
+    help
+      Enable guest test syscalls and debug exit for test programs.
+
+endmenu

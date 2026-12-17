@@ -105,7 +105,17 @@ expected+=(-e GITHUB_ACTIONS=true -e RORTHOX_ACCEL=tcg -e RORTHOX_REQUIRE_GDB=1 
 for i in "${!expected[@]}"; do
     [ "${actual[i]}" = "${expected[i]}" ] || fail "docker argv[$i]: ${actual[i]}"
 done
-( export PATH="$tmp/bin:$PATH" DOCKER_ARGS="$tmp/default-argv" RORTHOX_ACCEL=tcg; unset RORTHOX_IN_IMAGE RORTHOX_IMAGE_REF
+# Check a matching key without depending on when the new image is published.
+mkdir -p "$tmp/current/ci"
+cp ci/Dockerfile ci/image-key.sh ci/run.sh "$tmp/current/ci/"
+cp configure.sh "$tmp/current/"
+{
+    printf '# Published image for input hash %s.\n' "$key"
+    tail -n +2 ci/image.ref
+} > "$tmp/current/ci/image.ref"
+( cd "$tmp/current" || exit 1
+  export PATH="$tmp/bin:$PATH" DOCKER_ARGS="$tmp/default-argv" RORTHOX_ACCEL=tcg
+  unset RORTHOX_IN_IMAGE RORTHOX_IMAGE_REF
   bash ci/run.sh true ) 2> "$tmp/current-warning"
 if grep -q 'warning: checkout image inputs differ from ci/image.ref' "$tmp/current-warning"; then
     fail 'current checkout warned about stale image inputs'
