@@ -1,6 +1,6 @@
 {
   "name": "RorthOX build",
-  "image": "ghcr.io/oriapp/rorthox-build@sha256:c956d725f44367c312ee6af1be58445ecab556d66eae2504b4c2569235a39934",
+  "image": "ghcr.io/oriapp/rorthox-build@sha256:d69735e024dd1f73b6549da6a7b195f47ced0bc86b953ad7c3fc01893f7938e7",
   "workspaceFolder": "/work",
   "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
   "remoteUser": "ubuntu",

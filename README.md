@@ -680,7 +680,7 @@ explicit network and privilege limits also match `ci/run.sh`):
 docker run --rm --init --user "$(id -u):$(id -g)" --network none \
   --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g \
   -v "$PWD:/work" -w /work \
-  ghcr.io/oriapp/rorthox-build@sha256:c956d725f44367c312ee6af1be58445ecab556d66eae2504b4c2569235a39934 make test
+  ghcr.io/oriapp/rorthox-build@sha256:d69735e024dd1f73b6549da6a7b195f47ced0bc86b953ad7c3fc01893f7938e7 make test
 ```
 
 Open the repository in a devcontainer to get the same image and `/work` checkout.
