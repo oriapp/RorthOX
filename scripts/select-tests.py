@@ -163,7 +163,8 @@ def main():
     if options.event == 'push' and options.ref in ('main', 'refs/heads/main'):
         base, source = '', 'main push: full suite'
     fields = {'mode': mode, 'reason': reason, 'tests': ' '.join(tests),
-              'base': base if base and mode != 'full' or source == 'latest successful push run on this branch' else '',
+              'base': base if base and (mode != 'full' or options.event == 'pull_request' or
+                                      source == 'latest successful push run on this branch') else '',
               'base_source': source}
 
     for key, value in fields.items():

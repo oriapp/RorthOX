@@ -362,6 +362,13 @@ for name, event, ref, spec, pre, ops, mode, reason, tests in rows:
     modes = mode if isinstance(mode, tuple) else (mode,)
     if fields['mode'] not in modes:
         problems.append(f'mode {fields["mode"]!r}, expected {"/".join(modes)}')
+    if event == PR:
+        try:
+            comparison = git(target, 'merge-base', base, head)
+        except subprocess.CalledProcessError:
+            comparison = ''
+        if fields.get('base') != comparison:
+            problems.append(f'PR format base {fields.get("base")!r}, expected {comparison!r}')
     if not re.search(reason, fields['reason'], re.I) or not fields['reason'].strip():
         problems.append(f'reason {fields["reason"]!r} is not of the kind /{reason}/')
     listed = fields['tests'].split(' ') if fields['tests'] else []

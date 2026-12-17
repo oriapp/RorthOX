@@ -47,7 +47,7 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
-    needs: image-prep
+    needs: [image-prep, select]
     timeout-minutes: 25
     permissions:
       contents: read
@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       # actions/download-artifact v6; only this run's validated candidate is accepted.
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         if: needs.image-prep.outputs.mode == 'archive'
@@ -130,6 +131,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Enable the host KVM device if present
         timeout-minutes: 2
         run: |
@@ -217,6 +219,19 @@ jobs:
           fi
           test "${#tcg_only[@]}" -gt 0
           ./ci/run.sh ./scripts/run-tests.sh --results build/tests/runs/shard-1/tcg-only "${tcg_only[@]}"
+      # Run the required style check after testing, so a style failure cannot hide test results.
+      - name: Check changed C lines
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.image-id.outcome == 'success' }}
+        env:
+          FORMAT_BASE: ${{ needs.select.outputs.base }}
+          RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
+        run: |
+          ./ci/run.sh ./scripts/tests/format-check.sh
+          if [ -z "$FORMAT_BASE" ]; then
+            echo '::notice title=Format check::No known base revision; skipping changed-line check'
+          else
+            ./ci/run.sh ./scripts/check-format.sh "$FORMAT_BASE"
+          fi
       # Upload the reports and bounded failed-only evidence, even on a red shard.
       - name: Upload shard results
         if: always()
