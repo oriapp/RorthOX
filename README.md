@@ -152,8 +152,8 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x116B27 | kernel image (`kernel.bin`, 92,968 bytes; the disk reserves 130,560) |
-| 0x117000-0x1363EB | kernel `.bss` |
+| 0x100000-0x119B67 | kernel image (`kernel.bin`, test and debug profiles, 105,320 bytes; release 93,000; the disk reserves 130,560) |
+| 0x11A000-0x13943F | kernel `.bss` (test and debug profiles) |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
@@ -514,9 +514,9 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (92,968 bytes right now) |
-| `bin/os.bin` | the disk image with `shell.elf`, `blank.elf` and `dmesg.elf` on it (16,879,616 bytes) |
-| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,216,256 bytes) |
+| `bin/kernel.bin` | the kernel (105,320 bytes in the test profile) |
+| `bin/os.bin` | the disk image with `shell.elf`, `blank.elf`, `dmesg.elf` and `strace.elf` on it (the release image has no `strace.elf`) (16,879,616 bytes) |
+| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,228,544 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
 
@@ -615,9 +615,9 @@ instruction, where gdb can also step backwards (`reverse-stepi`). See [debugging
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 124 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 132 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`124 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`132 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or
