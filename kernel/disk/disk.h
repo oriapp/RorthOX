@@ -32,7 +32,7 @@ struct disk
     unsigned int write_sectors;
 };
 
-void disk_search_and_init();
+int disk_search_and_init(void);
 struct disk *disk_get(int index);
 int disk_read_block(struct disk *idisk, unsigned int lba, int total, void *buf);
 // 0 and the number of sectors when the disk can be written, else -ERDONLY (not an ATA disk with

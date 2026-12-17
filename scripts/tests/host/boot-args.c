@@ -7,17 +7,20 @@
  * Cases:
  *   parse   fixed command lines: loglevel=<name or 0..3> sets the level, the last valid one wins, the
  *           first word counts (GRUB 2 passes only the arguments), a leading kernel path word (QEMU)
- *           is ignored, quotes are ordinary characters, any other value counts as bad
+ *           is ignored, quotes are ordinary characters, any other value counts as bad; the word
+ *           initcall_debug, exactly, turns on initcall debugging
  *   copy    fixed lines: a whole line is copied as it is, a long line is cut to 127 bytes and the word
  *           the cut went through is dropped (loglevel=3x can't become loglevel=3), a byte that isn't
  *           printable ASCII ends the copy the same way
  *   init    boot_args_init: no Multiboot information, flags bit 2 clear, no cmdline pointer, pointers
  *           whose bytes would pass 4 GiB: nothing is read and the level stays; a line right before an
  *           unmapped page is read no further than 128 bytes; a valid line sets the level, a bad value
- *           warns once
+ *           warns once; initcall_debug sets the flag do_initcalls reads, or warns once in a build
+ *           without CONFIG_INITCALL_DEBUG
  *   random  10,000 random lines (seed n for line n): the copy never reads or writes past its buffers
  *           (ASan), keeps printable ASCII only, cuts exactly where the rules say, and the parser's
- *           level matches an independent strtok model: it changes only for valid loglevel= words
+ *           level matches an independent strtok model: it changes only for valid loglevel= words,
+ *           and initcall debugging only for an initcall_debug word
  *
  * Usage: boot-args [case...]   (no argument: every case)
  * Prints "  <case>: <n> checks, <failed> failed" per case, then "boot-args host check: <failed> of <n> cases failed".
@@ -37,6 +40,9 @@
 /* ---- stand-ins for what args.c takes from the kernel ---- */
 
 static int level_now = -1, level_sets, warns;
+
+/* kernel/init.c's flag */
+int initcall_debug;
 
 void klog_set_console_level(int level)
 {
@@ -68,12 +74,22 @@ static void expect(int ok, const char *what)
 
 static void parse_is(const char *line, int level, int bad)
 {
-    struct boot_args args = { 99, 99 };
+    struct boot_args args = { 99, 99, 99 };
     char what[300];
     boot_args_parse(line, &args);
     snprintf(what, sizeof(what), "\"%s\" gives level %d, %d bad (got %d, %d)", line, level, bad, args.loglevel,
              args.bad_loglevel);
-    expect(args.loglevel == level && args.bad_loglevel == bad, what);
+    expect(args.loglevel == level && args.bad_loglevel == bad && args.initcall_debug == 0, what);
+}
+
+static void initcall_is(const char *line, int want, int level)
+{
+    struct boot_args args = { 99, 99, 99 };
+    char what[300];
+    boot_args_parse(line, &args);
+    snprintf(what, sizeof(what), "\"%s\" gives initcall_debug %d, level %d (got %d, %d)", line, want, level,
+             args.initcall_debug, args.loglevel);
+    expect(args.initcall_debug == want && args.loglevel == level && args.bad_loglevel == 0, what);
 }
 
 static void case_parse(void)
@@ -109,6 +125,17 @@ static void case_parse(void)
     parse_is("note=\"a b\" loglevel=debug", KLOG_DEBUG, 0);
     parse_is("loglevel=\"debug\"", -1, 1);
     parse_is("loglevel==debug", -1, 1);
+
+    initcall_is("initcall_debug", 1, -1);
+    initcall_is("bin/kernel.bin initcall_debug", 1, -1);
+    initcall_is("initcall_debug loglevel=err initcall_debug", 1, KLOG_ERR);
+    initcall_is("loglevel=debug  initcall_debug ", 1, KLOG_DEBUG);
+    initcall_is("initcall_debugx", 0, -1);
+    initcall_is("initcall_debug=1", 0, -1);
+    initcall_is("xinitcall_debug", 0, -1);
+    initcall_is("initcall", 0, -1);
+    initcall_is("INITCALL_DEBUG", 0, -1);
+    initcall_is("\"initcall_debug\"", 0, -1);
 }
 
 /* ---- copy ---- */
@@ -196,6 +223,7 @@ static void init_run(uint32_t info)
 {
     level_now = -1;
     level_sets = warns = 0;
+    initcall_debug = 0;
     multiboot_info_addr = info;
     boot_args_init();
 }
@@ -240,7 +268,18 @@ static void case_init(void)
 
     strcpy(low + 0x100, "bin/kernel.bin ");
     init_run(LOW_BASE);
-    expect(level_sets == 0 && warns == 0, "no arguments: no change, no warning");
+    expect(level_sets == 0 && warns == 0 && initcall_debug == 0, "no arguments: no change, no warning");
+
+    strcpy(low + 0x100, "bin/kernel.bin initcall_debug");
+    init_run(LOW_BASE);
+    if (IS_ENABLED(CONFIG_INITCALL_DEBUG))
+    {
+        expect(initcall_debug == 1 && warns == 0 && level_sets == 0, "initcall_debug turns on initcall debugging");
+    }
+    else
+    {
+        expect(initcall_debug == 0 && warns == 1 && level_sets == 0, "initcall_debug warns once in a build without it");
+    }
 
     /* 128 bytes, no NUL, right before the unmapped page: a read of byte 129 would fault */
     char *edge = guard - BOOT_ARGS_SIZE;
@@ -280,15 +319,21 @@ static uint32_t next(void)
     return (uint32_t)(rng >> 16);
 }
 
-/* The model: split on spaces with strtok, the last valid loglevel= word wins. */
-static void model(const char *line, int *level, int *bad)
+/* The model: split on spaces with strtok, the last valid loglevel= word wins, any initcall_debug word
+   turns on initcall debugging. */
+static void model(const char *line, int *level, int *bad, int *initcalls)
 {
     static const char *const values[] = { "err", "warn", "info", "debug", "0", "1", "2", "3" };
     char *copy = strdup(line), *save = 0, *tok;
     *level = -1;
     *bad = 0;
+    *initcalls = 0;
     for (tok = strtok_r(copy, " ", &save); tok; tok = strtok_r(0, " ", &save))
     {
+        if (strcmp(tok, "initcall_debug") == 0)
+        {
+            *initcalls = 1;
+        }
         if (strncmp(tok, "loglevel=", 9) != 0)
         {
             continue;
@@ -317,7 +362,8 @@ static void random_line(char *buf, size_t size)
 {
     static const char *const pieces[] = {
         "loglevel=", "loglevel=", "err", "warn", "info", "debug", "0", "1", "2", "3", "4", "bogus",
-        " ", " ", " ", "  ", "bin/kernel.bin", "\"", "x=", "LOGLEVEL=", "=", "loglevel",
+        " ", " ", " ", "  ", "bin/kernel.bin", "\"", "x=", "LOGLEVEL=", "=", "loglevel", " initcall_debug",
+        "initcall_debug ",
     };
     size_t at = 0;
     int raw = next() % 8 == 0;   /* now and then any byte at all */
@@ -397,10 +443,10 @@ static void case_random(void)
         if (ok)
         {
             struct boot_args args;
-            int level, bad;
+            int level, bad, initcalls;
             boot_args_parse(dst, &args);
-            model(dst, &level, &bad);
-            ok &= args.loglevel == level && args.bad_loglevel == bad;
+            model(dst, &level, &bad, &initcalls);
+            ok &= args.loglevel == level && args.bad_loglevel == bad && args.initcall_debug == initcalls;
         }
         if (!ok && bad_lines++ < 5)
         {

@@ -34,6 +34,43 @@ the relevant objects. A no-op make leaves the image and objects untouched.
 writes `build/compile_commands.json` from saved C compilation commands for
 editor tools.
 
+## Initcalls
+
+A subsystem that only needs the heap to start registers its start function
+in its own file instead of being called from `kernel_main`:
+
+```c
+#include "include/kernel/init.h"
+
+int probe_init(void)
+{
+    ...
+    return 0;
+}
+device_initcall(probe_init);
+```
+
+The function takes nothing and returns 0, or a negative status that is
+logged as a warning (the boot goes on). `kernel_main` runs every initcall
+once through `do_initcalls()`, right after `kheap_init()`, with interrupts
+off and before the TSS, paging and the first task. The levels run in this
+order, and inside a level the link order of the `Kbuild` files decides:
+
+| Macro | Level | Used by |
+|---|---|---|
+| `core_initcall` | 1 | |
+| `subsys_initcall` | 4 | `pit_init` |
+| `fs_initcall` | 5 | `fs_init` |
+| `device_initcall` | 6 | `keyboard_init`, `disk_search_and_init` |
+| `late_initcall` | 7 | |
+
+The entries go into `.initcall<level>.init` sections, which
+`kernel/linker.ld` collects at the end of `.rodata` between
+`__initcall_start` and `__initcall_end`. The terminal, GDT, IDT, serial
+port, boot arguments and heap come before the initcalls, and the TSS,
+paging and FPU after them; they stay explicit in `kernel_main`. Boot with
+`initcall_debug` to see each call ([docs/debugging.md](debugging.md)).
+
 ## Programs
 
 To add a program, create `programs/name/` with its sources and a `Kbuild`:
@@ -61,7 +98,7 @@ Its object stays inside the program's build directory. Use `ccflags-y := -I$(src
 program includes kernel headers. A conditional `prog-$(CONFIG_X) := name`
 builds that program only when the configuration enables it; in that case
 `name-y` and `image` retain the same meanings. `programs/stdlib/Kbuild` uses
-`lib-y` for the ordered library objects, including the generated syscall
+`lib-y` for the ordered library objects, including the produced syscall
 assembly stubs.
 
 The build tracks full compiler and linker commands in adjacent `.cmd` files;

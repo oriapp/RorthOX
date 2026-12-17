@@ -139,6 +139,9 @@ char *panic_strcat(char *d, const char *s) { forbidden("strcat"); return 0; }
 // The registers, backtrace and log after the screen (panic.c) are checked in QEMU
 // (kernel-exceptions.sh, panic.sh); here they write nothing.
 void panic_report(uintptr_t panic_ebp) {}
+// arch_cycles (sys.c) asks fpu.asm for CPUID; PANIC never times anything, so no CPUID here.
+int fpu_has_cpuid(void) { return 0; }
+void fpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *edx) { *eax = 0; *edx = 0; }
 extern volatile int panic_in_progress;
 
 // --- guarded strings ----------------------------------------------------------------------------

@@ -35,7 +35,7 @@ $(foreach target,$(PROGRAM_TARGETS),$(eval $(target): $(PROG_LINK_$(target))))
 PROG_ASM_OBJECTS := $(foreach obj,$(PROG_OBJECTS),$(if $(filter %.asm,$(PROG_SRC_$(obj))),$(obj)))
 PROG_C_OBJECTS := $(filter-out $(PROG_ASM_OBJECTS),$(PROG_OBJECTS))
 PROG_C_SOURCES := $(foreach obj,$(PROG_C_OBJECTS),$(PROG_SRC_$(obj)))
-# A generated assembly stub uses a different filename than its object basename.
+# A tool-written assembly stub uses a different filename than its object basename.
 $(foreach obj,$(PROG_OBJECTS),$(eval $(obj): $(PROG_SRC_$(obj)) FORCE))
 $(PROG_C_OBJECTS): | $(GEN_CONFIG_H)
 $(PROG_ASM_OBJECTS): $(GEN_CONFIG_INC)

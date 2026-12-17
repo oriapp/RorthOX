@@ -21,6 +21,20 @@ SECTIONS
     .rodata : ALIGN(4096) /* Aligned to 4096 bytes */
     {
         *(.rodata .rodata.*)
+
+        /* The initcall table (kernel/include/kernel/init.h): 8-byte entries, level 1 to 7,
+           link order inside a level. ALIGN first: .rodata may end on any byte. */
+        . = ALIGN(4);
+        __initcall_start = .;
+        KEEP(*(.initcall1.init))
+        KEEP(*(.initcall2.init))
+        KEEP(*(.initcall3.init))
+        KEEP(*(.initcall4.init))
+        KEEP(*(.initcall5.init))
+        KEEP(*(.initcall6.init))
+        KEEP(*(.initcall7.init))
+        . = ALIGN(4);
+        __initcall_end = .;
     }
 
     .data : ALIGN(4096) /* Aligned to 4096 bytes */
@@ -37,6 +51,9 @@ SECTIONS
         __bss_end = .;
     }
 }
+
+/* struct initcall (include/kernel/init.h) is 8 bytes; do_initcalls walks the table in those steps. */
+ASSERT((__initcall_end - __initcall_start) % 8 == 0, "the initcall table must hold whole 8-byte entries")
 
 /* The boot sector jumps to KERNEL_LOAD_ADDRESS, and the Multiboot header's
    load_addr says file offset 0 is loaded there. The header must be 32-bit

@@ -85,6 +85,7 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
 
     args->loglevel = -1;
     args->bad_loglevel = 0;
+    args->initcall_debug = 0;
     while (*p)
     {
         while (*p == ' ')
@@ -97,6 +98,11 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
             p++;
         }
         len = (size_t)(p - word);
+        if (boot_args_word_is(word, len, "initcall_debug"))
+        {
+            args->initcall_debug = 1;
+            continue;
+        }
         if (len < key_len || !boot_args_word_is(word, key_len, key))
         {
             continue;

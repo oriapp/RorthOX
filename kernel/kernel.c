@@ -8,6 +8,7 @@
 #include "include/kernel/serial.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/protocol.h"
+#include "include/kernel/init.h"
 #include "boot/args.h"
 #include "idt/idt.h"
 #include "io/io.h"
@@ -56,17 +57,7 @@ void kernel_main()
     boot_args_init();       // before kheap_init, which overwrites QEMU's Multiboot information; sets the log level for the lines below
     klog_info("kernel", "%s %s, %s build", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE);
     kheap_init();           // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
-    fs_init();              // registers FAT16; disk_search_and_init resolves the disk's filesystem through it
-    disk_search_and_init(); // needs the heap and fs_init (the FAT16 resolve allocates and reads sectors)
-    if (disk_get(0)->filesystem)
-    {
-        klog_info("fs", "disk 0: %s", disk_get(0)->filesystem->name);
-    }
-    else
-    {
-        klog_warn("fs", "disk 0: no filesystem");
-    }
-    pit_init();             // IRQ0 callback and PIT rate; IRQ0 waits in the PIC until IF=1
+    do_initcalls();         // needs the heap; pit_init, fs_init, keyboard_init, disk_search_and_init (only the disk probe allocates)
     tss_init();             // needs gdt_init; ring-3 interrupts load SS0:ESP0 from it, so before the first task
 
     // Needs the heap; kernel_chunk must be set before the first interrupt from ring 3 (kernel_page)
@@ -80,7 +71,6 @@ void kernel_main()
     klog_debug("kernel", "paging on");
 
     fpu_init();             // before the first task_switch, which process_load_switch below runs (FXRSTOR faults with CR0.EM or TS set); keeps PG/WP
-    keyboard_init();        // IRQ1 callback; IRQ1 waits in the PIC until IF=1
 
     protocol_line(PROTOCOL_PROFILE, RORTHOX_PROFILE, 0);
 

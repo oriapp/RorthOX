@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "boot/args.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/init.h"
 
 // kernel.asm: multiboot_entry stores EBX here once EAX holds the Multiboot boot magic. In .data,
 // not .bss: kernel_boot_init clears .bss after the store. The boot sector path never writes it,
@@ -52,6 +53,17 @@ void boot_args_init(void)
     if (args.bad_loglevel)
     {
         klog_warn("boot", "loglevel: unknown value ignored (err, warn, info, debug or 0-3)");
+    }
+    if (args.initcall_debug)
+    {
+        if (IS_ENABLED(CONFIG_INITCALL_DEBUG))
+        {
+            initcall_debug = 1;
+        }
+        else
+        {
+            klog_warn("boot", "initcall_debug: not in this build (CONFIG_INITCALL_DEBUG)");
+        }
     }
     if (cut)
     {

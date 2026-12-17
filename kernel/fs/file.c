@@ -8,6 +8,7 @@
 #include "status.h"
 #include "kernel.h"
 #include "include/kernel/err.h"
+#include "include/kernel/init.h"
 
 // Filesystem functionality
 
@@ -54,11 +55,14 @@ void fs_load()
     fs_static_load();
 }
 
-void fs_init()
+// Registers FAT16; disk_search_and_init (a later level) resolves the disk's filesystem through it
+int fs_init(void)
 {
     memset(file_descriptors, 0, sizeof(file_descriptors));
     fs_load();
+    return 0;
 }
+fs_initcall(fs_init);
 
 static void file_free_descriptor(struct file_descriptor *desc)
 {

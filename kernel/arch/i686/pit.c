@@ -3,6 +3,7 @@
 #include "idt/idt.h"
 #include "task/task.h"
 #include "config.h"
+#include "include/kernel/init.h"
 
 #define INPUT_CLOCK_FREQUENCY 1193182
 #define PIT_COMMAND 0x43
@@ -53,11 +54,14 @@ static void pit_set_frequency(void)
     outb(PIT_COUNTER0, (divisor >> 8) & 0xFF);
 }
 
-void pit_init()
+// IRQ0 callback and PIT rate; IRQ0 waits in the PIC until IF=1
+int pit_init(void)
 {
     idt_register_interrupt_callback(RORTHOX_PIC_MASTER_VECTOR_BASE, pit_tick);
     pit_set_frequency();
+    return 0;
 }
+subsys_initcall(pit_init);
 
 uint32_t pit_get_ticks()
 {

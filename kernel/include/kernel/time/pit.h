@@ -4,7 +4,7 @@
 
 #define PIT_FREQUENCY_HZ 100
 
-void pit_init();
+int pit_init(void);
 // Ticks since boot (jiffies), one per IRQ0 that reached the kernel. Wraps at 2^32.
 uint32_t pit_get_ticks();
 // Ticks to wait for a sleep of at least milliseconds (0..INT32_MAX): ceil(ms * PIT_FREQUENCY_HZ

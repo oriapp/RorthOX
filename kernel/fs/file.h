@@ -87,7 +87,7 @@ struct file_descriptor
 };
 
 
-void fs_init();
+int fs_init(void);
 int fopen(const char *filename, const char *mode_str);
 int fopen_status(const char *filename, const char *mode_str);
 int fseek(int fd, int offset, FILE_SEEK_MODE whence);

@@ -1,5 +1,6 @@
 head-y := kernel.asm.o
 obj-y += kernel.o
+obj-y += init.o
 obj-y += arch/i686/
 obj-y += idt/
 obj-y += memory/

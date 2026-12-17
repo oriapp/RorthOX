@@ -22,6 +22,7 @@ struct boot_args
 {
     int loglevel;     // KLOG_ERR .. KLOG_DEBUG from the last valid loglevel= word, or -1: none
     int bad_loglevel; // loglevel= words whose value is none of err warn info debug 0 1 2 3
+    int initcall_debug; // 1 when a word is initcall_debug, else 0
 };
 
 // The physical address of the Multiboot information, 0 when there is none (boot sector path).
@@ -37,11 +38,12 @@ int boot_args_copy(char *dst, size_t size, const char *src);
 
 // Reads the words of cmdline (NUL-terminated, split on spaces, quotes are ordinary characters).
 // Every word counts, the first one too: QEMU's -kernel puts the kernel path there, GRUB 2 doesn't.
-// Only loglevel=<err|warn|info|debug|0..3> does something; other words are ignored.
+// Only loglevel=<err|warn|info|debug|0..3> and initcall_debug do something; other words are ignored.
 void boot_args_parse(const char *cmdline, struct boot_args *args);
 
 // Reads the Multiboot command line, if the kernel was started through multiboot_entry and the
-// loader gave one, and applies it (loglevel= sets the console level of the kernel log). Call
+// loader gave one, and applies it (loglevel= sets the console level of the kernel log,
+// initcall_debug turns on do_initcalls' log lines, or warns in a build without them). Call
 // once with IF=0 and paging off, before kheap_init: QEMU's Multiboot information lies in the
 // heap's block table, which kheap_init overwrites, and its command line right after .bss (a
 // wider .bss clear or a lower boot stack would wipe it). A loader that puts either under the

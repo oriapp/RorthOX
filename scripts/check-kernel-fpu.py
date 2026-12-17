@@ -17,7 +17,7 @@ fp_opcode = re.compile(
 section = re.compile(r"^\s*\d+\s+(\S+)\s+[^\n]*\n\s*([A-Z, ]+)$", re.M)
 # NASM's default .asm section has ALLOC but no executable flag. Other
 # allocated contents with an unexpected name must not hide instructions.
-data_section = re.compile(r"^(?:\.data(?:\..*)?|\.rodata(?:\..*)?|\.bss(?:\..*)?)$")
+data_section = re.compile(r"^(?:\.data(?:\..*)?|\.rodata(?:\..*)?|\.bss(?:\..*)?|\.initcall\d\.init)$")
 
 
 def disassembly(obj):

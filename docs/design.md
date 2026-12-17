@@ -142,7 +142,10 @@ word that comes from user space; those go through `struct user_ptr`. This is Lin
 needs and why it sits there: the terminal first so `panic()` can print, `gdt_init()`
 before `tss_init()` because `ltr` needs the GDT slot, the IDT right after the GDT so a
 fault from then on reaches the panic report, the heap before everything that
-allocates, paging before the first task, the FPU before the first task switch. Both boot
+allocates, paging before the first task, the FPU before the first task switch.
+Subsystems that only need the heap (the PIT, filesystems, keyboard and disk) register
+an initcall instead, and `do_initcalls()` runs them right after the heap, level by
+level ([docs/build.md](build.md#initcalls)). Both boot
 paths (the boot sector and GRUB) reach it through the same `kernel_boot_init`, and no step enables
 interrupts: the first IRQ arrives at the `iret` into the shell. When you add a step, put it
 where its needs are met and write the need next to it.
@@ -186,8 +189,6 @@ buffer, without the lockless parts.
 
 Each of these fits better later, when something needs it:
 
-- **Initcalls** (Linux's `__initcall` levels): one explicit list is easier to read with a
-  dozen steps. Reconsider for drivers if there are many.
 - **A device model** (block device ops, a console list): logging and the interrupt-driven
   disk will show what they need. Building them now would be guessing.
 - **Linked lists with `container_of`, wait queues**: the task list and the FAT descriptor list are the only lists with

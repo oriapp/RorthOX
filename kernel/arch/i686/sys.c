@@ -69,6 +69,46 @@ int irqs_disabled(void)
     return !(flags & 0x200); // EFLAGS.IF, bit 9
 }
 
+// fpu.asm
+int fpu_has_cpuid(void);
+void fpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *edx);
+
+// CPUID.01H:EDX bit 4: the CPU has a time-stamp counter (Intel SDM Vol. 2A, CPUID)
+#define CPUID_EDX_TSC (1u << 4)
+
+int arch_cycles(uint64_t *cycles)
+{
+    // 0 not asked yet, 1 there is a TSC, 2 there isn't
+    static int tsc_state;
+    uint32_t max_leaf;
+    uint32_t eax;
+    uint32_t edx;
+
+    if (tsc_state == 0)
+    {
+        tsc_state = 2;
+        if (fpu_has_cpuid())
+        {
+            fpu_cpuid(0, &max_leaf, &edx);
+            if (max_leaf >= 1)
+            {
+                fpu_cpuid(1, &eax, &edx);
+                if (edx & CPUID_EDX_TSC)
+                {
+                    tsc_state = 1;
+                }
+            }
+        }
+    }
+    if (tsc_state != 1)
+    {
+        return 0;
+    }
+    // RDTSC never faults at CPL 0 (CR4.TSD only limits CPL > 0); "=A" is EDX:EAX on i686.
+    asm volatile("rdtsc" : "=A"(*cycles));
+    return 1;
+}
+
 // Set by the first PANIC. A PANIC while its report is written (a fault or a failed assert in
 // it) writes one line and halts, so the first panic's screen and report stay.
 volatile int panic_in_progress;

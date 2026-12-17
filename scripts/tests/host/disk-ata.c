@@ -257,6 +257,11 @@ const struct filesystem *fs_resolve(struct disk *disk)
     return 0;
 }
 
+// disk_search_and_init logs the disk's filesystem.
+void klog(int level, const char *subsys, const char *fmt, ...)
+{
+}
+
 static unsigned char *buffer;
 #define BUFFER_SECTORS 260
 #define CANARY 0xC5

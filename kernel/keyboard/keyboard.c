@@ -5,16 +5,19 @@
 #include "task/task.h"
 #include "classic.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/init.h"
 
 static struct keyboard *keyboard_list_head = 0;
 static struct keyboard *keyboard_list_last = 0;
 // Set while keys are being dropped, so a full queue is logged once, not once per key.
 static int keyboard_full_logged = 0;
 
-void keyboard_init()
+// IRQ1 callback; IRQ1 waits in the PIC until IF=1
+int keyboard_init(void)
 {
-    keyboard_insert(classic_init());
+    return keyboard_insert(classic_init());
 }
+device_initcall(keyboard_init);
 
 int keyboard_insert(struct keyboard *keyboard)
 {

@@ -110,9 +110,10 @@ The default path is my own boot sector:
    with one READ SECTORS command (its sector count register is 8 bits, and 0 would mean 256, so the loader asks for at most 255), and jumps there.
 4. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
-5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT, kernel heap, filesystems, disk, PIT, TSS and
-   paging, checks the CPU and sets up the FPU (`fpu_init`), registers the keyboard, loads
-   `0:/shell.elf` and drops into ring 3 with `iret`.
+5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT and kernel heap,
+   runs the initcalls (PIT, filesystems, keyboard, disk, see [docs/build.md](docs/build.md#initcalls)), sets up the
+   TSS and paging, checks the CPU and sets up the FPU (`fpu_init`), loads `0:/shell.elf` and drops into ring 3 with
+   `iret`.
 
 Interrupts stay off while the kernel runs. They are on only in user mode (`task_return` sets EFLAGS.IF), so every
 timer tick, key press and syscall enters the kernel from ring 3. The one exception is the idle loop in `task_next`:

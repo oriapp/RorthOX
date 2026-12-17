@@ -6,4 +6,11 @@ config TEST_HOOKS
     help
       Enable guest test syscalls and debug exit for test programs.
 
+config INITCALL_DEBUG
+    bool "Initcall debugging"
+    help
+      Keep the names of the initcalls in the kernel and log each call,
+      its result and its time in CPU cycles when the boot command line
+      has the word initcall_debug.
+
 endmenu

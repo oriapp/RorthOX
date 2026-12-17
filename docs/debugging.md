@@ -56,13 +56,29 @@ QEMU's own Multiboot loader passes `-append` (the disk still holds the programs)
 qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0 -kernel bin/kernel.bin -append loglevel=debug
 ```
 
-Every word of the command line is read; words other than `loglevel=` are ignored. A `loglevel=`
+Every word of the command line is read; words other than `loglevel=` and `initcall_debug` are ignored. A `loglevel=`
 with any other value is ignored and logs a warning; the last valid `loglevel=` wins, and without
 one the build's level stays. The kernel keeps the first 127 bytes, and a byte that isn't printable
 ASCII (a tab, a newline, UTF-8) ends the line there too; the word such a cut goes through is
 dropped, along with everything after it, and the cut is logged. The ring still keeps every
 level, and debug lines exist only in builds that compile them in (not release). The boot sector
 path has no command line.
+
+### Initcall debugging
+
+The word `initcall_debug` on the command line makes the kernel log each initcall (see
+[docs/build.md](build.md#initcalls)) as it runs, at info level under `init`:
+
+```
+I [0] init: calling pit_init
+I [0] init: pit_init returned 0 after 51234 cycles
+```
+
+The time is the low 32 bits of the CPU's time-stamp counter difference; a CPU without one gets
+no time. Under QEMU TCG the counter follows the host clock, so the number is rough. The names are
+in the kernel only with `CONFIG_INITCALL_DEBUG` (debug and test profiles); a release kernel logs
+one `boot` warning for the word instead. An initcall that returns non-zero is logged as a warning
+in every profile, and the boot goes on.
 
 ## gdb
 

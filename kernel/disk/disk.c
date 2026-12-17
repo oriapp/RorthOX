@@ -3,6 +3,8 @@
 #include "config.h"
 #include "status.h"
 #include "memory/memory.h"
+#include "include/kernel/init.h"
+#include "include/kernel/klog.h"
 
 // Primary ATA channel, legacy ports
 #define ATA_DATA 0x1F0
@@ -439,14 +441,25 @@ int disk_flush(struct disk *idisk)
     return ata_wait_end(ATA_FLUSH_POLL_LIMIT);
 }
 
-void disk_search_and_init()
+// Needs the heap and fs_init (the FAT16 resolve allocates and reads sectors)
+int disk_search_and_init(void)
 {
     memset(&disk, 0, sizeof(disk));
     disk.type = RORTHOX_DISK_TYPE_REAL;
     disk.sector_size = RORTHOX_SECTOR_SIZE;
     disk.id = 0;
     disk.filesystem = fs_resolve(&disk); // Set the filesystem
+    if (disk.filesystem)
+    {
+        klog_info("fs", "disk 0: %s", disk.filesystem->name);
+    }
+    else
+    {
+        klog_warn("fs", "disk 0: no filesystem");
+    }
+    return 0;
 }
+device_initcall(disk_search_and_init);
 
 struct disk *disk_get(int index)
 {
