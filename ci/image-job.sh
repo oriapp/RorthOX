@@ -11,12 +11,27 @@ fail() { echo "image: $*" >&2; exit 1; }
 record() { printf '%s=%s\n' "$1" "$2" >> "$out"; }
 # Docker pull resolves a tag to its registry digest, including an OCI index with attestations.
 # Read that identity from the local image rather than a child of manifest inspect --verbose.
+# Registry calls fail now and then (network, rate limits): try again after 10, 30 and 60 seconds, and
+# say each time which command failed, with its exit status and the end of what it wrote to stderr.
+# A registry that answers that the manifest doesn't exist has answered: that is not retried.
 retry_registry() {
-    local attempt
-    for attempt in 1 2 3; do
-        if "$@"; then return 0; fi
-        [ "$attempt" -eq 3 ] || sleep "$attempt"
+    local delay status errors
+    errors=$(mktemp)
+    for delay in 10 30 60 0; do
+        if "$@" 2> "$errors"; then
+            rm -f "$errors"
+            return 0
+        else
+            status=$?
+        fi
+        echo "registry: '$*' exited with $status" >&2
+        tail -n 5 "$errors" | sed 's/^/registry:   /' >&2
+        if grep -Eiq 'manifest unknown|no such manifest' "$errors"; then
+            break
+        fi
+        [ "$delay" -eq 0 ] || sleep "$delay"
     done
+    rm -f "$errors"
     return 1
 }
 public_digest() {
@@ -51,7 +66,7 @@ validate() {
 case "${1:-}" in
     prepare)
         record key "$key"
-        if retry_registry docker manifest inspect "$tag" >/dev/null 2>&1; then
+        if retry_registry docker manifest inspect "$tag" >/dev/null; then
             retry_registry docker pull "$tag"
             ref=$(public_digest) || fail 'public tag has no unambiguous digest'
             hash=$(docker image inspect --format '{{index .Config.Labels "org.rorthox.image.input-hash"}}' "$ref")

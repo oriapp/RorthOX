@@ -34,7 +34,7 @@ int vfat_name_valid(const char *name)
         const char *bad = "\"*/:<>?\\|";
         for (int j = 0; bad[j]; j++)
         {
-            if (c == bad[j])
+            if (c == (unsigned char)bad[j])
             {
                 return 0;
             }
@@ -165,7 +165,7 @@ static unsigned char vfat_basis_char(unsigned char c)
     const char *mapped = "+,;=[]";
     for (int i = 0; mapped[i]; i++)
     {
-        if (c == mapped[i])
+        if (c == (unsigned char)mapped[i])
         {
             return '_';
         }

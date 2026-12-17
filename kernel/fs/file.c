@@ -41,6 +41,8 @@ void fs_insert_filesystem(const struct filesystem *filesystem)
         while(1) {}
     }
 
+    // The loop above never ends, so fs is never null here.
+    // cppcheck-suppress nullPointerRedundantCheck
     *fs = filesystem;
 }
 
@@ -282,7 +284,7 @@ int file_validate_path(const char *filename)
             const char *bad = "\"*+,:;<=>?[\\]|";
             for (int i = 0; bad[i]; i++)
             {
-                if (c == bad[i])
+                if (c == (unsigned char)bad[i])
                 {
                     return -EINVARG;
                 }

@@ -14,9 +14,9 @@ $(foreach key,PROFILES PROFILE_INDEX SYSCALL_OPTIONS BUILD BIN PROGRAM_OUT OPT_L
 $(foreach key,$(filter-out CONFIG_SITE CONFIG_SHELL,$(filter CONFIG_%,$(.VARIABLES))),$(if $(filter command line environment environment override,$(origin $(key))),$(error $(key) must be set by Kconfig, not on the command line or in the environment)))
 
 PROFILE ?= test
-ifneq ($(filter test smoke,$(MAKECMDGOALS)),)
+ifneq ($(filter test smoke analyze,$(MAKECMDGOALS)),)
 ifneq ($(PROFILE),test)
-$(error make test and make smoke require PROFILE=test)
+$(error make test, make smoke and make analyze require PROFILE=test)
 endif
 endif
 ifneq ($(words $(PROFILE)),1)
@@ -444,7 +444,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
+	@printf '%s\n' 'Targets: all iso test smoke analyze clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:
@@ -470,6 +470,10 @@ test: all
 	$(MAKE) PROFILE=debug all
 	@if ./scripts/check-iso-tools.sh > /dev/null 2>&1; then $(MAKE) --no-print-directory iso; fi
 	./scripts/run-tests.sh -j $(TEST_JOBS)
+
+# cppcheck and clang-tidy over build/compile_commands.json (docs/testing.md); also one of the tests.
+analyze: all
+	./scripts/tests/static-analysis.sh
 
 # Debugging (docs/debugging.md). debug: build the debug profile and boot it stopped at the first
 # instruction, waiting for gdb on localhost:1234 (gdb-multiarch -x scripts/gdb/rorthox.gdb).
@@ -508,7 +512,7 @@ clean: user_programs_clean
 	@for dir in build bin; do if [ -d "$$dir" ]; then find "$$dir" -type f \( -name ".*.cmd" -o -name "*.d" \) -delete; fi; done
 	rm -rf $(BUILD)/compile_commands.json $(BUILD)/kernelfull.o $(BUILD)/kernel.map $(BUILD)/kernel.elf $(BUILD)/kernel.elf.bin $(BUILD)/config $(BUILD)/smoke $(BUILD)/tests $(BUILD)/qemu.log
 
-.PHONY: all iso user_programs user_programs_clean smoke test clean debug run replay-record replay debug-faults
+.PHONY: all iso user_programs user_programs_clean smoke test analyze clean debug run replay-record replay debug-faults
 
 -include $(FILES:.o=.d) $(PROG_OBJECTS:.o=.d)
 -include $(foreach target,$(FILES) $(BIN)/kernel.bin $(BIN)/boot.bin $(BUILD)/kernel.elf $(BIN)/kernel.debug $(PROG_OBJECTS) $(PROGRAM_TARGETS) $(STDLIB_TARGET),$(dir $(target)).$(notdir $(target)).cmd)

@@ -64,6 +64,8 @@ void do_initcalls(void)
     KASSERT(irqs_disabled());
     KASSERT(!initcalls_done);
     initcalls_done = 1;
+    // __initcall_start and __initcall_end bound one table that kernel/linker.ld lays out.
+    // cppcheck-suppress comparePointers
     for (call = __initcall_start; call < __initcall_end; call++)
     {
         do_one_initcall(call);

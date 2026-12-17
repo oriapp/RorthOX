@@ -1,0 +1,21 @@
+# cppcheck findings that are accepted, one entry per finding id and file (cppcheck
+# --suppressions-list format: id:file). Every entry has the reason above it. Kernel code gets inline
+# `// cppcheck-suppress <id>` comments next to the line instead, with the reason in the comment.
+
+# budget checks the kernel's per-process heap budget: it frees one allocation twice on purpose (the
+# second free must be refused) and keeps its last allocation until the program ends.
+doubleFree:*programs/budget/budget.c
+memleak:*programs/budget/budget.c
+
+# fatchain measures its pattern between two symbols its assembly file defines around one array.
+comparePointers:*programs/fatchain/fatchain.c
+
+# heaptest keeps its fence allocation (and an oversized one the kernel should have refused) until it
+# exits, so the heap layout stays what the test expects; exit gives every block back.
+memleak:*programs/heaptest/heaptest.c
+
+# pagetest asks for allocations the kernel must refuse; a result it would leak is a test failure.
+leakNoVarFunctionCall:*programs/pagetest/pagetest.c
+
+# taptest writes to address 0 on purpose to show that a user page fault ends only the program.
+nullPointer:*programs/taptest/taptest.c

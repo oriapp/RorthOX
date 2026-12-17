@@ -140,6 +140,8 @@ void rorthox_terminal_readline(char *out, int max, bool output_while_typing)
         case RORTHOX_KEY_END:
             next_position = length;
             break;
+        default:
+            break;
         }
         if (next_position != position)
         {

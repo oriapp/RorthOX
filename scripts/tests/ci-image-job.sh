@@ -45,12 +45,27 @@ case "$1 ${2:-}" in
 esac
 SH
 chmod +x "$tmp/bin/docker"
+# Registry retries wait 10, 30 and 60 seconds; record the waits instead of sleeping.
+cat > "$tmp/bin/sleep" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$SLEEP_LOG"
+SH
+chmod +x "$tmp/bin/sleep"
+export SLEEP_LOG="$tmp/sleeps"
+: > "$SLEEP_LOG"
 export PATH="$tmp/bin:$PATH" ROOT=$PWD DOCKER_LOG="$tmp/log"
 export RUNNER_TEMP="$tmp/runner" GITHUB_OUTPUT="$tmp/output" GITHUB_SHA=1111111111111111111111111111111111111111
 export GITHUB_ACTOR=oriapp GITHUB_STEP_SUMMARY="$tmp/summary"
 id=sha256:$(printf '%064d' 9)
 : > "$DOCKER_LOG"
+MANIFEST_ERROR=network MANIFEST_PRESENT=0 bash ci/image-job.sh prepare
+[ "$(tr '\n' ' ' < "$SLEEP_LOG")" = '10 30 60 ' ] || fail 'registry retries did not wait 10, 30 and 60 seconds'
+[ "$(grep -c '^manifest inspect' "$DOCKER_LOG")" -eq 4 ] || fail 'registry lookup not tried four times'
+: > "$DOCKER_LOG"; : > "$GITHUB_OUTPUT"; : > "$SLEEP_LOG"
+# A tag the registry doesn't know is looked up once, without waits.
 MANIFEST_PRESENT=0 bash ci/image-job.sh prepare
+[ ! -s "$SLEEP_LOG" ] || fail 'waited after manifest unknown'
+[ "$(grep -c '^manifest inspect' "$DOCKER_LOG")" -eq 1 ] || fail 'unknown manifest looked up more than once'
 [ "$(grep '^mode=' "$GITHUB_OUTPUT")" = 'mode=archive' ] || fail 'cold build did not produce archive'
 [ -s "$RUNNER_TEMP/candidate-image.tar.gz" ] || fail 'missing archive'
 grep -q '^build ' "$DOCKER_LOG" || fail 'missing cold build'

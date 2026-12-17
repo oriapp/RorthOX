@@ -264,6 +264,8 @@ static int ata_identify(unsigned int *sectors_out)
         case 106: sector_size = word; break;
         case 117: words_low = word; break;
         case 118: words_high = word; break;
+        default:
+            break;
         }
     }
     ata_pause();

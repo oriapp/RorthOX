@@ -85,6 +85,7 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 | Disk image and build | `image-refresh`, `image-layout`, `old-image-read`, `fat-size`, `symbol-setup`, `release-profile` | `make` rebuilds the image exactly when it should; the layout; old images still read; the kernel is exactly the size the boot sector loads; the release build has no test-only syscalls, writes nothing to the debug port and still sends its panic line to the serial port |
 | Test protocol and helpers | `test-protocol`, `screen-waits`, `debugger-step`, `kvm-debugger`, `accelerator`, `test-isolation` | the debug-log protocol, the wait and TAP helpers, the gdbstub helper under TCG and KVM, `RORTHOX_ACCEL`, tests not disturbing each other |
 | Runner, reports and CI | `runner`, `runner-startup`, `reports`, `select-tests`, `timing-refresh`, `ci-annotations`, `ci-artifact`, `ci-image`, `ci-image-job`, `ci-parity`, `ci-nightly`, `workflow`, `format-check` | the runner's exit statuses, limits and cleanup; its reports; the CI test selector; the build archive, image and workflow rules, without QEMU |
+| Static analysis | `static-analysis` | cppcheck and clang-tidy find nothing new in the kernel and the programs (see below) |
 
 `grub-boot` needs the GRUB packages. Without them it is reported as skipped (`1 skipped` and a `SKIPPED:` line)
 instead of failing; `RORTHOX_REQUIRE_ISO=1 make test` turns that into a failure. With the packages, `grub-boot` and
@@ -92,6 +93,24 @@ the GRUB case of `write-protect` fail when `bin/rorthox.iso` is missing or holds
 `bin/kernel.bin` (`make test` builds it first). `fsck.fat` (package `dosfstools`)
 is required: without it `fat-fixtures`, `fat-image-model`, `fat-size`, `fat-write`, `file-syscalls`, `image-layout` and `isolation` fail (`image-layout`
 also uses its `mkfs.fat`).
+
+## Static analysis
+
+```sh
+make analyze
+```
+
+runs `scripts/tests/static-analysis.sh`, which `make test` runs too. It reads the compile commands of the build
+(`build/compile_commands.json`, so it checks exactly what was compiled, with the same flags and Kconfig options) and
+runs cppcheck on the kernel and every program, and clang-tidy (the Clang static analyzer and the bug-prone checks
+listed in `.clang-tidy`) on the kernel, the stdlib and the programs of the user image. Any finding fails the test
+and is printed with its file and line. It needs `cppcheck` and `clang-tidy-18` (`sudo apt-get install cppcheck
+clang-tidy-18` on Ubuntu 24.04), or run it in the CI image: `./ci/run.sh make analyze`. Without the tools the test is
+skipped; `RORTHOX_REQUIRE_ANALYSIS=1` (set in CI) makes that a failure.
+
+A finding that can't happen is suppressed on its line with the reason next to it (`// NOLINTNEXTLINE(<check>)` for
+clang-tidy, `// cppcheck-suppress <id>` for cppcheck). The deliberate bugs of the test programs (a double free, a
+write to address 0) are listed with their reason in `scripts/analysis-suppressions.txt`.
 
 ## Running in the CI image
 

@@ -207,7 +207,7 @@ struct path_root *pathparser_parse_extended(const char *path, int allow_root)
         const char *bad = "\"*:<>?\\|";
         for (int j = 0; bad[j]; j++)
         {
-            if (c == bad[j])
+            if (c == (unsigned char)bad[j])
             {
                 return ERR_PTR(-EINVARG);
             }

@@ -1,0 +1,22 @@
+# clang-tidy checks for scripts/tests/static-analysis.sh (make analyze): the Clang static analyzer
+# and the bug-prone checks, minus the ones that only flag style or the code's deliberate idioms
+# (parameter order, reserved names like __initcall_start, narrowing in hardware code, if (res = ...)).
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-branch-clone,
+  -bugprone-multi-level-implicit-pointer-conversion
+WarningsAsErrors: '*'
+# Report findings in the kernel's and the programs' own headers too (static inline functions, macros).
+HeaderFilterRegex: '/(kernel|programs)/'
+CheckOptions:
+  # int8_t holds small signed numbers (a syscall row's length argument, -1 for none), not characters.
+  - key: bugprone-signed-char-misuse.CharTypdefsToIgnore
+    value: int8_t

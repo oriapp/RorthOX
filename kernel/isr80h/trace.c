@@ -197,8 +197,9 @@ static uint32_t trace_object_size(uint32_t nr)
         return sizeof(struct rorthox_dirent);
     case SYSCALL_KLOG_READ:
         return sizeof(uint32_t);
+    default:
+        return 0;
     }
-    return 0;
 }
 
 // The object of syscall nr at address: the klog_read cursor as a number, others as bytes.
@@ -360,6 +361,8 @@ static void trace_put_result(struct trace_line *line, uint8_t kind, intptr_t res
         return;
     }
     trace_put_int(line, (int)result);
+    // Length 3 compares the terminator too, so only the exact unknown-code name "E?" matches.
+    // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
     if (result < 0 && strncmp(errname((int)result), "E?", 3) != 0)
     {
         trace_put(line, " ");

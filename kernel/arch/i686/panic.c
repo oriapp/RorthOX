@@ -367,7 +367,8 @@ static void panic_log(void)
             {
                 continue;
             }
-            if (seen++ >= skip && seen <= skip + PANIC_LOG_LINES)
+            seen++;
+            if (seen > skip && seen <= skip + PANIC_LOG_LINES)
             {
                 console_write("  ", 2);
                 console_write(chunk + start, i + 1 - start);

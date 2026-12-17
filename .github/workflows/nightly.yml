@@ -196,6 +196,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           AXIS: ${{ matrix.accel }}
           RORTHOX_ACCEL: ${{ matrix.accel == 'o2' && 'tcg' || matrix.accel }}
+          RORTHOX_REQUIRE_ANALYSIS: '1'
           RORTHOX_REQUIRE_ISO: '1'
           RORTHOX_REQUIRE_GDB: '1'
           RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}

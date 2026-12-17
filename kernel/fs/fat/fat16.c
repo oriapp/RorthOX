@@ -99,6 +99,14 @@ _Static_assert(sizeof(struct fat_directory_item) == 32, "FAT directory entry siz
 _Static_assert(offsetof(struct fat_directory_item, attribute) == 11, "FAT attributes");
 _Static_assert(offsetof(struct fat_directory_item, low_16_bits_first_cluster) == 26, "FAT cluster");
 _Static_assert(offsetof(struct fat_directory_item, filesize) == 28, "FAT size");
+_Static_assert(offsetof(struct fat_directory_item, filename) == 0 && offsetof(struct fat_directory_item, ext) == 8,
+               "FAT 8.3 name is one 11-byte field");
+
+// The 8.3 name and extension of item as the one 11-byte field they are on disk.
+static uint8_t *fat16_short_name(struct fat_directory_item *item)
+{
+    return (uint8_t *)item;
+}
 
 struct fat_directory
 {
@@ -1792,6 +1800,8 @@ static void fat16_publish(struct disk *disk, int pos, struct fat_directory_item 
     {
         if (desc->item->type == FAT_ITEM_TYPE_FILE && desc->item->entry_pos == pos)
         {
+            // item is never unwritten: fat16_stage_record publishes only the count records its caller encoded.
+            // NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult)
             if (desc->item->item->filesize != item->filesize ||
                 fat16_get_first_cluster(desc->item->item) != fat16_get_first_cluster(item))
             {
@@ -2496,6 +2506,10 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
         {
             return ERR_PTR(res);
         }
+        if (res != count)
+        {
+            return ERR_PTR(-EIO);
+        }
     }
     entry.creation_date = 0x0021;
     fat16_modified(&entry);
@@ -2595,7 +2609,7 @@ static int fat16_removal_target(struct disk *disk, struct path_part *path, int d
 // `.` (dotdot 0) or `..` (dotdot 1) of a directory, pointing at <cluster> (0 = the root).
 static int fat16_dot_record(struct fat_directory_item *item, int dotdot, int cluster)
 {
-    return memcmp(item->filename, dotdot ? "..         " : ".          ", 11) == 0 &&
+    return memcmp(fat16_short_name(item), dotdot ? "..         " : ".          ", 11) == 0 &&
            (item->attribute & (FAT_FILE_SUBDIRECTORY | FAT_FILE_VOLUME_LABEL)) == FAT_FILE_SUBDIRECTORY &&
            !item->high_16_bits_first_cluster && item->low_16_bits_first_cluster == cluster;
 }
@@ -2869,6 +2883,10 @@ static int fat16_rename(struct disk *disk, struct path_part *source, struct path
         {
             return res;
         }
+        if (res != count)
+        {
+            return -EIO;
+        }
     }
     struct fat_slot_reservation slots;
     res = fat16_reserve_slots(disk, target, count + 1, &slots);
@@ -2952,6 +2970,10 @@ static int fat16_mkdir(struct disk *disk, struct path_part *path)
         {
             return res;
         }
+        if (res != count)
+        {
+            return -EIO;
+        }
     }
     entry.attribute = FAT_FILE_SUBDIRECTORY;
     entry.creation_date = 0x0021;
@@ -2981,15 +3003,15 @@ static int fat16_mkdir(struct disk *disk, struct path_part *path)
     struct fat_private *private = disk->fs_private;
     struct fat_directory_item dots[2];
     memcpy(dots, &entry, sizeof(entry));
-    memcpy(dots[0].filename, ".          ", 11);
+    memcpy(fat16_short_name(&dots[0]), ".          ", 11);
     dots[0].low_16_bits_first_cluster = child;
     dots[1] = dots[0];
     dots[1].filename[1] = '.';
     dots[1].low_16_bits_first_cluster = parent;
     entry.low_16_bits_first_cluster = child;
-    uint16_t chain = child;
+    uint16_t chain[1] = {child};
     int changed = 0;
-    res = fat16_zero_clusters(disk, &chain, 1, &changed);
+    res = fat16_zero_clusters(disk, chain, 1, &changed);
     if (res == 0)
     {
         res = fat16_write_at(disk, fat16_cluster_to_sector(private, child) * disk->sector_size, dots, sizeof(dots));
@@ -3000,7 +3022,7 @@ static int fat16_mkdir(struct disk *disk, struct path_part *path)
     }
     if (res == 0)
     {
-        res = fat16_link_extension(disk, &chain, 1, 0);
+        res = fat16_link_extension(disk, chain, 1, 0);
     }
     if (res == 0)
     {
@@ -3120,6 +3142,9 @@ static int fat16_write_bytes(struct disk *disk, void *private_data, const void *
         index = position / bytes;
         if (index >= old_count)
         {
+            // chain is set whenever extra > 0; with extra == 0 the file already has the needed clusters,
+            // so every index written is below old_count.
+            // NOLINTNEXTLINE(clang-analyzer-core.NullDereference)
             cursor.cluster = chain[index - old_count];
         }
         else if (cursor.index != (uint32_t) index)

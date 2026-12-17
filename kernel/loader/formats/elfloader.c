@@ -200,6 +200,9 @@ static int elf_process_pheader(struct elf_file *elf_file, struct elf32_phdr *phd
     case PT_LOAD:
         res = elf_process_phdr_pt_load(elf_file, phdr);
         break;
+    default:
+        // Other segment types (PT_NOTE, PT_GNU_STACK, ...) need nothing loaded.
+        break;
     }
 
     return res;
