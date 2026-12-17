@@ -24,6 +24,7 @@ SYSCALL_DEFINE2(file_open, struct user_ptr, path_address, int, mode)
     }
 
     char path[RORTHOX_MAX_PATH];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_file_open_path, "file_open: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {

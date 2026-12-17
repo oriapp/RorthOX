@@ -10,6 +10,7 @@
 SYSCALL_DEFINE1(print, struct user_ptr, message)
 {
     char buf[1024]; // this is also the max
+    _Static_assert(sizeof(buf) == SYSCALL_STRMAX_print_message, "print: buffer differs from syscalls.tbl");
     int res = task_copy_string_from_user(task_current(), message, buf, sizeof(buf));
     if (res < 0)
     {
@@ -29,6 +30,7 @@ SYSCALL_DEFINE2(printc, struct user_ptr, message, size_t, color)
     }
 
     char buf[1024]; // this is also the max
+    _Static_assert(sizeof(buf) == SYSCALL_STRMAX_printc_str, "printc: buffer differs from syscalls.tbl");
     int res = task_copy_string_from_user(task_current(), message, buf, sizeof(buf));
     if (res < 0)
     {

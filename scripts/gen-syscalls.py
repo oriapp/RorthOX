@@ -2,113 +2,11 @@
 """Validate the syscall ABI table and write its headers, user stubs and reference."""
 import argparse
 import pathlib
-import re
 import sys
 
 import abi_lock
-
-IDENT = r'[A-Za-z_][A-Za-z_0-9]*'
-SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char'}
-RESULT = {'void', 'int', 'uint32_t', 'void *'}
-POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
-SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
-ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
-# The most arguments a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
-MAX_ARGS = 6
-
-
-def fail(line, reason):
-    raise ValueError(f'syscalls.tbl:{line}: {reason}')
-
-
-def signature(text, line):
-    match = SIGNATURE.fullmatch(text)
-    if not match:
-        fail(line, 'invalid signature')
-    result, raw = match.groups()
-    result = ' '.join(result.split())
-    if result not in RESULT:
-        fail(line, f'type {result} is not one 32-bit word')
-    if raw.strip() == 'void':
-        return result, []
-    args = raw.split(',')
-    params = []
-    if len(args) > MAX_ARGS:
-        fail(line, 'at most six arguments are supported')
-    names = set()
-    for arg in args:
-        arg = ' '.join(arg.split())
-        if '...' in arg or '[' in arg or ']' in arg or '(' in arg or ')' in arg:
-            fail(line, 'variadic, array and function pointer arguments are not supported')
-        match = re.fullmatch(r'(.+?)(?:\s*\*\s*|\s+)(%s)' % IDENT, arg)
-        if not match:
-            fail(line, f'invalid argument {arg}')
-        name = match.group(2)
-        if name in names:
-            fail(line, f'duplicate parameter {name}')
-        names.add(name)
-        # The asterisk is part of the type, not of the parameter name.
-        prefix = arg[:match.start(2)].strip()
-        type_name = re.sub(r'\s*\*\s*$', ' *', prefix)
-        type_name = ' '.join(type_name.split())
-        if '*' in type_name and '__user' not in type_name:
-            fail(line, 'pointer argument requires __user')
-        if '__user' in type_name and '*' not in type_name:
-            fail(line, '__user on a scalar argument')
-        if type_name not in SCALAR and not POINTER.fullmatch(type_name):
-            fail(line, f'type {type_name} is not one 32-bit word')
-        params.append((type_name, name))
-    return result, params
-
-
-def parse(table):
-    rows = []
-    numbers, names, functions = set(), set(), set()
-    description_allowed = False
-    for line, text in enumerate(table.read_text().splitlines(), 1):
-        if not text.strip() or text.lstrip().startswith('#'):
-            description_allowed = False
-            continue
-        if text[0].isspace():
-            if re.match(r'[0-9]+\s+[A-Za-z_][A-Za-z_0-9]*(?:\s|$)', text.lstrip()):
-                fail(line, 'indented syscall row')
-            if not description_allowed:
-                fail(line, 'description without an immediately preceding row')
-            rows[-1]['description'] = text.strip()
-            description_allowed = False
-            continue
-        description_allowed = False
-        match = ROW.fullmatch(text)
-        if not match:
-            fail(line, 'expected number name profile function signature')
-        nr, name, profile, function, sig = match.groups()
-        if not re.fullmatch(r'0|[1-9][0-9]*', nr):
-            fail(line, 'invalid syscall number')
-        nr = int(nr)
-        if nr in numbers:
-            fail(line, f'duplicate number {nr}')
-        numbers.add(nr)
-        if (not re.fullmatch(r'[a-z][a-z0-9_]*', name)
-                or name in {'count', 'vector'}
-                or f'SYSCALL_{name.upper()}' in names):
-            fail(line, f'invalid, reserved or duplicate name {name}')
-        names.add(f'SYSCALL_{name.upper()}')
-        if function != '-':
-            if not re.fullmatch(IDENT, function) or function in functions:
-                fail(line, f'invalid or duplicate user function {function}')
-            functions.add(function)
-        if profile not in ('all', 'test', 'none'):
-            fail(line, f'unknown profile {profile}')
-        result, params = signature(sig, line)
-        rows.append(dict(nr=nr, name=name, line=line, profile=profile,
-                         function=function, result=result, params=params, description=''))
-        description_allowed = True
-    if not rows:
-        fail(1, 'empty table')
-    for nr in range(len(rows)):
-        if nr not in numbers:
-            fail(rows[-1]['line'], f'missing syscall number {nr}')
-    return sorted(rows, key=lambda row: row['nr'])
+# abi_lock.py reads the table through this module's parse.
+from syscall_table import MAX_ARGS, OPTION, parse
 
 
 def kernel_header(rows, profiles):
@@ -138,12 +36,105 @@ def kernel_header(rows, profiles):
             f'intptr_t sys_{name}({args});',
             f'intptr_t syscall_entry_{name}(const struct syscall_args *args);',
         ]
+    # Every string limit of the table, also of rows this build leaves out: a handler checks its
+    # buffer against it (_Static_assert), so the table and the handler can't drift apart.
+    lines.append('')
+    lines += [f"#define SYSCALL_STRMAX_{row['name']}_{fact['name']} {fact['max']}"
+              for row in rows for fact in row['types'] if fact['kind'] == 'string']
     lines += [
         '',
         'extern const char *const syscall_names[SYSCALL_COUNT];',
         '',
         '#endif',
     ]
+    return '\n'.join(lines) + '\n'
+
+
+RESULT_KINDS = {'void': 'VOID', 'int': 'INT', 'uint32_t': 'UINT', 'void *': 'PTR'}
+
+
+def types_header(rows, profiles):
+    """What each argument of each syscall in this build is, from the table's annotations."""
+    lines = [
+        '// Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
+        '// The type facts of the syscalls this build has (see docs/syscalls.md), for code that reads',
+        '// or makes calls, like a tracer or a fuzzer. They describe the calls; the handlers still check',
+        '// every argument themselves. The one file that defines SYSCALL_TYPES_TABLE before including',
+        '// this header gets the table; the others only its declaration.',
+        '#ifndef RORTHOX_SYSCALL_TYPES_H',
+        '#define RORTHOX_SYSCALL_TYPES_H',
+        '#include <stdint.h>',
+        '#include "rorthox-syscalls.h"',
+        '',
+        f'#define SYSCALL_TYPE_MAX_ARGS {MAX_ARGS}',
+        '',
+        '// A result or argument kind. SYSCALL_KIND_NONE marks an empty slot.',
+        'enum syscall_kind',
+        '{',
+        '    SYSCALL_KIND_NONE,',
+        '    SYSCALL_KIND_VOID,',
+        '    SYSCALL_KIND_INT,',
+        '    SYSCALL_KIND_UINT,',
+        '    SYSCALL_KIND_CHAR,',
+        '    SYSCALL_KIND_SIZE,',
+        '    SYSCALL_KIND_PTR,       // a pointer result',
+        '    SYSCALL_KIND_STRING,    // a NUL-terminated string the kernel reads, at most max bytes with the NUL',
+        '    SYSCALL_KIND_BUF_IN,    // a buffer the kernel reads, of the size in argument length',
+        '    SYSCALL_KIND_BUF_OUT,   // a buffer the kernel writes, of the size in argument length',
+        '    SYSCALL_KIND_OBJ_IN,    // one object the kernel reads',
+        '    SYSCALL_KIND_OBJ_OUT,   // one object the kernel writes',
+        '    SYSCALL_KIND_OBJ_INOUT, // one object the kernel reads and writes',
+        '    SYSCALL_KIND_ADDR,      // an address the kernel checks but never reads or writes through',
+        '};',
+        '',
+        '// lo..hi are the only values the call accepts.',
+        '#define SYSCALL_ARG_RANGE 0x1',
+        '// A longer string is cut to max - 1 bytes, not refused.',
+        '#define SYSCALL_ARG_CUT 0x2',
+        '// What the kernel writes into the buffer ends with a NUL.',
+        '#define SYSCALL_ARG_NUL 0x4',
+        '',
+        'struct syscall_arg_type',
+        '{',
+        '    uint8_t kind;',
+        '    uint8_t flags;',
+        '    int8_t length;  // the argument that holds the buffer size, or -1',
+        '    uint32_t max;   // a string\'s limit with the NUL, or 0',
+        '    int64_t lo;',
+        '    int64_t hi;',
+        '};',
+        '',
+        'struct syscall_type',
+        '{',
+        '    uint8_t result; // SYSCALL_KIND_NONE: no handler in this build',
+        '    uint8_t nargs;',
+        '    struct syscall_arg_type arg[SYSCALL_TYPE_MAX_ARGS];',
+        '};',
+        '',
+        'extern const struct syscall_type syscall_types[SYSCALL_COUNT];',
+        '',
+        '#ifdef SYSCALL_TYPES_TABLE',
+        'const struct syscall_type syscall_types[SYSCALL_COUNT] = {',
+    ]
+    for row in rows:
+        if row['profile'] not in profiles:
+            continue
+        lines.append(f"    [{row['nr']}] = {{ .result = SYSCALL_KIND_{RESULT_KINDS[row['result']]}, "
+                     f".nargs = {len(row['types'])}, .arg = {{  // {row['name']}")
+        for fact in row['types']:
+            fields = [f".kind = SYSCALL_KIND_{fact['kind'].upper()}"]
+            flags = [flag for flag, on in (('RANGE', fact['lo'] is not None), ('CUT', fact['cut']),
+                                           ('NUL', fact['nul'])) if on]
+            if flags:
+                fields.append('.flags = ' + ' | '.join(f'SYSCALL_ARG_{flag}' for flag in flags))
+            fields.append(f".length = {fact['length'] if fact['length'] is not None else -1}")
+            if fact['max'] is not None:
+                fields.append(f".max = {fact['max']}")
+            if fact['lo'] is not None:
+                fields += [f".lo = {fact['lo']}LL", f".hi = {fact['hi']}LL"]
+            lines.append(f"        {{ {', '.join(fields)} }},  // {fact['name']}")
+        lines.append('    } },')
+    lines += ['};', '#endif', '', '#endif']
     return '\n'.join(lines) + '\n'
 
 
@@ -199,12 +190,24 @@ def docs(rows):
              'A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.',
              'A call that returns leaves the result in `eax`; every other general register comes back as it was.',
              'Unless a row says otherwise, a negative result is an error (see [the error codes](errors.md)).',
-             'Calls with the `test` profile exist in debug and test builds; the release build answers them with `-ENOSYS`, like a number outside the table.', '',
+             'A call with the profile `all` exists in every build. Any other profile names a Kconfig option: the call exists only in builds that turn it on (`TEST_HOOKS`: the debug and test builds). A build without the call, and every build for a retired row (`none`), answers it with `-ENOSYS`, like a number outside the table.', '',
+             'The annotations in front of an argument say what the kernel does with it. The names are the ones FreeBSD uses in `syscalls.master`, from Microsoft\'s SAL 2.0; `_In_z_(N)` and `_Addr_` are RorthOX\'s own. Every pointer has exactly one of these:', '',
+             '- `_In_z_(N)`: a NUL-terminated string the kernel reads; one that needs more than N bytes with its NUL is refused.',
+             '- `_In_reads_or_z_(N)`: a string the kernel reads up to its NUL or N bytes, whichever comes first; a longer one is cut there.',
+             '- `_In_reads_bytes_(n)`, `_Out_writes_bytes_(n)`: a buffer of `n` bytes the kernel reads or writes, `n` being another, unsigned, argument.',
+             '- `_Out_writes_z_(n)`: the same for a buffer the kernel writes, and what it writes ends with a NUL.',
+             '- `_In_`, `_Out_`, `_Inout_`: one object the kernel reads, writes, or both.',
+             '- `_Addr_`: an address the kernel checks but never reads or writes through (FreeBSD and SAL would write `_In_opt_` for `free`\'s argument).', '',
+             'A scalar argument may have `_In_range_(lo, hi)` (SAL): the values the call accepts, both ends included; it refuses any other.',
+             'A length or a string limit is an upper bound on what the kernel touches, and a handler may clamp it: `klog_read` reads and writes at most 256 bytes of `buf`, whatever `len` says. `process_load_start` reads up to 107 bytes of `filename` before it refuses a name longer than 104 characters, and looks for a name without `/` or `:` that is longer than 100 characters only in `0:/` (with `0:/bin/` it no longer fits the 108-byte path).',
+             '`include/rorthox/abi.lock` locks the number, name, result and argument types of each call, not its annotations or profile: a new limit or range on a published call passes the lock check, so narrowing one is a change in behaviour that only review catches.',
+             'The annotations describe each call for the tools that read the table; the build also writes them to `rorthox-syscall-types.h`. The handlers stay the authority: each checks its arguments itself, and the string limits are checked against the handlers\' buffers at compile time.', '',
              '| Number | Name | Profile | User function | Signature |',
              '| ---: | --- | --- | --- | --- |']
     for row in rows:
-        args = ', '.join(f"{kind.replace('__user ', '')}{name}" if kind.endswith('*')
-                         else f'{kind} {name}' for kind, name in row['params']) or 'void'
+        args = ', '.join((fact['annotation'] + ' ' if fact['annotation'] else '') +
+                         (f"{kind.replace('__user ', '')}{name}" if kind.endswith('*') else f'{kind} {name}')
+                         for (kind, name), fact in zip(row['params'], row['types'])) or 'void'
         sig = f"{row['result']} ({args})"
         lines.append(f"| {row['nr']} | `{row['name']}` | `{row['profile']}` | "
                      f"`{row['function']}` | `{sig}` |")
@@ -226,18 +229,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--table', type=pathlib.Path, required=True)
     parser.add_argument('--out', type=pathlib.Path, required=True)
-    parser.add_argument('--profiles', required=True)
+    parser.add_argument('--options', required=True,
+                        help='every Kconfig bool option, comma-separated (a profile is all, none or one of them)')
+    parser.add_argument('--enabled', default='', help='the options this build turns on, comma-separated')
     parser.add_argument('--docs', type=pathlib.Path)
     lock_options = parser.add_mutually_exclusive_group()
     lock_options.add_argument('--lock', type=pathlib.Path, default=pathlib.Path('include/rorthox/abi.lock'))
     lock_options.add_argument('--no-lock', action='store_true')
     args = parser.parse_args()
-    profiles_list = args.profiles.split(',')
-    profiles = set(profiles_list)
-    if 'all' not in profiles or not profiles <= {'all', 'test'} or len(profiles) != len(profiles_list):
-        parser.error('--profiles must be all or all,test')
+    options = [name for name in args.options.split(',') if name]
+    enabled = [name for name in args.enabled.split(',') if name]
+    if not all(OPTION.fullmatch(name) for name in options) or len(set(options)) != len(options):
+        parser.error('--options must be distinct option names')
+    if not set(enabled) <= set(options) or len(set(enabled)) != len(enabled):
+        parser.error('--enabled must be distinct names from --options')
+    # The profiles whose rows this build has.
+    profiles = {'all'} | set(enabled)
     try:
-        rows = parse(args.table)
+        rows = parse(args.table, set(options))
         if not args.no_lock:
             abi_lock.check(rows, args.lock)
     except (OSError, ValueError) as error:
@@ -251,6 +260,7 @@ def main():
     write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows, profiles))
     write_if_changed(args.out / 'rorthox-syscalls-user.h', user_header(rows, profiles))
     write_if_changed(args.out / 'rorthox-syscalls.asm', user_asm(rows, profiles))
+    write_if_changed(args.out / 'rorthox-syscall-types.h', types_header(rows, profiles))
     if args.docs:
         args.docs.parent.mkdir(parents=True, exist_ok=True)
         write_if_changed(args.docs, docs(rows))

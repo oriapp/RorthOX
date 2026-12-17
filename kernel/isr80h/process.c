@@ -62,6 +62,9 @@ SYSCALL_DEFINE1(process_load_start, struct user_ptr, filename_address)
         goto out;
     }
 
+    // Room for the 0:/ prefix: the table's limit is the longest name this accepts.
+    _Static_assert(SYSCALL_STRMAX_process_load_start_filename == RORTHOX_MAX_PATH - 3,
+                   "process_load_start: limit differs from syscalls.tbl");
     if (3 + strnlen(filename, sizeof(filename)) + 1 > RORTHOX_MAX_PATH)
     {
         return -EINVARG;

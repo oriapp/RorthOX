@@ -3,39 +3,53 @@
 A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.
 A call that returns leaves the result in `eax`; every other general register comes back as it was.
 Unless a row says otherwise, a negative result is an error (see [the error codes](errors.md)).
-Calls with the `test` profile exist in debug and test builds; the release build answers them with `-ENOSYS`, like a number outside the table.
+A call with the profile `all` exists in every build. Any other profile names a Kconfig option: the call exists only in builds that turn it on (`TEST_HOOKS`: the debug and test builds). A build without the call, and every build for a retired row (`none`), answers it with `-ENOSYS`, like a number outside the table.
+
+The annotations in front of an argument say what the kernel does with it. The names are the ones FreeBSD uses in `syscalls.master`, from Microsoft's SAL 2.0; `_In_z_(N)` and `_Addr_` are RorthOX's own. Every pointer has exactly one of these:
+
+- `_In_z_(N)`: a NUL-terminated string the kernel reads; one that needs more than N bytes with its NUL is refused.
+- `_In_reads_or_z_(N)`: a string the kernel reads up to its NUL or N bytes, whichever comes first; a longer one is cut there.
+- `_In_reads_bytes_(n)`, `_Out_writes_bytes_(n)`: a buffer of `n` bytes the kernel reads or writes, `n` being another, unsigned, argument.
+- `_Out_writes_z_(n)`: the same for a buffer the kernel writes, and what it writes ends with a NUL.
+- `_In_`, `_Out_`, `_Inout_`: one object the kernel reads, writes, or both.
+- `_Addr_`: an address the kernel checks but never reads or writes through (FreeBSD and SAL would write `_In_opt_` for `free`'s argument).
+
+A scalar argument may have `_In_range_(lo, hi)` (SAL): the values the call accepts, both ends included; it refuses any other.
+A length or a string limit is an upper bound on what the kernel touches, and a handler may clamp it: `klog_read` reads and writes at most 256 bytes of `buf`, whatever `len` says. `process_load_start` reads up to 107 bytes of `filename` before it refuses a name longer than 104 characters, and looks for a name without `/` or `:` that is longer than 100 characters only in `0:/` (with `0:/bin/` it no longer fits the 108-byte path).
+`include/rorthox/abi.lock` locks the number, name, result and argument types of each call, not its annotations or profile: a new limit or range on a published call passes the lock check, so narrowing one is a change in behaviour that only review catches.
+The annotations describe each call for the tools that read the table; the build also writes them to `rorthox-syscall-types.h`. The handlers stay the authority: each checks its arguments itself, and the string limits are checked against the handlers' buffers at compile time.
 
 | Number | Name | Profile | User function | Signature |
 | ---: | --- | --- | --- | --- |
 | 0 | `sum` | `all` | `-` | `int (int a, int b)` |
-| 1 | `print` | `all` | `print` | `void (const char *message)` |
+| 1 | `print` | `all` | `print` | `void (_In_reads_or_z_(1023) const char *message)` |
 | 2 | `getkey` | `all` | `rorthox_getkey` | `int (void)` |
 | 3 | `putchar` | `all` | `rorthox_putchar` | `void (char c)` |
 | 4 | `malloc` | `all` | `rorthox_malloc` | `void * (size_t size)` |
-| 5 | `free` | `all` | `rorthox_free` | `void * (void *ptr)` |
-| 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (const char *filename)` |
-| 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (struct command_argument *arguments)` |
-| 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (struct process_arguments *arguments)` |
+| 5 | `free` | `all` | `rorthox_free` | `void * (_Addr_ void *ptr)` |
+| 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (_In_z_(105) const char *filename)` |
+| 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (_In_ struct command_argument *arguments)` |
+| 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (_Out_ struct process_arguments *arguments)` |
 | 9 | `exit` | `all` | `rorthox_exit` | `void (int status)` |
-| 10 | `printc` | `all` | `printc` | `void (const char *str, size_t color)` |
+| 10 | `printc` | `all` | `printc` | `void (_In_reads_or_z_(1023) const char *str, _In_range_(0, 15) size_t color)` |
 | 11 | `terminal_move_cursor` | `all` | `rorthox_terminal_move_cursor` | `int (int delta)` |
-| 12 | `sleep` | `all` | `sleep` | `int (int milliseconds)` |
-| 13 | `file_open` | `all` | `rorthox_open` | `int (const char *path, int mode)` |
-| 14 | `file_read` | `all` | `rorthox_read` | `int (int fd, void *buffer, unsigned int count)` |
-| 15 | `file_write` | `all` | `rorthox_write` | `int (int fd, const void *buffer, unsigned int count)` |
-| 16 | `file_seek` | `all` | `rorthox_seek` | `int (int fd, int offset, int whence)` |
-| 17 | `file_stat` | `all` | `rorthox_stat` | `int (int fd, struct rorthox_file_stat *out)` |
+| 12 | `sleep` | `all` | `sleep` | `int (_In_range_(0, INT32_MAX) int milliseconds)` |
+| 13 | `file_open` | `all` | `rorthox_open` | `int (_In_z_(108) const char *path, _In_range_(0, 2) int mode)` |
+| 14 | `file_read` | `all` | `rorthox_read` | `int (int fd, _Out_writes_bytes_(count) void *buffer, _In_range_(0, INT32_MAX) unsigned int count)` |
+| 15 | `file_write` | `all` | `rorthox_write` | `int (int fd, _In_reads_bytes_(count) const void *buffer, _In_range_(0, INT32_MAX) unsigned int count)` |
+| 16 | `file_seek` | `all` | `rorthox_seek` | `int (int fd, int offset, _In_range_(0, 2) int whence)` |
+| 17 | `file_stat` | `all` | `rorthox_stat` | `int (int fd, _Out_ struct rorthox_file_stat *out)` |
 | 18 | `file_close` | `all` | `rorthox_close` | `int (int fd)` |
 | 19 | `get_ticks` | `all` | `rorthox_get_ticks` | `uint32_t (void)` |
-| 20 | `unlink` | `all` | `rorthox_unlink` | `int (const char *path)` |
-| 21 | `rename` | `all` | `rorthox_rename` | `int (const char *oldpath, const char *newpath)` |
-| 22 | `mkdir` | `all` | `rorthox_mkdir` | `int (const char *path)` |
-| 23 | `rmdir` | `all` | `rorthox_rmdir` | `int (const char *path)` |
-| 24 | `readdir` | `all` | `rorthox_readdir` | `int (const char *path, uint32_t cursor, struct rorthox_dirent *out)` |
-| 25 | `open_long` | `all` | `rorthox_open_long` | `int (const char *path, int mode)` |
-| 26 | `debug_write` | `test` | `rorthox_debug_write` | `int (const char *line)` |
-| 27 | `debug_exit` | `test` | `rorthox_debug_exit` | `int (int code)` |
-| 28 | `klog_read` | `all` | `rorthox_klog_read` | `int (uint32_t *cursor, char *buf, unsigned int len)` |
+| 20 | `unlink` | `all` | `rorthox_unlink` | `int (_In_z_(260) const char *path)` |
+| 21 | `rename` | `all` | `rorthox_rename` | `int (_In_z_(260) const char *oldpath, _In_z_(260) const char *newpath)` |
+| 22 | `mkdir` | `all` | `rorthox_mkdir` | `int (_In_z_(260) const char *path)` |
+| 23 | `rmdir` | `all` | `rorthox_rmdir` | `int (_In_z_(260) const char *path)` |
+| 24 | `readdir` | `all` | `rorthox_readdir` | `int (_In_z_(260) const char *path, uint32_t cursor, _Out_ struct rorthox_dirent *out)` |
+| 25 | `open_long` | `all` | `rorthox_open_long` | `int (_In_z_(260) const char *path, _In_range_(0, 2) int mode)` |
+| 26 | `debug_write` | `TEST_HOOKS` | `rorthox_debug_write` | `int (_In_z_(256) const char *line)` |
+| 27 | `debug_exit` | `TEST_HOOKS` | `rorthox_debug_exit` | `int (_In_range_(0, 127) int code)` |
+| 28 | `klog_read` | `all` | `rorthox_klog_read` | `int (_Inout_ uint32_t *cursor, _Out_writes_z_(len) char *buf, _In_range_(2, UINT32_MAX) unsigned int len)` |
 
 ## Details
 
@@ -69,7 +83,7 @@ finds the program using [PROGRAM_SEARCH_PATHS](../README.md), loads it and switc
 
 ### 7 invoke_system_command
 
-runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](../README.md). On success the caller resumes and the call returns 7; on failure a negative error
+runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](../README.md). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error
 
 ### 8 get_program_arguments
 

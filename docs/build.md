@@ -46,11 +46,30 @@ updates the tracked lock. `make syscall-docs` refreshes the syscall reference.
 A locked number cannot be reused or have its name, result type or argument
 types changed, even when its row is retired with profile `none`. Parameter
 names are not locked. Retiring a syscall with profile `none`, or narrowing its
-profile from `all` to `test`, removes it from builds and needs Ori's approval.
+profile from `all` to an option such as `TEST_HOOKS`, removes it from builds and needs Ori's approval.
 Keep a retired number and its signature reserved. New rows must be appended;
 an unlocked row stops the build until `make abi-lock` is run. This follows the
 append-only table idiom of FreeBSD's `syscalls.master` and Linux's `syscall.tbl`
 while keeping the published types in a separate lock.
+
+The profile column is `all`, `none` or the name of a Kconfig bool option
+(`TEST_HOOKS`): the row is built only when that option is on. The Makefile
+passes the generator every bool option of `auto.conf` (`--options`) and the
+ones the profile turns on (`--enabled`); a profile that names no option stops
+the build.
+
+The signature carries type facts as annotations in front of each argument
+([the syscall reference](syscalls.md) lists them): which way a user pointer's
+bytes go, how long a string or buffer may be and which values a scalar takes.
+The generator refuses a user pointer without exactly one direction, a buffer
+length that names no unsigned parameter, a range on a pointer or a range with
+lo > hi. It writes `SYSCALL_STRMAX_<call>_<param>` for every string limit,
+which the handlers check against their buffers with `_Static_assert`, and
+`rorthox-syscall-types.h`, a table of every call's argument kinds and limits
+for the tools that read or make calls; the file that wants the table defines
+`SYSCALL_TYPES_TABLE` before including it. Annotations are not locked: the
+lock keeps types only. The handlers check their arguments themselves; the
+annotations describe them. The table parser is `scripts/syscall_table.py`.
 
 The lock does not cover struct layouts, constants, the calling
 convention or type widths on another architecture (including pointers and

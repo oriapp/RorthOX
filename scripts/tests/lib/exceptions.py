@@ -33,6 +33,9 @@ kpf <socket> <map> <results>
     PTE for KPF_ADDRESS in the shell's directory and put "mov [KPF_ADDRESS], eax" at
     isr80h_handler: #PF stub from ring 0 with error 2 (write, not present) and CR2, interrupt_handler gets vector 14,
     the CPU's error code and cr2, then PANIC("Kernel exception"), PAUSE, CR3 untouched.
+kpfsys <socket> <map> <results>
+    kpf, but the fault is put at syscall_dispatch: the dispatcher has recorded the syscall (the panic
+    report names it and its argument words).
 reentry <socket> <map> <results>
     QEMU waits at reset, the kernel panics on its own (no shell.elf). At PANIC put a ud2 at the start of
     panic_report: the second PANIC must end in PAUSE.
@@ -597,17 +600,17 @@ KPF_ERROR = 2              # a write to a page that is not present, from ring 0
 KPF_ADDRESS = 0x07FFF000   # identity-mapped in every directory, above the kernel heap, never touched
 
 
-def kpf_mode(sock, map_path, result_path):
+def kpf_mode(sock, map_path, result_path, site="isr80h_handler"):
     setup(map_path, result_path)
     kernel_cs = CONFIG["KERNEL_CODE_SELECTOR"]
-    handler = SYMBOLS["isr80h_handler"]
+    handler = SYMBOLS[site]
     panic = SYMBOLS["PANIC"]
     pause = SYMBOLS["PAUSE"]
     try:
         r = connect(sock)
         r.add_breakpoint(handler)
         if r.cont(20) != handler:
-            raise RspError("no syscall reached isr80h_handler")
+            raise RspError("no syscall reached %s" % site)
         r.remove_breakpoint(handler)
         cr3 = r.control_registers()["cr3"]
         pde = r.read32(cr3 + (KPF_ADDRESS >> 22) * 4)
@@ -675,4 +678,5 @@ def reentry_mode(sock, map_path, result_path):
 
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
-    {"catch": catch_mode, "list": list_mode, "layout": layout_mode, "early": early_mode, "nmi": nmi_mode, "kpf": kpf_mode, "reentry": reentry_mode}[mode](*args)
+    {"catch": catch_mode, "list": list_mode, "layout": layout_mode, "early": early_mode, "nmi": nmi_mode, "kpf": kpf_mode,
+     "kpfsys": lambda sock, map_path, result_path: kpf_mode(sock, map_path, result_path, "syscall_dispatch"), "reentry": reentry_mode}[mode](*args)

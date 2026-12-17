@@ -67,7 +67,7 @@ done
 for key in CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS; do
     check_that "$key cannot be overridden" config_refuse_override "$key" 0
 done
-check_that "SYSCALL_PROFILES cannot be overridden" config_refuse_override SYSCALL_PROFILES all,test
+check_that "SYSCALL_OPTIONS cannot be overridden" config_refuse_override SYSCALL_OPTIONS --enabled=TEST_HOOKS
 check_that "PROFILES cannot be overridden" config_refuse_override PROFILES release
 check_that "a known PROFILE is accepted in the same fixture" bash -c "cd \"$CFG\" && make -s PROFILE=debug -n out/debug/build/config/rorthox-config.h > profile.log 2>&1"
 check_that "make test refuses a release PROFILE in the environment" bash -c "cd \"$CFG\" && ! PROFILE=release make -s -n test > profile.log 2>&1 && grep -q 'require PROFILE=test' profile.log"

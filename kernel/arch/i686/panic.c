@@ -78,8 +78,8 @@ static void line_dec(struct panic_line *line, uint32_t value)
     line_str(line, &digits[i]);
 }
 
-// " name=0x........" (no space at the start of a line or after one).
-static void line_hex(struct panic_line *line, const char *name, uint32_t value)
+// "0x........"
+static void line_word(struct panic_line *line, uint32_t value)
 {
     char hex[11] = "0x";
     for (int i = 0; i < 8; i++)
@@ -87,6 +87,12 @@ static void line_hex(struct panic_line *line, const char *name, uint32_t value)
         hex[2 + i] = "0123456789abcdef"[(value >> (28 - 4 * i)) & 0xf];
     }
     hex[10] = 0;
+    line_str(line, hex);
+}
+
+// " name=0x........" (no space at the start of a line or after one).
+static void line_hex(struct panic_line *line, const char *name, uint32_t value)
+{
     if (line->len && line->text[line->len - 1] != ' ')
     {
         line_str(line, " ");
@@ -96,7 +102,7 @@ static void line_hex(struct panic_line *line, const char *name, uint32_t value)
         line_str(line, name);
         line_str(line, "=");
     }
-    line_str(line, hex);
+    line_word(line, value);
 }
 
 // Writes the line and a newline to the consoles and empties it.
@@ -313,6 +319,18 @@ static void panic_syscall(void)
         {
             line_str(&line, " ");
             line_str(&line, syscall_names[number]);
+            // The argument words, from the copy of this call only. A pointer is a number here:
+            // nothing reads through it.
+            if (current_syscall_args.nr == number)
+            {
+                line_str(&line, "(");
+                for (int i = 0; i < syscall_nargs[number] && i < SYSCALL_MAX_ARGS; i++)
+                {
+                    line_str(&line, i ? ", " : "");
+                    line_word(&line, current_syscall_args.arg[i]);
+                }
+                line_str(&line, ")");
+            }
         }
     }
     line_end(&line);

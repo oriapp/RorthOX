@@ -55,6 +55,7 @@ static volatile int exception_fatal = 0;
 static volatile int exception_nested = 0;
 
 int current_syscall = -1;
+struct syscall_snapshot current_syscall_args = { .nr = -1 };
 
 static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct interrupt_frame *frame, uint32_t cr2, const char *msg)
 {
@@ -77,6 +78,7 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
     {
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
         current_syscall = -1;
+        current_syscall_args.nr = -1;
     }
     if (exception_fatal)
     {
@@ -156,6 +158,7 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
     {
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
         current_syscall = -1;
+        current_syscall_args.nr = -1;
     }
     if (interrupt_callbacks[interrupt] != 0)
     {
@@ -226,6 +229,13 @@ static intptr_t __attribute__((noinline)) isr80h_dispatch(int command, const str
     arch_syscall_args(frame, &args);
     // The wrapper pushed the same eax that pushad saved in the frame.
     KASSERT(args.nr == (uint32_t)command);
+    // A copy for the panic report, not a pointer into this frame: a handler that leaves through
+    // task_return never comes back to clear it.
+    for (int i = 0; i < SYSCALL_MAX_ARGS; i++)
+    {
+        current_syscall_args.arg[i] = args.arg[i];
+    }
+    current_syscall_args.nr = current_syscall;
     return syscall_dispatch(&args);
 }
 
@@ -236,12 +246,14 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     // here can panic. eax is the caller's choice: only a number in the table is kept.
     kernel_page();
     current_syscall = (uint32_t)command < SYSCALL_COUNT ? command : -1;
+    current_syscall_args.nr = -1;
     KASSERT(irqs_disabled());
     void *res = 0;
     task_current_save_state(frame); // save the registers from this frame into the task
     struct task *entering = task_current();
     res = (void*)isr80h_dispatch(command, frame);
     current_syscall = -1;
+    current_syscall_args.nr = -1;
     // A handler that returns ends on the task that entered; the ones that switch tasks leave
     // through task_return and never get here.
     KASSERT(task_current() == entering);

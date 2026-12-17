@@ -11,6 +11,7 @@ SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct
 {
     struct task *task = task_current();
     char path[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_readdir_path, "readdir: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {
@@ -49,6 +50,7 @@ SYSCALL_DEFINE2(open_long, struct user_ptr, path_address, int, mode)
         return -EINVARG;
     }
     char path[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_open_long_path, "open_long: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {
@@ -60,6 +62,7 @@ SYSCALL_DEFINE2(open_long, struct user_ptr, path_address, int, mode)
 SYSCALL_DEFINE1(unlink, struct user_ptr, path_address)
 {
     char path[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_unlink_path, "unlink: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task_current(), path_address, path, sizeof(path));
     if (res < 0)
     {
@@ -71,6 +74,7 @@ SYSCALL_DEFINE1(unlink, struct user_ptr, path_address)
 SYSCALL_DEFINE1(mkdir, struct user_ptr, path_address)
 {
     char path[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_mkdir_path, "mkdir: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task_current(), path_address, path, sizeof(path));
     if (res < 0)
     {
@@ -82,6 +86,7 @@ SYSCALL_DEFINE1(mkdir, struct user_ptr, path_address)
 SYSCALL_DEFINE1(rmdir, struct user_ptr, path_address)
 {
     char path[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_rmdir_path, "rmdir: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task_current(), path_address, path, sizeof(path));
     if (res < 0)
     {
@@ -96,6 +101,8 @@ SYSCALL_DEFINE2(rename, struct user_ptr, old_address, struct user_ptr, new_addre
     // Both paths are copied before any lookup, so a bad second path changes nothing.
     char oldpath[RORTHOX_FS_PATH_MAX];
     char newpath[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(oldpath) == SYSCALL_STRMAX_rename_oldpath && sizeof(newpath) == SYSCALL_STRMAX_rename_newpath,
+                   "rename: buffers differ from syscalls.tbl");
     int res = task_copy_path_from_user(task, old_address, oldpath, sizeof(oldpath));
     if (res == 0)
     {

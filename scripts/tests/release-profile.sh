@@ -56,10 +56,13 @@ same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
 differs() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ]; }
 negative() { [ -n "$1" ] && [ "$1" -lt 0 ]; }
 
-# The symbols a build has for the two test-only calls: kernel handlers and entries, user stubs.
+# The symbols a build has for the test-only calls (the rows whose option release leaves off):
+# kernel handlers and entries, user stubs.
 debug_symbols() {
     local names
-    names=$(awk '$3 == "test" { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $4; sep="|" }' include/rorthox/syscalls.tbl)
+    names=$(awk 'FNR == NR { if ($2 == ":=" && $3 == "n") off[$1] = 1; next }
+        $1 ~ /^[0-9]+$/ && ("CONFIG_" $3) in off { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $4; sep="|" }' \
+        "$RELEASE/build/config/auto.conf" include/rorthox/syscalls.tbl)
     i686-elf-nm "$@" | awk '{ print $NF }' | grep -E "^($names)$" || true
 }
 

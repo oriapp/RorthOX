@@ -15,6 +15,7 @@ SYSCALL_DEFINE1(debug_write, struct user_ptr, line_address)
 {
     // A line that doesn't fit with its NUL is refused, not cut.
     char line[256];
+    _Static_assert(sizeof(line) == SYSCALL_STRMAX_debug_write_line, "debug_write: buffer differs from syscalls.tbl");
     int res = task_copy_path_from_user(task_current(), line_address, line, sizeof(line));
     if (res < 0)
     {

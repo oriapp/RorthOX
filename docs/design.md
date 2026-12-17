@@ -8,10 +8,11 @@ follows where there is one.
 ## Adding a syscall
 
 1. Append a row to `include/rorthox/syscalls.tbl`: the next free number, the name, the
-   profile, the user function name, the C signature (at most six arguments) and a one-line
-   description. Numbers are never reused.
+   profile, the user function name, the C signature (at most six arguments, an annotation on
+   every user pointer) and a one-line description. Numbers are never reused.
 2. Write the handler with `SYSCALL_DEFINEn` in `kernel/isr80h/`. Its argument count and
-   types must match the row, or it doesn't compile; an `all` or `test` row with no handler fails to link.
+   types must match the row, or it doesn't compile; a row the build has (`all`, or an option it
+   turns on) with no handler fails to link.
 3. Add a test that checks the result the syscall returns, through the user wrapper the
    table produced.
 4. Run `make syscall-docs` to refresh [the syscall reference](syscalls.md);
@@ -36,7 +37,7 @@ arrive. The header
 gen-syscalls.py writes declares every handler from its table row, so a
 handler whose argument count or types differ from the table doesn't compile, and
 `kernel/isr80h/isr80h.c` builds the dispatch table from that header's list. A number
-past the table, or a row this build leaves out (a `test` row in release, or a retired row with
+past the table, or a row this build leaves out (a `TEST_HOOKS` row in release, or a retired row with
 profile `none`), returns `-ENOSYS`. This is the scheme of Linux's
 `SYSCALL_DEFINEn` (`include/linux/syscalls.h`) and its table-built `sys_call_table`.
 

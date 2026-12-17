@@ -33,7 +33,7 @@ for i, old, new in todo:
     elif old.startswith('@type:') or old.startswith('@name:') or old == '@append':
         start = rows[i].index('(') + 1
         end = rows[i].rindex(')')
-        params = rows[i][start:end].split(', ')
+        params = re.split(r', (?![^()]*\))', rows[i][start:end])
         if old == '@append':
             params.append(new)
         else:
@@ -41,10 +41,10 @@ for i, old, new in todo:
             at = int(position) - 1
             if at >= len(params):
                 sys.exit('missing argument %s in %r' % (position, rows[i]))
-            match = re.fullmatch(r'(.+?)\s+([a-z][a-z0-9_]*)', params[at])
-            if not match or match.group(1) != kind:
+            match = re.fullmatch(r'((?:_[A-Za-z_]+_(?:\([^()]*\))? )*)(.+?)\s+([a-z][a-z0-9_]*)', params[at])
+            if not match or match.group(2) != kind:
                 sys.exit('no type %r at argument %s in %r' % (kind, position, rows[i]))
-            params[at] = (new if op == '@name' else new + ' ' + match.group(2))
+            params[at] = match.group(1) + (new if op == '@name' else new + ' ' + match.group(3))
         rows[i] = rows[i][:start] + ', '.join(params) + rows[i][end:]
     else:
         rows[i] = rows[i].replace(old, new, 1)
@@ -59,7 +59,7 @@ gen() {   # <table> [<lock>|--no-lock]: the generator as the Makefile runs it, i
     fi
     rm -rf "$OUT/headers"
     python3 scripts/gen-syscalls.py --table "$1" "${options[@]}" --out "$OUT/headers" \
-        --profiles all,test > "$OUT/gen.log" 2>&1
+        --options TEST_HOOKS --enabled TEST_HOOKS > "$OUT/gen.log" 2>&1
 }
 accepted() { gen "$@" && [ -s "$OUT/headers/rorthox-syscalls.h" ]; }
 refused() {   # <table> <lock> <word>: exit status 1, the message names <word>, no header is written
@@ -82,11 +82,11 @@ read -r last_locked last_name < <(awk '/^syscall [0-9]+ / { number=$2; name=$3 }
 next_number=$((last_locked + 1))
 check_that 'removing a locked row is refused' table_refused "$last_name" "$last_locked" "$last_name" -
 # A retired row (profile none) keeps its number, name and types.
-check_that 'retiring a row passes' table_accepted 27 ' test ' ' none '
+check_that 'retiring a row passes' table_accepted 27 ' TEST_HOOKS ' ' none '
 check_that 'reusing a retired number with a new name is refused' \
-    table_refused debug_other 27 ' test ' ' none ' 27 debug_exit debug_other
+    table_refused debug_other 27 ' TEST_HOOKS ' ' none ' 27 debug_exit debug_other
 check_that 'retyping a retired row is refused' \
-    table_refused debug_exit 27 ' test ' ' none ' 27 '@type:1:int' 'uint32_t'
+    table_refused debug_exit 27 ' TEST_HOOKS ' ' none ' 27 '@type:1:int' 'uint32_t'
 check_that 'renaming a parameter passes' table_accepted 18 '@name:1:int' 'int handle'
 # The lock itself is checked too: a hand-edited row no longer matches the table.
 lock_refused() {
@@ -96,7 +96,7 @@ lock_refused() {
 check_that 'a hand-edited lock row is refused' lock_refused
 
 # An appended row, through the real Makefile in a copy of the build tree.
-APPENDED="$next_number  future_call  all  rorthox_future_call  int (int x, const char __user *s)"
+APPENDED="$next_number  future_call  all  rorthox_future_call  int (int x, _In_z_(16) const char __user *s)"
 make_in_copy() { make -s -C "$OUT/copy" "$@" > "$OUT/make.log" 2>&1; }
 fresh_copy() {
     rm -rf "$OUT/copy"
@@ -130,6 +130,18 @@ abi_lock_idempotent() {
     make_in_copy abi-lock && cmp -s "$OUT/lock.before" "$OUT/copy/$LOCK"
 }
 check_that 'make abi-lock again changes nothing' abi_lock_idempotent
+# The lock records names and types, not annotations: a new limit on a locked row reaches the headers
+# and leaves the lock bytes alone.
+reannotated_row_keeps_lock() {
+    sed '/ future_call /s/_In_z_(16)/_In_z_(40)/' "$OUT/copy/$TABLE" > "$OUT/table.new" &&
+        ! cmp -s "$OUT/table.new" "$OUT/copy/$TABLE" &&
+        cp "$OUT/table.new" "$OUT/copy/$TABLE" &&
+        cp "$OUT/copy/$LOCK" "$OUT/lock.before" &&
+        make_in_copy build/config/rorthox-config.h &&
+        grep -qx '#define SYSCALL_STRMAX_future_call_s 40' "$OUT/copy/build/config/rorthox-syscall-kernel.h" &&
+        cmp -s "$OUT/lock.before" "$OUT/copy/$LOCK"
+}
+check_that 'a new string limit on a locked row builds and leaves the lock as it was' reannotated_row_keeps_lock
 retyped_row_keeps_lock() {
     fresh_copy
     python3 "$OUT/edit.py" "$OUT/copy/$TABLE" "$OUT/copy/$TABLE.new" 12 '@type:1:int' 'unsigned int' &&

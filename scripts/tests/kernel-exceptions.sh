@@ -16,6 +16,8 @@
 #   kpf     at the idle shell's getkey syscall (shell page directory loaded) the debugger clears
 #           one page's present bit and makes isr80h_handler write to that page: #PF in ring 0 with
 #           a CPU error code and cr2, then an NMI into the halted kernel
+#   kpfsys  the same fault one call deeper, in syscall_dispatch: the dispatcher has recorded the call,
+#           so the report names it (syscall: 2 getkey()) with its argument words
 #   df      the debugger clears the present bit of the #GP gate, then fault.elf runs "cli" in
 #           ring 3: #GP can't be delivered, which makes a double fault from ring 3
 #   reentry an image without shell.elf panics (a plain PANIC, no exception); the debugger puts a ud2
@@ -36,13 +38,13 @@
 # business, and the program ending (or not) is read from the debug log ("# end", "# fault").
 #
 # Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)  STEP_TIMEOUT=20
-#      KERNEL_EXCEPTION_CASES="early nested kpf df reentry"
+#      KERNEL_EXCEPTION_CASES="early nested kpf kpfsys df reentry"
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-20}"
-CASES="${KERNEL_EXCEPTION_CASES:-early nested kpf df reentry}"
+CASES="${KERNEL_EXCEPTION_CASES:-early nested kpf kpfsys df reentry}"
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/halt-state.sh
 . ./scripts/tests/lib/backtrace.sh
@@ -261,6 +263,25 @@ run_kpf() {
     check "nmi: no second panic"                                 "$D/counts.txt" "panics=1" line
 }
 
+# kpfsys: the same #PF one call deeper, in syscall_dispatch, after the dispatcher published the call (kpf
+# faults at isr80h_handler's first instruction, before any syscall is recorded): the report names the
+# shell's getkey call and its (empty) word list.
+run_kpfsys() {
+    local status
+    case_start kpfsys
+    if wait_shell "$BOOT_TIMEOUT"; then
+        if debugger "$D/kpf.log" kpfsys "$SOCK" build/kernel.map "$D/kpf.txt"; then status=0; else status=$?; fi
+        echo "exit=$status" > "$D/status.txt"
+        [ "$status" != 0 ] || panic_shown "$STEP_TIMEOUT" || true
+        wait_halted "$D/halt.txt"
+    fi
+    qemu_stop || true
+    tr -d '\r' < "$D/debugcon.log" | grep -a '^syscall: ' > "$D/syscall-line.txt" || true
+    check "kpfsys: debugger session finished without errors"      "$D/status.txt" "exit=0" line
+    check "kpfsys: the #PF in the dispatcher ended in PANIC"      "$D/kpf.txt" "PASS kpf_panic" line
+    check "kpfsys: report names the syscall and its words"        "$D/syscall-line.txt" "syscall: 2 getkey()" line
+}
+
 # df: #GP gate not present, ring-3 cli: double fault.
 run_df() {
     local status
@@ -333,6 +354,7 @@ for c in $CASES; do
     case "$c" in
         early | nested) run_early "$c" ;;
         kpf) run_kpf ;;
+        kpfsys) run_kpfsys ;;
         df) run_df ;;
         reentry) run_reentry ;;
         *) echo "kernel-exceptions: unknown case $c" >&2; exit 1 ;;

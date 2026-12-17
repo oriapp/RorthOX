@@ -9,7 +9,7 @@ endif
 include kernel/arch/$(ARCH)/Makefile
 
 # Profile selection and derived paths must not be supplied as make overrides.
-$(foreach key,PROFILES PROFILE_INDEX SYSCALL_PROFILES BUILD BIN PROGRAM_OUT,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
+$(foreach key,PROFILES PROFILE_INDEX SYSCALL_OPTIONS BUILD BIN PROGRAM_OUT,$(if $(filter command line environment override,$(origin $(key))),$(error $(key) is derived by the Makefile)))
 $(foreach key,CONFIG_DEBUGCON CONFIG_TEST_HOOKS CONFIG_SERIAL CONFIG_KLOG_DEBUG CONFIG_HEAP_CHECKS CONFIG_KLOG_CONSOLE_LEVEL,$(if $(filter command line environment environment override,$(origin $(key))),$(error $(key) must be set by Kconfig, not on the command line or in the environment)))
 
 PROFILE ?= test
@@ -81,7 +81,10 @@ ROOT_SECTOR := $(shell echo $$(($(RESERVED_SECTORS) + 2 * $(SECTORS_PER_FAT))))
 PROGRAM_OUT := $(if $(filter test,$(PROFILE)),.,out/$(PROFILE))
 GEN_CONFIG_DIR := $(abspath $(BUILD)/config)
 comma := ,
-SYSCALL_PROFILES := all$(if $(filter y,$(CONFIG_TEST_HOOKS)),$(comma)test)
+# A syscall table row's profile is all, none or a Kconfig bool option. The generator gets every
+# bool option of auto.conf (any other profile is an error) and the ones this build turns on.
+SYSCALL_OPTIONS = --options '$(shell sed -n 's/^CONFIG_\([A-Z0-9_]*\) := [yn]$$/\1/p' $(BUILD)/config/auto.conf | paste -sd, -)' \
+	--enabled '$(shell sed -n 's/^CONFIG_\([A-Z0-9_]*\) := y$$/\1/p' $(BUILD)/config/auto.conf | paste -sd, -)'
 GEN_CONFIG_H := $(BUILD)/config/rorthox-config.h
 GEN_CONFIG_INC := $(BUILD)/config/rorthox-config.inc
 GEN_CONFIG_LD := $(BUILD)/config/rorthox-config.ld
@@ -89,9 +92,9 @@ GEN_CONFIG_ENV := $(BUILD)/config/rorthox-config.env
 include scripts/Makefile.prog
 
 # Each rule writes one file in $(BUILD)/config, one value per line.
-$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl include/rorthox/abi.lock scripts/gen-syscalls.py scripts/abi_lock.py config.mk Makefile $(BUILD)/config/auto.conf
+$(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl include/rorthox/abi.lock scripts/gen-syscalls.py scripts/syscall_table.py scripts/abi_lock.py config.mk Makefile $(BUILD)/config/auto.conf
 	@mkdir -p $(BUILD)/config
-	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config --profiles $(SYSCALL_PROFILES)
+	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config $(SYSCALL_OPTIONS)
 	@touch $@
 
 $(BUILD)/config/errors.stamp: include/rorthox/errors.tbl include/rorthox/abi.lock scripts/gen-errors.py scripts/abi_lock.py
@@ -101,7 +104,7 @@ $(BUILD)/config/errors.stamp: include/rorthox/errors.tbl include/rorthox/abi.loc
 
 .PHONY: syscall-docs error-docs abi-lock
 syscall-docs: $(BUILD)/config/syscalls.stamp
-	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --profiles $(SYSCALL_PROFILES) --docs docs/syscalls.md
+	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config $(SYSCALL_OPTIONS) --docs docs/syscalls.md
 
 # status.h and docs/errors.md are tracked: only this target writes them.
 error-docs: $(BUILD)/config/errors.stamp
