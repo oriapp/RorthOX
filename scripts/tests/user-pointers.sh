@@ -30,8 +30,11 @@ read_screen() {
 syscheck_boot
 SYSCHECK_DURING=read_screen syscheck_run ptr ptr || true
 check_that "ptr: status 0" test "${Q_STATUS:-}" = 0
-check "long string cut after 1023 bytes" "$OUT/ptr-screen.txt" 'TRUN|'
-check "nothing past the cut printed" "$OUT/ptr-screen.txt" 'TRUNX' absent
+# The string is 1023 bytes of output across several rows. The shell prints its prompt at its next tick, which can
+# land inside the output and move the text by two columns, so the rows are joined and the prompts cut out first.
+tr -d '\n' < "$OUT/ptr-screen.txt" | sed 's/> \{0,1\}//g' > "$OUT/ptr-joined.txt"
+check "long string cut after 1023 bytes" "$OUT/ptr-joined.txt" 'TRUN|'
+check "nothing past the cut printed" "$OUT/ptr-joined.txt" 'TRUNX' absent
 syscheck_finish
 check_image_unchanged
 finish user-pointers
