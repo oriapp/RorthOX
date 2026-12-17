@@ -9,6 +9,7 @@ global multiboot_entry
 global multiboot_gdt
 extern multiboot_info_addr
 extern kernel_main
+extern stack_guard_init
 extern __bss_start
 extern __bss_end
 CODE_SEG equ KERNEL_CODE_SELECTOR
@@ -79,6 +80,11 @@ kernel_boot_init:
     out 0xA1, al
     out 0x80, al
     ; End remap of the PICs
+
+    ; The stack protector's guard changes here, so no C frame may be live yet: a protected
+    ; function would compare its canary with the new guard on return. Nothing built with the
+    ; stack protector may run before this call. Needs DF=0 (cld above); clobbers EAX, ECX, EDX.
+    call stack_guard_init
 
     call kernel_main
 

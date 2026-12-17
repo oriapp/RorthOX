@@ -61,6 +61,13 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
   against speculative-execution reads like Meltdown.
   The IDT gates and the TSS descriptor are DPL 0, except the syscall and the `int3`/`into` debugging traps, so a program
   can't raise an IRQ or another exception vector with `int`: it gets a #GP instead.
+- **The stack protector catches accidents, not attacks.** The canary is mixed from the TSC at boot, which is
+  roughly predictable, and programs can read the TSC themselves (CR4.TSD is clear). Under QEMU's plain `-icount`
+  boots still differ (measured); only a recorded run replays with the same canary, and without a TSC
+  it stays the constant 0x0AFF0D00; there's no entropy source such as
+  RDRAND. It covers kernel C functions with local arrays or address-taken locals only: not an overflow of a
+  stack itself (the kernel entry stack and the boot stack have no guard page), not the heap, not the
+  assembly stubs and not the programs, which build without it.
 - **Resources.** `PROCESS_HEAP_LIMIT_BYTES` limits each process's live `malloc` allocations and copied argv pointer
   array and strings to 8 MiB by default. Each allocation is charged rounded up to 4 KiB, while checked user copies
   still accept only the requested bytes, not the padding. Freeing an allocation returns its rounded charge. Raw

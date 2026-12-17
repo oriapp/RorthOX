@@ -54,3 +54,4 @@ category 6 klog
 category 7 debug
 syscall 30 pledge int (uint32_t)
 error 16 EPERM
+syscall 31 debug_fault int (int)

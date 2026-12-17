@@ -3,7 +3,8 @@
 QEMU waits at reset. Break at _start (the kernel is loaded by then), fill .bss with a nonzero
 pattern, put a canary byte on each side of it, set DF, and break again at the first instruction
 of kernel_main. Every .bss byte must be zero there, the canaries and the loaded kernel image must
-be untouched, and DF and IF must be clear on the boot stack. Then detach and let the OS boot.
+be untouched (but for the stack protector's guard, which must be set), and DF and IF must be clear
+on the boot stack. Then detach and let the OS boot.
 
 Usage: kernel_bss.py <gdb socket> <kernel.map> <kernel.bin> <results file>
                      [<fixture symbol> <fixture size>]
@@ -87,7 +88,18 @@ def main():
             (len(dirty), len(bss), lo + dirty[0], lo + dirty[-1]) if dirty else "")
     res.add("canary_below", r.read(lo - 1, 1) == bytes([CANARY]), "byte at %#x changed" % (lo - 1))
     res.add("canary_above", r.read(hi, 1) == bytes([CANARY]), "byte at %#x changed" % hi)
-    res.add("image_unchanged", r.read(start, len(image)) == image, "kernel image below .bss changed")
+    # The only store into the loaded image before kernel_main: stack_guard_init sets the stack
+    # protector's guard (low byte 0, never 0, not the bytes loaded from kernel.bin). Check those 4
+    # bytes for that, compare the rest.
+    actual = bytearray(r.read(start, len(image)))
+    expected = bytearray(image)
+    guard = symbols["__stack_chk_guard"] - start
+    value = int.from_bytes(actual[guard:guard + 4], "little")
+    res.add("stack_guard", value != 0 and value & 0xFF == 0
+            and actual[guard:guard + 4] != expected[guard:guard + 4],
+            "guard %#x: low byte not 0, zero, or not set at boot" % value)
+    actual[guard:guard + 4] = expected[guard:guard + 4]
+    res.add("image_unchanged", actual == expected, "kernel image below .bss changed")
     flags = r.reg("eflags")
     esp = r.reg("esp")
     res.add("main_interrupts_off", not flags & EFLAGS_IF, "EFLAGS=%#x" % flags)

@@ -97,11 +97,17 @@ def main():
         offset = symbols["multiboot_gdt"] - load + slot + 5
         actual[offset] &= ~1
         expected[offset] &= ~1
-    # The only other store into the image: multiboot_entry keeps EBX there (0 in the file).
+    # The other stores into the image: multiboot_entry keeps EBX there (0 in the file).
     kept = symbols["multiboot_info_addr"] - load
     require("info_addr_kept", expected[kept:kept + 4] == bytes(4)
             and actual[kept:kept + 4] == ebx.to_bytes(4, "little"), actual[kept:kept + 4].hex())
     actual[kept:kept + 4] = expected[kept:kept + 4]
+    # And stack_guard_init sets the stack protector's guard: low byte 0, never 0, and not the bytes loaded from the image.
+    guard = symbols["__stack_chk_guard"] - load
+    value = int.from_bytes(actual[guard:guard + 4], "little")
+    require("stack_guard", value != 0 and value & 0xFF == 0
+            and actual[guard:guard + 4] != expected[guard:guard + 4], hex(value))
+    actual[guard:guard + 4] = expected[guard:guard + 4]
     require("image_unchanged", actual == expected)
     g.detach()
     require("detached", True)

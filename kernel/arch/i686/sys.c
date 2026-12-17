@@ -1,4 +1,5 @@
 #include "include/kernel/sys.h"
+#include "include/kernel/fpu.h"
 #include "include/kernel/tty.h"
 #include "include/kernel/panic.h"
 #include "config.h"
@@ -68,13 +69,6 @@ int irqs_disabled(void)
     asm volatile("pushf; pop %0" : "=r"(flags));
     return !(flags & 0x200); // EFLAGS.IF, bit 9
 }
-
-// fpu.asm
-int fpu_has_cpuid(void);
-void fpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *edx);
-
-// CPUID.01H:EDX bit 4: the CPU has a time-stamp counter (Intel SDM Vol. 2A, CPUID)
-#define CPUID_EDX_TSC (1u << 4)
 
 int arch_cycles(uint64_t *cycles)
 {

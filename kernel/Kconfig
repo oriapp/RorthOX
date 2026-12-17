@@ -20,6 +20,15 @@ config CC_OPTIMIZE_FOR_SIZE
       Prefer smaller kernel and program binaries.
 endchoice
 
+config STACKPROTECTOR_STRONG
+    bool "Strong stack protector"
+    default y
+    help
+      Build the kernel with -fstack-protector-strong: every function
+      with a local array or a local whose address is taken checks a
+      canary before it returns and panics if the canary changed.
+      User programs and host checks are built without it.
+
 source "kernel/arch/$(ARCH)/Kconfig"
 source "kernel/klog/Kconfig"
 source "kernel/memory/heap/Kconfig"

@@ -10,6 +10,8 @@
 #include "include/kernel/errname.h"
 #include "include/kernel/protocol.h"
 #include "include/kernel/init.h"
+#include "include/kernel/stack_protector.h"
+#include "include/kernel/assert.h"
 #include "boot/args.h"
 #include "idt/idt.h"
 #include "io/io.h"
@@ -55,6 +57,7 @@ void kernel_main(void)
 
     gdt_init();             // kernel GDT with the TSS slot; tss_init's ltr needs it (#GP past the GDT limit)
     idt_init();             // needs only selector 0x08 and static tables; a fault from here on reaches the panic report
+    KASSERT(__stack_chk_guard != 0 && (__stack_chk_guard & 0xff) == 0); // set by stack_guard_init (kernel.asm)
     serial_init();          // after idt_init, so a fault in it is reported; from here on the log also goes to COM1
     boot_args_init();       // before kheap_init, which overwrites QEMU's Multiboot information; sets the log level for the lines below
     klog_info("kernel", "%s %s, %s build (-O%s)", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE, RORTHOX_OPT_LEVEL);

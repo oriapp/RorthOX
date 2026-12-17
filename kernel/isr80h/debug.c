@@ -8,6 +8,7 @@
 #include "include/kernel/tty.h"
 #include "include/kernel/time/pit.h"
 #include "include/kernel/protocol.h"
+#include "include/kernel/stack_protector.h"
 
 // Argument 1: a line of at most 255 printable ASCII characters (0x20..0x7E), without the
 // newline. It goes to the debug log whole, with a newline, or not at all.
@@ -55,4 +56,54 @@ SYSCALL_DEFINE1(debug_exit, int, code)
     protocol_line(PROTOCOL_DEBUG_EXIT, itoa(code), task->process->filename);
     dbg_exit(code);
     return -EIO;
+}
+
+// debug_fault's kinds. Only one so far.
+#define DEBUG_FAULT_STACK_SMASH 1
+
+// A linear overflow of a local buffer that runs through this frame's canary and stops there, so
+// the stack protector's check on return calls __stack_chk_fail (which panics). The canary is the
+// word equal to __stack_chk_guard right above the buffer: the first aligned word after it, or the
+// one after that, below the saved EBP. -fstack-protector puts arrays right below the canary and
+// the saved registers above it, so the write never reaches them. No such word there (a build
+// without the protector, or a frame laid out some other way): -EIO, and nothing is written, so
+// no other local is overwritten. noipa: its own frame, under its own name.
+static __attribute__((noipa)) int debug_fault_stack_smash(void)
+{
+    volatile char buffer[16];
+    uintptr_t start = (uintptr_t)buffer;
+    uintptr_t frame = (uintptr_t)__builtin_frame_address(0);
+    uintptr_t canary = 0;
+
+    for (uintptr_t at = (start + sizeof(buffer) + 3) & ~(uintptr_t)3;
+         at + sizeof(uintptr_t) <= frame && at < start + sizeof(buffer) + 2 * sizeof(uintptr_t);
+         at += sizeof(uintptr_t))
+    {
+        if (*(volatile uintptr_t *)at == __stack_chk_guard)
+        {
+            canary = at;
+            break;
+        }
+    }
+    if (!canary)
+    {
+        return -EIO;
+    }
+    // 'A' bytes: the guard's low byte is 0, so the canary can't come out equal to it.
+    for (uintptr_t at = start; at < canary + sizeof(uintptr_t); at++)
+    {
+        *(volatile char *)at = 'A';
+    }
+    return -EIO; // only if the check on return didn't stop it
+}
+
+// Argument 1: the kind of fault. Kind 1 is a stack protector hit in the kernel: the call doesn't
+// return. The whole 32-bit value must be 1, so 0x101 and -1 are refused like any other kind.
+SYSCALL_DEFINE1(debug_fault, int, kind)
+{
+    if (kind != DEBUG_FAULT_STACK_SMASH)
+    {
+        return -EINVARG;
+    }
+    return debug_fault_stack_smash();
 }

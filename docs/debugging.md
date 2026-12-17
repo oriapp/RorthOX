@@ -10,7 +10,7 @@ Debug and test use `-O0`; release uses `-O2`. For source-level debugging, use
 the debug profile: at `-O2`, inlining, tail calls and shrink-wrapped prologues
 can hide frames or move instructions away from their source lines.
 
-Debug and test images expose test-only syscalls 26 and 27 and diagnostic I/O ports
+Debug and test images expose test-only syscalls 26, 27 and 31 and diagnostic I/O ports
 0xE9 and 0xF4. Only release images are intended for real hardware. Release has no
 test-only syscall handlers: they, like any unknown syscall number, return `-ENOSYS`.
 
@@ -174,6 +174,29 @@ with `-d int,cpu_reset -no-reboot` and writes QEMU's log to `build/qemu.log`
 triple fault ends QEMU instead of rebooting, so the last `check_exception` lines are the ones that
 killed it. Every interrupt and syscall adds a register dump: while the shell waits for keys the log
 grows by about 100 MB a second, so stop QEMU soon after the fault.
+
+### Stack protector panics
+
+When a kernel function's canary changed (see [Stack protector](build.md#stack-protector)),
+the kernel panics in every profile, with interrupts off, like this (on the debug port; the
+serial port and the screen show the same report):
+
+```
+[PANIC]: stack smashing detected at ./kernel/arch/i686/stack_protector.c:68
+...
+syscall: 31 debug_fault(0x00000001)
+backtrace:
+#0 0x00100fea
+#1 0x0010390a
+#2 0x001079af
+...
+```
+
+`scripts/symbolize.sh` names the frames: #0 is `PANIC`, #1 `__stack_chk_fail` and #2 the
+function whose canary changed. That function wrote past one of its local arrays or through a
+pointer to one of its locals, or something else wrote into its frame while it ran. The
+`syscall:` line names the call the kernel was in, if any. `programs/ssptest`, which tests copy
+into their images, causes this panic on purpose through syscall 31.
 
 ## Record and replay
 

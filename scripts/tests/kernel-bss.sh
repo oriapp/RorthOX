@@ -71,6 +71,7 @@ run_case() {
     check "$name: byte below .bss untouched"                "$r" "PASS canary_below" line
     check "$name: byte above .bss untouched"                "$r" "PASS canary_above" line
     check "$name: kernel image below .bss untouched"        "$r" "PASS image_unchanged" line
+    check "$name: stack guard set at boot"                  "$r" "PASS stack_guard" line
     check "$name: interrupts still off at kernel_main"      "$r" "PASS main_interrupts_off" line
     check "$name: DF clear at kernel_main"                  "$r" "PASS main_direction_clear" line
     check "$name: kernel_main on the boot stack"            "$r" "PASS main_boot_stack" line

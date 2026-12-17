@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The release build has no test hooks: the test-only syscalls 26 and 27 are not there (nor is the tracer's
-# syscall 29 or any of its symbols), and nothing
+# syscall 29 or any of its symbols; nor is syscall 31, the stack protector's fault hook), and nothing
 # reaches the debug port (0xE9) or the exit device (0xF4). The syscall filter (30) stays: both images answer
 # it. programs/profprobe replaces shell.elf in
 # a copy of the release image and calls 26 and 27 with raw "int 0x80" (the release library has no
@@ -64,7 +64,8 @@ negative() { [ -n "$1" ] && [ "$1" -lt 0 ]; }
 debug_symbols() {
     local names
     names=$(awk 'FNR == NR { if ($2 == ":=" && $3 == "n") off[$1] = 1; next }
-        $1 ~ /^[0-9]+$/ && ("CONFIG_" $3) in off { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $5; sep="|" }' \
+        $1 ~ /^[0-9]+$/ && ("CONFIG_" $3) in off { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $5; sep="|" }
+        END { printf "%sdebug_fault_stack_smash", sep }' \
         "$RELEASE/build/config/auto.conf" include/rorthox/syscalls.tbl)
     i686-elf-nm "$@" | awk '{ print $NF }' | grep -E "^($names)$" || true
 }
@@ -89,6 +90,7 @@ r_write_ok=$(result "$OUT/release.bin" write_ok)
 r_exit_bad=$(result "$OUT/release.bin" exit_bad)
 r_trace=$(result "$OUT/release.bin" trace)
 r_pledge=$(result "$OUT/release.bin" pledge)
+r_fault=$(result "$OUT/release.bin" fault)
 
 Q_SERIAL=none
 echo "release-profile: the same probe on the test image"
@@ -102,6 +104,7 @@ t_write_ok=$(result "$OUT/test.bin" write_ok)
 t_exit_bad=$(result "$OUT/test.bin" exit_bad)
 t_trace=$(result "$OUT/test.bin" trace)
 t_pledge=$(result "$OUT/test.bin" pledge)
+t_fault=$(result "$OUT/test.bin" fault)
 
 debug_symbols "$RELEASE/build/kernelfull.o" "$RELEASE/programs/stdlib/stdlib.elf" > "$OUT/release-symbols.txt"
 debug_symbols build/kernelfull.o programs/stdlib/stdlib.elf > "$OUT/test-symbols.txt"
@@ -114,6 +117,7 @@ check_that "release: syscall 26 with an unowned pointer is answered like an unus
 check_that "release: syscall 26 with a valid line is answered like an unused number" same "$r_write_ok" "$unused"
 check_that "release: syscall 27 with code 200 is answered like an unused number" same "$r_exit_bad" "$unused"
 check_that "release: syscall 29 (trace) is answered like an unused number" same "$r_trace" "$unused"
+check_that "release: syscall 31 (debug_fault) with a refused kind is answered like an unused number" same "$r_fault" "$unused"
 check_that "release: syscall 30 (pledge) is there: an unknown bit gives -EINVARG" same "$r_pledge" "$einvarg"
 check_that "release: nothing was written to the debug port" test -f "$OUT/release/debugcon.log" -a ! -s "$OUT/release/debugcon.log"
 check "release: the panic line is on the serial port" "$OUT/release/serial.log" "$Q_PANIC"
@@ -133,7 +137,9 @@ check_that "test image: syscall 26 with a valid line returns 0 and the line is i
     test "$t_write_ok" = 0 -a "$(grep -acxF 'profprobe line' "$OUT/test/debugcon.log")" = 1
 check_that "test image: syscall 27 with a valid code ends QEMU through the exit device with that status" test "$Q_GUEST_STATUS" = 3
 check_that "test image: syscall 29 with a valid name returns 0" test "$t_trace" = 0
+check_that "test image: syscall 31 with a refused kind gives -EINVARG" same "$t_fault" "$einvarg"
 check_that "test image: syscall 30 with an unknown bit gives -EINVARG" same "$t_pledge" "$einvarg"
 check_that "test image: the symbol check sees the calls (it is not empty by accident)" test -s "$OUT/test-symbols.txt"
+check_that "test image: the symbol check sees the stack smash helper" grep -qx debug_fault_stack_smash "$OUT/test-symbols.txt"
 check_that "test image: the tracer symbol check sees the tracer" test -s "$OUT/test-tracer.txt"
 finish release-profile

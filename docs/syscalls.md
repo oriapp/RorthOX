@@ -54,6 +54,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 28 | `klog_read` | `all` | `klog` | `rorthox_klog_read` | `int (_Inout_ uint32_t *cursor, _Out_writes_z_(len) char *buf, _In_range_(2, UINT32_MAX) unsigned int len)` |
 | 29 | `trace` | `SYSCALL_TRACE` | `debug` | `rorthox_trace` | `int (_In_z_(32) const char *program)` |
 | 30 | `pledge` | `all` | `-` | `rorthox_pledge` | `int (uint32_t promises)` |
+| 31 | `debug_fault` | `TEST_HOOKS` | `debug` | `rorthox_debug_fault` | `int (_In_range_(1, 1) int kind)` |
 
 ## Details
 
@@ -180,3 +181,7 @@ from now on traces the programs this process starts, directly or through the pro
 ### 30 pledge
 
 narrows the categories of calls this process may make to `promises` (RORTHOX_PLEDGE_* bits, the Category column); the programs it starts get its set when they load. Returns 0; -EINVARG for a bit that names no category and -EPERM for a category the process no longer has, and then nothing changes. A later call outside the set ends the process with status -EPERM; an open for WRITE or APPEND (13, 25) also needs wpath and cpath. exit and pledge always work
+
+### 31 debug_fault
+
+makes the kernel fault on purpose, to test how it reports one. Kind 1 overwrites a canary in a kernel stack frame, so the stack protector panics the kernel and the call never returns (-EIO if the frame isn't laid out as expected, then nothing was written); any other value returns -EINVARG

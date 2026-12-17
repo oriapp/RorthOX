@@ -8,3 +8,4 @@ obj-y += syscall.o
 obj-y += tty.o
 obj-y += console.o
 obj-y += serial.o
+obj-y += stack_protector.o

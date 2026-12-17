@@ -1,6 +1,8 @@
 #ifndef _KERNEL_FPU_H
 #define _KERNEL_FPU_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -22,6 +24,14 @@ void fpu_task_init(void *area);
 // a pending x87 exception stays pending until the task's next waiting FP instruction.
 void fpu_save(void *area);
 void fpu_restore(void *area);
+
+// fpu.asm. 1 if the CPU has CPUID (software can flip EFLAGS.ID); check it before fpu_cpuid,
+// which runs CPUID with sub-leaf 0 and keeps EBX. Neither is built with the stack protector.
+int fpu_has_cpuid(void);
+void fpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *edx);
+
+// CPUID.01H:EDX bit 4: the CPU has a time-stamp counter (Intel SDM Vol. 2A, CPUID)
+#define CPUID_EDX_TSC (1u << 4)
 
 #ifdef __cplusplus
 }

@@ -17,8 +17,6 @@
 #define CR4_OSXMMEXCPT (1u << 10) // unmasked SIMD errors are #XM (vector 19), not #UD
 #define CR4_OSXSAVE (1u << 18)    // no XSAVE state: stays clear
 
-int fpu_has_cpuid(void);
-void fpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *edx);
 uint32_t fpu_read_cr0(void);
 void fpu_write_cr0(uint32_t value);
 uint32_t fpu_read_cr4(void);

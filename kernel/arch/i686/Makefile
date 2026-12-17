@@ -1,3 +1,6 @@
 CROSS_COMPILE ?= i686-elf-
 ARCH_CFLAGS := -mgeneral-regs-only
+# The canary lives in one global word, __stack_chk_guard (stack_protector.c). Pinned, so a
+# compiler whose default is the TLS guard (%gs:0x14) can't read a constant from low memory.
+ARCH_STACKPROTECTOR_CFLAGS := -mstack-protector-guard=global
 ARCH_AFLAGS := -f elf

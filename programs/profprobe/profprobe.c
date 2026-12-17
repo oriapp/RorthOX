@@ -3,8 +3,9 @@
  * build has no stubs for the test-only syscalls 26 and 27, so it calls them with a raw int 0x80,
  * with arguments that a real handler refuses: an unowned pointer for 26, the code 200 for 27. It
  * also calls a number nothing implements, and 29 (trace, a debug-profile call) with a valid name,
- * and 30 (pledge, in every build) with a bit that names no category.
- * It writes the six results to 0:/RESULT.TXT (one line, then "end"), then calls 27 with a valid
+ * 31 (debug_fault, a test-profile call) with a kind it refuses, and 30 (pledge, in every build) with
+ * a bit that names no category.
+ * It writes the results to 0:/RESULT.TXT (one line, then "end"), then calls 27 with a valid
  * code (3) and exits. The debug log may be off, so
  * the file is the only report. A test image ends QEMU at that 27; the release build must not.
  */
@@ -53,6 +54,9 @@ int main(int argc, char **argv)
     add_result("exit_bad", raw_syscall(27, 200));
     // Syscall 29 (trace) is in the test image only; "profprobe" names no program that runs.
     add_result("trace", raw_syscall(29, (uint32_t)"profprobe"));
+    // Syscall 31 (debug_fault) is in the test image only; kind 2 is a kind it refuses (-EINVARG), never one
+    // that would panic the kernel.
+    add_result("fault", raw_syscall(31, 2));
     // Syscall 30 (pledge) is in every build: a bit that names no category is -EINVARG and changes nothing.
     add_result("pledge", raw_syscall(30, 1u << 31));
     add("end\n");

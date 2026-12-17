@@ -74,7 +74,9 @@ OPT_LEVEL := $(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE)),2,$(if $(fil
 KBUILD_COMMON_CFLAGS = -g -ffreestanding -falign-jumps -falign-functions -falign-labels -falign-loops -fstrength-reduce -finline-functions -fno-builtin -fno-strict-aliasing -nostdlib -nostartfiles -nodefaultlibs -O$(OPT_LEVEL) -Iinc -MMD -MP
 KBUILD_WARN_CFLAGS = -Wall -Wextra -Werror -Wno-unused-parameter -Wshadow -Wstrict-prototypes -Wold-style-definition -Wmissing-prototypes -Wpointer-arith -Wundef -Wredundant-decls -Wformat=2
 FLAGS = $(KBUILD_COMMON_CFLAGS) -fno-omit-frame-pointer $(KBUILD_WARN_CFLAGS)
-KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) -fdebug-prefix-map=$(abspath $(srctree))=. $(KCFLAGS)
+# Kernel only: programs and host checks build without the stack protector.
+KBUILD_STACKPROTECTOR_CFLAGS = $(if $(filter y,$(CONFIG_STACKPROTECTOR_STRONG)),-fstack-protector-strong $(ARCH_STACKPROTECTOR_CFLAGS))
+KBUILD_CFLAGS = $(FLAGS) $(ARCH_CFLAGS) $(KBUILD_STACKPROTECTOR_CFLAGS) -fdebug-prefix-map=$(abspath $(srctree))=. $(KCFLAGS)
 # -Os can shrink-wrap fat16 frames, so backtraces may skip its direct caller.
 KBUILD_OBJ_CFLAGS_$(BUILD)/fs/fat/fat16.o += -Os
 

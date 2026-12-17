@@ -61,6 +61,43 @@ Every warning is an error (`-Werror`). On top of `-Wall` the build turns on `-We
 operations, interrupt callbacks, syscall handlers), and many of them don't need
 every argument. Marking each one unused would add noise without finding bugs.
 
+## Stack protector
+
+The kernel builds with `-fstack-protector-strong` in every profile (Kconfig
+`STACKPROTECTOR_STRONG`, on by default). The programs and the host checks build
+without it. A function with a local array or a local whose address is taken
+puts a canary between its locals and its saved registers and checks it before it
+returns. If the canary changed, it calls `__stack_chk_fail`, which panics with
+"stack smashing detected".
+
+The canary is one global word, `__stack_chk_guard` in
+`kernel/arch/i686/stack_protector.c`; `kernel/arch/i686/Makefile` pins
+`-mstack-protector-guard=global`, so a compiler that defaults to a guard at
+`%gs:0x14` doesn't silently read low memory instead. The word starts as
+0x0AFF0D00, whose bytes NUL, CR, 0xFF and LF stop a string copy. `kernel.asm`
+calls `stack_guard_init` right before `kernel_main`: with CPUID and a TSC it
+mixes the TSC into the guard, keeping the low byte 0 and the guard not 0.
+
+Rules for kernel code:
+
+- Nothing built with the protector runs before `stack_guard_init`, and nothing
+  calls it from C: a protected frame that is live while the guard changes fails
+  its check on return. `stack_guard_init` itself is `no_stack_protector` and
+  `noinline`.
+- Everything that runs before `kernel_page()` or `kernel_registers()` on an
+  entry path (`isr80h_handler`, `interrupt_handler`, `idt_handle_exception`,
+  `irqs_disabled` and what they call there) keeps no local array and takes no
+  local's address. These start with the program's data segments, and a canary
+  load before the segment reload would go through them.
+- Never log the guard, and never copy stack memory to a program without filling
+  it first: stale stack holds copies of the canary.
+- A syscall that waits inside the kernel would break the protector. Every task
+  enters on the same kernel stack, so the next entry overwrites the waiting
+  frame and its canary.
+
+Test and debug builds have syscall 31 (`debug_fault`): kind 1 overwrites a
+canary on purpose (`programs/ssptest`).
+
 ## Syscall ABI
 
 `include/rorthox/syscalls.tbl` defines the syscall number, name, profile, user
