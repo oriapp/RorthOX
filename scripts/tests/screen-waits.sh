@@ -58,13 +58,13 @@ screen() {
 }
 
 # play <name> <command...>: run a wait. $OUT/<name>.txt gets "status=<exit status> screen=<screen number it
-# stopped on> slow=<1 if it took more than 8 s>", $OUT/<name>.secs the whole seconds it took, $OUT/<name>.log its output.
+# stopped on> gaveup=<1 if it ran to its limit, which no clock decides>", $OUT/<name>.secs the whole seconds it took, $OUT/<name>.log its output.
 play() {
     local name="$1" status start=$SECONDS
     shown=0
     shift
     if "$@" > "$OUT/$name.log" 2>&1; then status=0; else status=$?; fi
-    echo "status=$status screen=$shown slow=$(((SECONDS - start) > 8))" > "$OUT/$name.txt"
+    echo "status=$status screen=$shown gaveup=$(grep -c "gave up" "$OUT/$name.log" || true)" > "$OUT/$name.txt"
     echo $((SECONDS - start)) > "$OUT/$name.secs"
 }
 # on_screens <case> <command...>: play on the screens of <case>.
@@ -77,33 +77,43 @@ screen found "typed command" "word half pri"
 screen found "typed command" "word half printed" "result: done"
 screen found "typed command" "word half printed" "result: done" ">"
 screen never "typed command"
-play screen-found on_screens found wait_screen "result: done" 20
-play screen-never on_screens never wait_screen "result: done" 2
+play screen-found on_screens found wait_screen "result: done" 60
+play screen-never on_screens never wait_screen "result: done" 5
 rm -f "$OUT/qemu-up"
-play screen-gone  on_screens found wait_screen "result: done" 20
+play screen-gone  on_screens found wait_screen "result: done" 60
 touch "$OUT/qemu-up"
 
 echo "screen-waits: wait_log and log_count"
 log() { printf '%s\n' "$@" > "$Q_LOG"; }
-add_later() { ( sleep 0.5; printf '%s\n' "$1" >> "$Q_LOG" ) & }
+# add_later <line>: appends <line> once the wait has looked at the log and missed (its first qemu_running
+# call), so the line really arrives while it waits, however slow the host is.
+add_later() {
+    rm -f "$OUT/polled"
+    qemu_running() { : > "$OUT/polled"; [ -e "$OUT/qemu-up" ]; }
+    (
+        n=0
+        while [ ! -e "$OUT/polled" ] && ((n++ < 1200)); do sleep 0.05; done
+        echo "$1" >> "$Q_LOG"
+    ) &
+}
 log "# ready shell" "ok 1 x" "ok 2 y"
-play log-present      wait_log '^ok 2 y$' 20
+play log-present      wait_log '^ok 2 y$' 60
 play log-count-short  wait_log '^ok [0-9]+ ' 2 3
-play log-count-met    wait_log '^ok [0-9]+ ' 20 2
+play log-count-met    wait_log '^ok [0-9]+ ' 60 2
 echo "count=$(log_count '^ok [0-9]+ ') none=$(log_count '^never$') anchored=$(log_count 'ok 2')" > "$OUT/counts.txt"
 log "# ready shell" "[PANIC] not the real marker"
 play log-fake-panic   wait_log '^never$' 2
 log "# ready shell" "$Q_PANIC: Reason" "ok 1 x"
-play log-panic-first  wait_log '^never$' 20
-play log-panic-match  wait_log '^ok 1 x$' 20
+play log-panic-first  wait_log '^never$' 60
+play log-panic-match  wait_log '^ok 1 x$' 60
 rm -f "$OUT/qemu-up"
 log "# ready shell"
-play log-gone         wait_log '^never$' 20
-play log-gone-match   wait_log '^# ready shell$' 20
+play log-gone         wait_log '^never$' 60
+play log-gone-match   wait_log '^# ready shell$' 60
 touch "$OUT/qemu-up"
 log "# ready shell"
 add_later "ok 9 late"
-play log-later        wait_log '^ok 9 late$' 20
+play log-later        wait_log '^ok 9 late$' 60
 wait
 play log-timeout      wait_log '^never$' 2
 rm -f "$Q_LOG"
@@ -211,24 +221,24 @@ FAKE_SLEEP=30 exit_case too-slow 0 '' 1
 
 
 # The results of the parts above.
-check "wait_screen: stops on the screen that has the text"  "$OUT/screen-found.txt"  "status=0 screen=3 slow=0" line
-check "wait_screen: gives up with status 1 and says what it waited for" "$OUT/screen-never.txt" "status=1 screen=1 slow=0" line
-check "wait_screen: QEMU gone ends it at once"              "$OUT/screen-gone.txt"   "status=1 screen=0 slow=0" line
+check "wait_screen: stops on the screen that has the text"  "$OUT/screen-found.txt"  "status=0 screen=3 gaveup=0" line
+check "wait_screen: gives up with status 1 and says what it waited for" "$OUT/screen-never.txt" "status=1 screen=1 gaveup=1" line
+check "wait_screen: QEMU gone ends it at once"              "$OUT/screen-gone.txt"   "status=1 screen=0 gaveup=0" line
 
-check "wait_log: a line that is there ends it at once"      "$OUT/log-present.txt"      "status=0 screen=0 slow=0" line
-check "wait_log: too few lines for the count give up"       "$OUT/log-count-short.txt"  "status=1 screen=0 slow=0" line
-check "wait_log: enough lines for the count"               "$OUT/log-count-met.txt"    "status=0 screen=0 slow=0" line
+check "wait_log: a line that is there ends it at once"      "$OUT/log-present.txt"      "status=0 screen=0 gaveup=0" line
+check "wait_log: too few lines for the count give up"       "$OUT/log-count-short.txt"  "status=1 screen=0 gaveup=1" line
+check "wait_log: enough lines for the count"               "$OUT/log-count-met.txt"    "status=0 screen=0 gaveup=0" line
 check "log_count: counts lines, zero for none"             "$OUT/counts.txt"           "count=2 none=0 anchored=1" line
 check "log_count: no log file counts zero"                 "$OUT/counts-nofile.txt"    "count=0" line
 # Text that only looks like the panic marker doesn't end the wait: it runs to its limit (2 s).
 check_that "wait_log: only the kernel's panic marker is a panic" test "$(cat "$OUT/log-fake-panic.secs")" -ge 2
-check "wait_log: a panic ends it at once"                  "$OUT/log-panic-first.txt"  "status=1 screen=0 slow=0" line
-check "wait_log: a match wins over a panic"                "$OUT/log-panic-match.txt"  "status=0 screen=0 slow=0" line
-check "wait_log: QEMU gone ends it at once"                "$OUT/log-gone.txt"         "status=1 screen=0 slow=0" line
-check "wait_log: a match wins over QEMU being gone"        "$OUT/log-gone-match.txt"   "status=0 screen=0 slow=0" line
-check "wait_log: a line that arrives later is seen"        "$OUT/log-later.txt"        "status=0 screen=0 slow=0" line
-check "wait_log: the limit gives up with status 1"         "$OUT/log-timeout.txt"      "status=1 screen=0 slow=0" line
-check "wait_log: no log file gives up too"                 "$OUT/log-nofile.txt"       "status=1 screen=0 slow=0" line
+check "wait_log: a panic ends it at once"                  "$OUT/log-panic-first.txt"  "status=1 screen=0 gaveup=0" line
+check "wait_log: a match wins over a panic"                "$OUT/log-panic-match.txt"  "status=0 screen=0 gaveup=0" line
+check "wait_log: QEMU gone ends it at once"                "$OUT/log-gone.txt"         "status=1 screen=0 gaveup=0" line
+check "wait_log: a match wins over QEMU being gone"        "$OUT/log-gone-match.txt"   "status=0 screen=0 gaveup=0" line
+check "wait_log: a line that arrives later is seen"        "$OUT/log-later.txt"        "status=0 screen=0 gaveup=0" line
+check "wait_log: the limit gives up with status 1"         "$OUT/log-timeout.txt"      "status=1 screen=0 gaveup=1" line
+check "wait_log: no log file gives up too"                 "$OUT/log-nofile.txt"       "status=1 screen=0 gaveup=1" line
 
 for v in good notes two-runs; do check "tap_verdict: $v is fine" "$OUT/tap-$v.txt" pass line; done
 for v in not-ok gap repeat short-plan long-plan no-plan empty-plan nothing plan-late nofile; do
@@ -289,7 +299,7 @@ hook() {
 }
 started() {
     local i
-    for ((i = 0; i < 100; i++)); do [ -s "$d/pids" ] && return 0; sleep 0.1; done
+    for ((i = 0; i < 600; i++)); do [ -s "$d/pids" ] && return 0; sleep 0.1; done
     echo "the stand-in did not start" >&2
     exit 9
 }
@@ -328,7 +338,7 @@ for mode in normal default error term-running term-now term-launch; do
     fi
     # timeout leads a process group of its own: what is left of this child afterwards is in group
     # $child, and only that group is counted and stopped (never another run's child).
-    timeout 30 bash "$OUT/child.sh" "$mode" "$d" "$repo" > "$d/child.log" 2>&1 &
+    timeout 120 bash "$OUT/child.sh" "$mode" "$d" "$repo" > "$d/child.log" 2>&1 &
     child=$!
     if wait "$child"; then
         status=0
@@ -336,7 +346,7 @@ for mode in normal default error term-running term-now term-launch; do
         status=$?
     fi
     if [ "$mode" = term-launch ]; then
-        for ((i = 0; i < 80; i++)); do
+        for ((i = 0; i < 300; i++)); do
             # Read the pid list once: it may be written between two reads of it.
             started_pids=$(cat "$d/pids" 2> /dev/null || true)
             alive=0
