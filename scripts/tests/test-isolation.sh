@@ -41,6 +41,17 @@ production() {
 }
 production > "$OUT/production-before.sha256"
 
+# why <test name> <a|b>: what a failed runner's test said, the "not ok" lines and its small result files, so the
+# failing check is named here and in the CI annotation without opening the artifact.
+why() {
+    echo "  runner $2 failed; its test said:"
+    # FAIL is what the runner's CI annotation keeps from a log; the result files follow for the artifact.
+    grep -ah '^not ok ' "$roots"/$1-$2/runs/*/*/output.log 2> /dev/null | sed "s/^/  FAIL runner $2: /" || true
+    {
+        find "$roots/$1-$2" -path '*/runs/*' -name '*.txt' -size -2 -print0 2> /dev/null | sort -z | xargs -0 -r grep -a -H . || true
+    } | head -n 100 | sed 's/^/    /' || true
+}
+
 # pair <test> [<test again for runner a>]: two runners at once; $roots/<name>-a and -b get their runs,
 # $OUT/<name>-a.log and -b.log what they printed.
 # They are not this CI job's runner: their failures show here as "not ok" lines, not as annotations.
@@ -61,6 +72,8 @@ pair() {
     children=()
     echo "a=$sa b=$sb" > "$OUT/$name-status.txt"
     grep -h '^=== [0-9]* passed\|^not ok \|FAIL' "$OUT/$name-a.log" "$OUT/$name-b.log" | sed 's/^/  /' || true
+    [ "$sa" -eq 0 ] || why "$name" a
+    [ "$sb" -eq 0 ] || why "$name" b
 }
 
 pair scripts/smoke.sh scripts/smoke.sh
