@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ./scripts/qemu-lib.sh
 
-SOURCES=(scripts/tests/host/heap-checks.c kernel/memory/heap/kheap.c kernel/memory/heap/heap.c kernel/memory/memory.c)
+SOURCES=(scripts/tests/host/heap-checks.c kernel/memory/heap/kheap.c kernel/memory/heap/heap.c kernel/memory/memory.c kernel/klog/errname.c)
 
 host_begin heap-checks
 host_check heap-checks -fsanitize=address,undefined -fno-sanitize-recover=all -- "${SOURCES[@]}"

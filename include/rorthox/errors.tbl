@@ -1,0 +1,18 @@
+# Error numbers are append-only: make abi-lock locks each number to its name.
+# Kernel functions and syscalls return them negated (-ENOENT). 0 is RORTHOX_ALL_OK.
+# number name message (printable ASCII without \ or ??, at most 48 characters)
+1   EIO         input/output error
+2   EINVARG     invalid argument
+3   ENOMEM      out of memory
+4   EBADPATH    bad path
+5   EFSNOTUS    no filesystem claims the disk
+6   ERDONLY     read-only
+7   EUNIMP      not implemented
+8   EISTKN      already taken
+9   EINFORMAT   unknown file format
+10  ENOENT      no such file or directory
+11  EBADF       bad file handle
+12  ENOSPC      no space left on the disk
+13  EMFILE      too many open files
+14  EFBIG       file too large
+15  ENOSYS      no such syscall

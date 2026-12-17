@@ -3,6 +3,7 @@
 #include "config.h"
 #include "status.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/errname.h"
 #include <limits.h>
 
 struct disk_stream *diskstreamer_new(int disk_id)
@@ -55,7 +56,7 @@ int diskstreamer_read(struct disk_stream *stream, void *out, int total)
         int res = disk_read_block(stream->disk, sector, 1, buf);
         if (res < 0)
         {
-            klog_warn("disk", "read error at sector %d (%d)", sector, res);
+            klog_warn("disk", "read error at sector %d: %s (%d)", sector, errname(res), res);
             return res;
         }
 
@@ -97,7 +98,7 @@ int diskstreamer_write(struct disk_stream *stream, const void *buffer, int total
             int res = disk_read_block(stream->disk, sector, 1, buf);
             if (res < 0)
             {
-                klog_warn("disk", "read error at sector %d (%d)", sector, res);
+                klog_warn("disk", "read error at sector %d: %s (%d)", sector, errname(res), res);
                 return res;
             }
             for (int i = 0; i < bytes; i++)
@@ -111,7 +112,7 @@ int diskstreamer_write(struct disk_stream *stream, const void *buffer, int total
         {
             if (res == -EIO)
             {
-                klog_warn("disk", "write error at sector %d", sector);
+                klog_warn("disk", "write error at sector %d: %s (%d)", sector, errname(res), res);
             }
             return res;
         }

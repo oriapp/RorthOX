@@ -198,7 +198,7 @@ def docs(rows):
     lines = ['# Syscalls', '',
              'A program calls `int 0x80` with the syscall number in `eax` and arguments 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.',
              'A call that returns leaves the result in `eax`; every other general register comes back as it was.',
-             'Unless a row says otherwise, a negative result is an error (see `include/rorthox/status.h`).',
+             'Unless a row says otherwise, a negative result is an error (see [the error codes](errors.md)).',
              'Calls with the `test` profile exist in debug and test builds; the release build answers them with `-ENOSYS`, like a number outside the table.', '',
              '| Number | Name | Profile | User function | Signature |',
              '| ---: | --- | --- | --- | --- |']

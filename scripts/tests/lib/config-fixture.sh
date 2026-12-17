@@ -18,8 +18,8 @@ build_tree_copy() {
     cp -p Makefile config.mk Kconfig "$dest/"
     cp -p configs/*_defconfig "$dest/configs/"
     cp -p scripts/Kbuild.include scripts/Makefile.prog scripts/gen-syscalls.py scripts/gen-compile-commands.py \
-        scripts/check-kernel-fpu.py scripts/kconfig.py scripts/abi_lock.py "$dest/scripts/"
-    cp -p include/rorthox/syscalls.tbl include/rorthox/abi.lock "$dest/include/rorthox/"
+        scripts/check-kernel-fpu.py scripts/kconfig.py scripts/abi_lock.py scripts/gen-errors.py "$dest/scripts/"
+    cp -p include/rorthox/syscalls.tbl include/rorthox/errors.tbl include/rorthox/abi.lock "$dest/include/rorthox/"
     while IFS= read -r source; do
         mkdir -p "$dest/$(dirname "$source")"
         cp -p "$source" "$dest/$source"

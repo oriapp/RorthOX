@@ -10,6 +10,7 @@
 #include "memory/paging/paging.h"
 #include "kernel.h"
 #include "include/kernel/err.h"
+#include "include/kernel/errname.h"
 #include "loader/formats/elfloader.h" // abstract it like the vfs
 #include "include/kernel/sys.h"
 #include "include/kernel/tty.h"
@@ -808,7 +809,7 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
         // A missing file is not news: bare program names try every search path.
         if (res != -ENOENT)
         {
-            klog_warn("proc", "load refused (%d): %s", res, filename);
+            klog_warn("proc", "load refused %s (%d): %s", errname(res), res, filename);
         }
         goto out;
     }

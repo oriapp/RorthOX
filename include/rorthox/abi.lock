@@ -28,3 +28,18 @@ syscall 25 open_long int (const char __user *, int)
 syscall 26 debug_write int (const char __user *)
 syscall 27 debug_exit int (int)
 syscall 28 klog_read int (uint32_t __user *, char __user *, unsigned int)
+error 1 EIO
+error 2 EINVARG
+error 3 ENOMEM
+error 4 EBADPATH
+error 5 EFSNOTUS
+error 6 ERDONLY
+error 7 EUNIMP
+error 8 EISTKN
+error 9 EINFORMAT
+error 10 ENOENT
+error 11 EBADF
+error 12 ENOSPC
+error 13 EMFILE
+error 14 EFBIG
+error 15 ENOSYS

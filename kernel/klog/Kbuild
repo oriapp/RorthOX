@@ -1,2 +1,3 @@
 obj-y += klog.o
 obj-y += protocol.o
+obj-y += errname.o

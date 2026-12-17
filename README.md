@@ -235,7 +235,7 @@ valid, including values with the high bit set: this call does not return errors.
 ### Files
 
 The file types and constants are declared in `include/rorthox/file.h` (programs get it through `rorthox.h`), the error codes
-in `include/rorthox/status.h`. Errors come back as negative numbers.
+in `include/rorthox/status.h` ([the list](docs/errors.md)). Errors come back as negative numbers.
 
 - **Open paths (syscall 13)** are absolute and start with `0:/` (`0:/NOTES.TXT`, `0:/DIR/A.TXT`), up to 107 characters. Every part is
   an ASCII 8.3 name: 1-8 characters, optionally a dot and 1-3 more, printable ASCII without spaces or

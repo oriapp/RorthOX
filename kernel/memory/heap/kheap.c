@@ -5,6 +5,7 @@
 #include "memory/memory.h"
 #include "include/kernel/kconfig.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/errname.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
 #include <stdbool.h>
@@ -32,7 +33,7 @@ void kheap_init()
     if (res < 0)
     {
         print("Falied to create heap\n");
-        klog_err("heap", "can't create the heap (%d)", res);
+        klog_err("heap", "can't create the heap: %s (%d)", errname(res), res);
         return;
     }
     klog_debug("heap", "%d KiB at 0x%x", RORTHOX_HEAP_SIZE_BYTES / 1024, RORTHOX_HEAP_ADDRESS);

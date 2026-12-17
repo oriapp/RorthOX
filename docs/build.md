@@ -52,12 +52,22 @@ an unlocked row stops the build until `make abi-lock` is run. This follows the
 append-only table idiom of FreeBSD's `syscalls.master` and Linux's `syscall.tbl`
 while keeping the published types in a separate lock.
 
-The lock does not cover struct layouts, constants, error codes, the calling
+The lock does not cover struct layouts, constants, the calling
 convention or type widths on another architecture (including pointers and
 `size_t` on 64-bit). Keep `__user` in locked pointer types if annotations are
 normalised later. Lock lines must never be edited by hand or cut: CI and review
 must check that the base lock is a prefix of the new lock. This history check
 is not enforced yet; the build only checks against the current lock file.
+
+## Error codes
+
+`include/rorthox/errors.tbl` lists the status codes: number, name and a short
+message. `make error-docs` writes `include/rorthox/status.h` and
+[the error reference](errors.md) from it; never edit `status.h` by hand. The
+build writes the kernel's list of names and messages (`errname()`,
+`errmsg()`) and checks each number against `status.h`. A new code takes the
+next number and `make abi-lock` locks it to its name, like a syscall: a locked
+number never changes its name. Messages are not locked.
 
 ## Initcalls
 

@@ -318,3 +318,6 @@ int irqs_disabled(void) { return 1; }
 // process.c, streamer.c and fat16.c write kernel log lines; the host checks don't need them. Weak, so a
 // check that links the real kernel/klog/klog.c gets that one.
 __attribute__((weak)) void klog(int level, const char *subsys, const char *fmt, ...) {}
+// Their arguments name the status codes; a check that reads the names links kernel/klog/errname.c.
+__attribute__((weak)) const char *errname(int err) { return "E?"; }
+__attribute__((weak)) const char *errmsg(int err) { return "unknown error"; }

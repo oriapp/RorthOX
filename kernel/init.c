@@ -4,6 +4,7 @@
 #include "include/kernel/init.h"
 #include "include/kernel/assert.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/errname.h"
 #include "include/kernel/sys.h"
 
 // kernel/linker.ld checks the table holds whole entries of this size.
@@ -46,11 +47,12 @@ static void do_one_initcall(const struct initcall *call)
     {
         if (call->name)
         {
-            klog_warn("init", "%s failed: %d", call->name, res);
+            klog_warn("init", "%s failed: %s (%d)", call->name, errname(res), res);
         }
         else
         {
-            klog_warn("init", "initcall at 0x%x failed: %d", (unsigned int)(uintptr_t)call->fn, res);
+            klog_warn("init", "initcall at 0x%x failed: %s (%d)", (unsigned int)(uintptr_t)call->fn, errname(res),
+                      res);
         }
     }
 }

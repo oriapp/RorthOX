@@ -94,14 +94,23 @@ $(BUILD)/config/syscalls.stamp: include/rorthox/syscalls.tbl include/rorthox/abi
 	@python3 scripts/gen-syscalls.py --table $< --out $(BUILD)/config --profiles $(SYSCALL_PROFILES)
 	@touch $@
 
-.PHONY: syscall-docs abi-lock
+$(BUILD)/config/errors.stamp: include/rorthox/errors.tbl include/rorthox/abi.lock scripts/gen-errors.py scripts/abi_lock.py
+	@mkdir -p $(BUILD)/config
+	@python3 scripts/gen-errors.py --table $< --out $(BUILD)/config
+	@touch $@
+
+.PHONY: syscall-docs error-docs abi-lock
 syscall-docs: $(BUILD)/config/syscalls.stamp
 	@python3 scripts/gen-syscalls.py --table include/rorthox/syscalls.tbl --out $(BUILD)/config --profiles $(SYSCALL_PROFILES) --docs docs/syscalls.md
 
-abi-lock:
-	@python3 scripts/abi_lock.py --table include/rorthox/syscalls.tbl --lock include/rorthox/abi.lock --update-lock
+# status.h and docs/errors.md are tracked: only this target writes them.
+error-docs: $(BUILD)/config/errors.stamp
+	@python3 scripts/gen-errors.py --table include/rorthox/errors.tbl --out $(BUILD)/config --status include/rorthox/status.h --docs docs/errors.md
 
-$(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/syscalls.stamp
+abi-lock:
+	@python3 scripts/abi_lock.py --table include/rorthox/syscalls.tbl --errors include/rorthox/errors.tbl --lock include/rorthox/abi.lock --update-lock
+
+$(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/syscalls.stamp $(BUILD)/config/errors.stamp
 	@mkdir -p $(BUILD)/config
 	@printf '%s\n' \
 		'#ifndef RORTHOX_BUILD_CONFIG_H' \
@@ -416,7 +425,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
+	@printf '%s\n' 'Targets: all iso test smoke clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:

@@ -7,6 +7,7 @@
 #include "include/kernel/fpu.h"
 #include "include/kernel/serial.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/errname.h"
 #include "include/kernel/protocol.h"
 #include "include/kernel/init.h"
 #include "boot/args.h"
@@ -79,6 +80,7 @@ void kernel_main()
     int res = process_load_switch("0:/shell.elf", &process);
     if (res != RORTHOX_ALL_OK)
     {
+        klog_err("kernel", "shell.elf: %s (%d, %s)", errname(res), res, errmsg(res)); // the panic report's log tail says why
         panic("Failed to load shell.elf\n");
     }
 
