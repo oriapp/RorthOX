@@ -62,7 +62,7 @@ negative() { [ -n "$1" ] && [ "$1" -lt 0 ]; }
 debug_symbols() {
     local names
     names=$(awk 'FNR == NR { if ($2 == ":=" && $3 == "n") off[$1] = 1; next }
-        $1 ~ /^[0-9]+$/ && ("CONFIG_" $3) in off { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $4; sep="|" }' \
+        $1 ~ /^[0-9]+$/ && ("CONFIG_" $3) in off { printf "%s(sys_%s|syscall_entry_%s|%s)", sep, $2, $2, $5; sep="|" }' \
         "$RELEASE/build/config/auto.conf" include/rorthox/syscalls.tbl)
     i686-elf-nm "$@" | awk '{ print $NF }' | grep -E "^($names)$" || true
 }

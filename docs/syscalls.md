@@ -19,39 +19,40 @@ A scalar argument may have `_In_range_(lo, hi)` (SAL): the values the call accep
 A length or a string limit is an upper bound on what the kernel touches, and a handler may clamp it: `klog_read` reads and writes at most 256 bytes of `buf`, whatever `len` says. `process_load_start` reads up to 107 bytes of `filename` before it refuses a name longer than 104 characters, and looks for a name without `/` or `:` that is longer than 100 characters only in `0:/` (with `0:/bin/` it no longer fits the 108-byte path).
 `include/rorthox/abi.lock` locks the number, name, result and argument types of each call, not its annotations or profile: a new limit or range on a published call passes the lock check, so narrowing one is a change in behaviour that only review catches.
 The annotations describe each call for the tools that read the table; the build also writes them to `rorthox-syscall-types.h`. The handlers stay the authority: each checks its arguments itself, and the string limits are checked against the handlers' buffers at compile time.
+A category groups calls for the per-program promise mask. `-` is reserved for exit and pledge: those calls always remain available. Category bit numbers are locked in `include/rorthox/abi.lock`; changing a call's category is a behaviour change and requires review.
 
-| Number | Name | Profile | User function | Signature |
-| ---: | --- | --- | --- | --- |
-| 0 | `sum` | `all` | `-` | `int (int a, int b)` |
-| 1 | `print` | `all` | `print` | `void (_In_reads_or_z_(1023) const char *message)` |
-| 2 | `getkey` | `all` | `rorthox_getkey` | `int (void)` |
-| 3 | `putchar` | `all` | `rorthox_putchar` | `void (char c)` |
-| 4 | `malloc` | `all` | `rorthox_malloc` | `void * (size_t size)` |
-| 5 | `free` | `all` | `rorthox_free` | `void * (_Addr_ void *ptr)` |
-| 6 | `process_load_start` | `all` | `rorthox_process_load_start` | `void (_In_z_(105) const char *filename)` |
-| 7 | `invoke_system_command` | `all` | `rorthox_system` | `int (_In_ struct command_argument *arguments)` |
-| 8 | `get_program_arguments` | `all` | `rorthox_process_get_arguments` | `void (_Out_ struct process_arguments *arguments)` |
-| 9 | `exit` | `all` | `rorthox_exit` | `void (int status)` |
-| 10 | `printc` | `all` | `printc` | `void (_In_reads_or_z_(1023) const char *str, _In_range_(0, 15) size_t color)` |
-| 11 | `terminal_move_cursor` | `all` | `rorthox_terminal_move_cursor` | `int (int delta)` |
-| 12 | `sleep` | `all` | `sleep` | `int (_In_range_(0, INT32_MAX) int milliseconds)` |
-| 13 | `file_open` | `all` | `rorthox_open` | `int (_In_z_(108) const char *path, _In_range_(0, 2) int mode)` |
-| 14 | `file_read` | `all` | `rorthox_read` | `int (int fd, _Out_writes_bytes_(count) void *buffer, _In_range_(0, INT32_MAX) unsigned int count)` |
-| 15 | `file_write` | `all` | `rorthox_write` | `int (int fd, _In_reads_bytes_(count) const void *buffer, _In_range_(0, INT32_MAX) unsigned int count)` |
-| 16 | `file_seek` | `all` | `rorthox_seek` | `int (int fd, int offset, _In_range_(0, 2) int whence)` |
-| 17 | `file_stat` | `all` | `rorthox_stat` | `int (int fd, _Out_ struct rorthox_file_stat *out)` |
-| 18 | `file_close` | `all` | `rorthox_close` | `int (int fd)` |
-| 19 | `get_ticks` | `all` | `rorthox_get_ticks` | `uint32_t (void)` |
-| 20 | `unlink` | `all` | `rorthox_unlink` | `int (_In_z_(260) const char *path)` |
-| 21 | `rename` | `all` | `rorthox_rename` | `int (_In_z_(260) const char *oldpath, _In_z_(260) const char *newpath)` |
-| 22 | `mkdir` | `all` | `rorthox_mkdir` | `int (_In_z_(260) const char *path)` |
-| 23 | `rmdir` | `all` | `rorthox_rmdir` | `int (_In_z_(260) const char *path)` |
-| 24 | `readdir` | `all` | `rorthox_readdir` | `int (_In_z_(260) const char *path, uint32_t cursor, _Out_ struct rorthox_dirent *out)` |
-| 25 | `open_long` | `all` | `rorthox_open_long` | `int (_In_z_(260) const char *path, _In_range_(0, 2) int mode)` |
-| 26 | `debug_write` | `TEST_HOOKS` | `rorthox_debug_write` | `int (_In_z_(256) const char *line)` |
-| 27 | `debug_exit` | `TEST_HOOKS` | `rorthox_debug_exit` | `int (_In_range_(0, 127) int code)` |
-| 28 | `klog_read` | `all` | `rorthox_klog_read` | `int (_Inout_ uint32_t *cursor, _Out_writes_z_(len) char *buf, _In_range_(2, UINT32_MAX) unsigned int len)` |
-| 29 | `trace` | `SYSCALL_TRACE` | `rorthox_trace` | `int (_In_z_(32) const char *program)` |
+| Number | Name | Profile | Category | User function | Signature |
+| ---: | --- | --- | --- | --- | --- |
+| 0 | `sum` | `all` | `stdio` | `-` | `int (int a, int b)` |
+| 1 | `print` | `all` | `stdio` | `print` | `void (_In_reads_or_z_(1023) const char *message)` |
+| 2 | `getkey` | `all` | `stdio` | `rorthox_getkey` | `int (void)` |
+| 3 | `putchar` | `all` | `stdio` | `rorthox_putchar` | `void (char c)` |
+| 4 | `malloc` | `all` | `stdio` | `rorthox_malloc` | `void * (size_t size)` |
+| 5 | `free` | `all` | `stdio` | `rorthox_free` | `void * (_Addr_ void *ptr)` |
+| 6 | `process_load_start` | `all` | `proc` | `rorthox_process_load_start` | `void (_In_z_(105) const char *filename)` |
+| 7 | `invoke_system_command` | `all` | `proc` | `rorthox_system` | `int (_In_ struct command_argument *arguments)` |
+| 8 | `get_program_arguments` | `all` | `stdio` | `rorthox_process_get_arguments` | `void (_Out_ struct process_arguments *arguments)` |
+| 9 | `exit` | `all` | `-` | `rorthox_exit` | `void (int status)` |
+| 10 | `printc` | `all` | `stdio` | `printc` | `void (_In_reads_or_z_(1023) const char *str, _In_range_(0, 15) size_t color)` |
+| 11 | `terminal_move_cursor` | `all` | `tty` | `rorthox_terminal_move_cursor` | `int (int delta)` |
+| 12 | `sleep` | `all` | `stdio` | `sleep` | `int (_In_range_(0, INT32_MAX) int milliseconds)` |
+| 13 | `file_open` | `all` | `rpath` | `rorthox_open` | `int (_In_z_(108) const char *path, _In_range_(0, 2) int mode)` |
+| 14 | `file_read` | `all` | `stdio` | `rorthox_read` | `int (int fd, _Out_writes_bytes_(count) void *buffer, _In_range_(0, INT32_MAX) unsigned int count)` |
+| 15 | `file_write` | `all` | `stdio` | `rorthox_write` | `int (int fd, _In_reads_bytes_(count) const void *buffer, _In_range_(0, INT32_MAX) unsigned int count)` |
+| 16 | `file_seek` | `all` | `stdio` | `rorthox_seek` | `int (int fd, int offset, _In_range_(0, 2) int whence)` |
+| 17 | `file_stat` | `all` | `stdio` | `rorthox_stat` | `int (int fd, _Out_ struct rorthox_file_stat *out)` |
+| 18 | `file_close` | `all` | `stdio` | `rorthox_close` | `int (int fd)` |
+| 19 | `get_ticks` | `all` | `stdio` | `rorthox_get_ticks` | `uint32_t (void)` |
+| 20 | `unlink` | `all` | `cpath` | `rorthox_unlink` | `int (_In_z_(260) const char *path)` |
+| 21 | `rename` | `all` | `cpath` | `rorthox_rename` | `int (_In_z_(260) const char *oldpath, _In_z_(260) const char *newpath)` |
+| 22 | `mkdir` | `all` | `cpath` | `rorthox_mkdir` | `int (_In_z_(260) const char *path)` |
+| 23 | `rmdir` | `all` | `cpath` | `rorthox_rmdir` | `int (_In_z_(260) const char *path)` |
+| 24 | `readdir` | `all` | `rpath` | `rorthox_readdir` | `int (_In_z_(260) const char *path, uint32_t cursor, _Out_ struct rorthox_dirent *out)` |
+| 25 | `open_long` | `all` | `rpath` | `rorthox_open_long` | `int (_In_z_(260) const char *path, _In_range_(0, 2) int mode)` |
+| 26 | `debug_write` | `TEST_HOOKS` | `debug` | `rorthox_debug_write` | `int (_In_z_(256) const char *line)` |
+| 27 | `debug_exit` | `TEST_HOOKS` | `debug` | `rorthox_debug_exit` | `int (_In_range_(0, 127) int code)` |
+| 28 | `klog_read` | `all` | `klog` | `rorthox_klog_read` | `int (_Inout_ uint32_t *cursor, _Out_writes_z_(len) char *buf, _In_range_(2, UINT32_MAX) unsigned int len)` |
+| 29 | `trace` | `SYSCALL_TRACE` | `debug` | `rorthox_trace` | `int (_In_z_(32) const char *program)` |
 
 ## Details
 

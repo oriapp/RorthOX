@@ -74,6 +74,12 @@ table_refused() { local name="$1"; shift; edit "$@" && accepted "$OUT/table.tbl"
 table_accepted() { edit "$@" && accepted "$OUT/table.tbl" "$LOCK"; }
 
 check_that 'the committed lock matches the table' accepted "$TABLE" "$LOCK"
+check_categories_locked() {
+    sed 's/^category 3 cpath$/category 3 renamed/' "$LOCK" > "$OUT/abi.lock"
+    ! cmp -s "$LOCK" "$OUT/abi.lock" && refused "$TABLE" "$OUT/abi.lock" category
+}
+check_that 'changing a locked category name is refused' check_categories_locked
+
 check_that 'swapping two numbers is refused, naming a row' table_refused file_read 14 '14 ' '15 ' 15 '15 ' '14 '
 check_that 'retyping an argument is refused' table_refused file_seek 16 '@type:2:int' 'unsigned int'
 check_that 'changing a result type is refused' table_refused sleep 12 'int (' 'uint32_t ('
@@ -98,7 +104,7 @@ lock_refused() {
 check_that 'a hand-edited lock row is refused' lock_refused
 
 # An appended row, through the real Makefile in a copy of the build tree.
-APPENDED="$next_number  future_call  all  rorthox_future_call  int (int x, _In_z_(16) const char __user *s)"
+APPENDED="$next_number  future_call  all  stdio  rorthox_future_call  int (int x, _In_z_(16) const char __user *s)"
 make_in_copy() { make -s -C "$OUT/copy" "$@" > "$OUT/make.log" 2>&1; }
 fresh_copy() {
     rm -rf "$OUT/copy"

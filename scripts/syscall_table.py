@@ -6,7 +6,10 @@ SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char', 'int64
 RESULT = {'void', 'int', 'uint32_t', 'void *'}
 POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
 SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
-ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
+ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
+# Promise bits are an ABI; abi.lock checks these bit numbers and names.
+CATEGORIES = ('stdio', 'rpath', 'wpath', 'cpath', 'proc', 'tty', 'klog', 'debug')
+ALWAYS_ALLOWED = {(9, 'exit'), (30, 'pledge')}
 # A profile is all, none or the name of a Kconfig bool option (without CONFIG_).
 OPTION = re.compile(r'[A-Z][A-Z0-9_]*')
 # The most argument words a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
@@ -233,8 +236,8 @@ def parse(table, options=None, arch='i686'):
         description_allowed = False
         match = ROW.fullmatch(text)
         if not match:
-            fail(line, 'expected number name profile function signature')
-        nr, name, profile, function, sig = match.groups()
+            fail(line, 'expected number name profile category function signature')
+        nr, name, profile, category, function, sig = match.groups()
         if not re.fullmatch(r'0|[1-9][0-9]*', nr):
             fail(line, 'invalid syscall number')
         nr = int(nr)
@@ -253,8 +256,14 @@ def parse(table, options=None, arch='i686'):
         if profile not in ('all', 'none') and (not OPTION.fullmatch(profile)
                                                or options is not None and profile not in options):
             fail(line, f'unknown profile {profile}')
+        if category == '-' and (nr, name) not in ALWAYS_ALLOWED:
+            fail(line, f'category - is reserved for exit (9) and pledge (30): {nr} {name}')
+        if category != '-' and category not in CATEGORIES:
+            fail(line, f'unknown category {category} for {nr} {name}')
+        if (nr, name) in ALWAYS_ALLOWED and category != '-':
+            fail(line, f'{nr} {name} must use category -')
         result, params, facts = signature(sig, line, arch)
-        rows.append(dict(nr=nr, name=name, line=line, profile=profile, function=function,
+        rows.append(dict(nr=nr, name=name, line=line, profile=profile, category=category, function=function,
                          result=result, params=params, types=facts, description='',
                          nwords=sum(fact['bytes'] for fact in facts) // WORD_BYTES[arch]))
         description_allowed = True

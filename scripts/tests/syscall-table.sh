@@ -96,7 +96,7 @@ import pathlib, sys
 root = pathlib.Path(sys.argv[1])
 table = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else 'include/rorthox/syscalls.tbl').read_text().splitlines()
 expected = {(fields[1].upper(), fields[0]) for row in table if row and row[0].isdigit()
-            if len(fields := row.split()) >= 5}
+            if len(fields := row.split()) >= 6}
 # Existing numbers are an ABI. New rows may only append after this frozen prefix.
 frozen = '''
 0 sum
@@ -150,10 +150,10 @@ check_that 'renumbering an existing syscall fails the ABI oracle' bash -c 'pytho
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
 # The next number after the last row of the table.
 next_number=$(awk '$1 ~ /^[0-9]+$/ { n = $1 } END { print n + 1 }' include/rorthox/syscalls.tbl)
-printf '%s  future_call  none - int (void)\n    appended entry\n' "$next_number" >> "$OUT/table.tbl"
+printf '%s  future_call  none stdio - int (void)\n    appended entry\n' "$next_number" >> "$OUT/table.tbl"
 check_that 'a new row after the frozen ABI is permitted' bash -c 'python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" && python3 "$1/oracle.py" "$1/headers" "$1/table.tbl"' _ "$OUT"
 # Retired numbers remain in the ABI, but a retired user function must not be callable.
-printf '%s  retired  none rorthox_retired int (void)\n    retired entry\n' "$next_number" > "$OUT/retired-row"
+printf '%s  retired  none stdio rorthox_retired int (void)\n    retired entry\n' "$next_number" > "$OUT/retired-row"
 cat include/rorthox/syscalls.tbl "$OUT/retired-row" > "$OUT/table.tbl"
 check_that 'a retired row has no user declaration or stub' bash -c '
     python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" --enabled "$OPTIONS" &&
@@ -164,7 +164,7 @@ check_release_stubs() {
     sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/all-stubs.txt"
     python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/table.tbl" --no-lock --out "$OUT/headers" --options "$OPTIONS" || return 1
     sed -n 's/^global \([^:]*\):function$/\1/p' "$OUT/headers/rorthox-syscalls.asm" | sort > "$OUT/release-stubs.txt"
-    awk '$1 ~ /^[0-9]+$/ && $3 != "all" && $3 != "none" && $4 != "-" { print $4 }' "$OUT/table.tbl" | sort > "$OUT/test-stubs.txt"
+    awk '$1 ~ /^[0-9]+$/ && $3 != "all" && $3 != "none" && $5 != "-" { print $5 }' "$OUT/table.tbl" | sort > "$OUT/test-stubs.txt"
     [ -s "$OUT/all-stubs.txt" ] && [ -s "$OUT/test-stubs.txt" ] &&
         diff -u "$OUT/test-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/release-stubs.txt") &&
         diff -u "$OUT/release-stubs.txt" <(comm -23 "$OUT/all-stubs.txt" "$OUT/test-stubs.txt")
@@ -181,9 +181,9 @@ check_that 'a duplicated table row stops make before writing the header' make_re
 # The probe row belongs to this test, so changes to real rows don't touch it.
 cp include/rorthox/syscalls.tbl "$OUT/probe.tbl"
 probe_nr=$(awk '/^[0-9]/ { n = $1 } END { print n + 1 }' "$OUT/probe.tbl")
-printf '%s  probe_call  all - int (int fd, _Out_writes_bytes_(count) void __user *buffer, unsigned int count)\n    test row\n' \
+printf '%s  probe_call  all stdio - int (int fd, _Out_writes_bytes_(count) void __user *buffer, unsigned int count)\n    test row\n' \
     "$probe_nr" >> "$OUT/probe.tbl"
-printf '%s  probe_six  all - int (int a, int b, unsigned int c, uint32_t d, size_t e, _Addr_ void __user *f)\n    test row\n' \
+printf '%s  probe_six  all stdio - int (int a, int b, unsigned int c, uint32_t d, size_t e, _Addr_ void __user *f)\n    test row\n' \
     "$((probe_nr + 1))" >> "$OUT/probe.tbl"
 python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/probe.tbl" --no-lock --out "$OUT/kernel" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/kernel.log" 2>&1
 handler_compiles() {
@@ -208,7 +208,7 @@ stubs_assemble() {
     for ((n = 0; n <= 6; n++)); do
         args=
         for ((i = 0; i < n; i++)); do args="${args:+$args, }int a$i"; done
-        printf '%s  stub%s  all user_stub%s int (%s)\n' "$n" "$n" "$n" "${args:-void}" >> "$OUT/stubs.tbl"
+        printf '%s  stub%s  all stdio user_stub%s int (%s)\n' "$n" "$n" "$n" "${args:-void}" >> "$OUT/stubs.tbl"
     done
     python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/stubs.tbl" --no-lock --out "$OUT/stubs" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/stubs.log" 2>&1 &&
         nasm -f elf32 -I "$OUT/stubs/" -I build/config/ "$OUT/stubs/rorthox-syscalls.asm" -o "$OUT/stubs/stubs.o" \
@@ -220,7 +220,7 @@ check_that 'user stubs of 0 to 6 arguments assemble' stubs_assemble
 check_user_symbols() {
     i686-elf-nm -P -g --defined-only programs/stdlib/stdlib.elf > "$OUT/symbols"
     i686-elf-readelf -Ws programs/stdlib/stdlib.elf > "$OUT/symbol-types"
-    awk '$1 ~ /^[0-9]+$/ && $3 != "none" && $4 != "-" { print $4 }' "${1:-include/rorthox/syscalls.tbl}" > "$OUT/user-functions"
+    awk '$1 ~ /^[0-9]+$/ && $3 != "none" && $5 != "-" { print $5 }' "${1:-include/rorthox/syscalls.tbl}" > "$OUT/user-functions"
     [ -s "$OUT/user-functions" ] || return 1
     while IFS= read -r function; do
         awk -v name="$function" '$1 == name && $2 ~ /^[TR]$/ { found=1 } END { exit !found }' \
@@ -235,7 +235,7 @@ check_docs() {
         cmp -s docs/syscalls.md "$OUT/expected.md"
 }
 check_that 'user library exports a function for each table user entry' check_user_symbols
-printf '0 sum all - int (void)\n' > "$OUT/no-user-functions.tbl"
+printf '0 sum all stdio - int (void)\n' > "$OUT/no-user-functions.tbl"
 no_user_symbols() { ! check_user_symbols "$OUT/no-user-functions.tbl"; }
 check_that 'symbol check refuses a table without user functions' no_user_symbols
 check_that 'committed syscall reference matches the table' check_docs
@@ -245,7 +245,7 @@ check_that 'committed syscall reference matches the table' check_docs
 # ones at that row's line. The first two rows are good ones: every annotation in use, accepted.
 probe_row() {   # <signature> [<profile>]: the real table and a row probe_ann of that signature at the end
     cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
-    printf '%s  probe_ann  %s - int (%s)\n    test row\n' "$next_number" "${2:-all}" "$1" >> "$OUT/table.tbl"
+    printf '%s  probe_ann  %s stdio - int (%s)\n    test row\n' "$next_number" "${2:-all}" "$1" >> "$OUT/table.tbl"
 }
 probe_accepted() { probe_row "$@" && run_gen; }
 probe_refused() {   # exit status 1, the message names the line of the probe row, and no header is written
@@ -278,6 +278,71 @@ check_that 'a cut string whose buffer is above one page is refused' probe_refuse
 check_that 'a char pointer as one object is refused' probe_refused '_In_ const char __user *s'
 # A profile is all, none or an option --options lists (below): an option name that isn't one is refused.
 check_that 'a profile naming a listed option is accepted' probe_accepted 'int x' TEST_HOOKS
+# Category - must not become an escape from a promised syscall set.
+probe_category() {
+    cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
+    printf '%s  future_call  all  %s  -  int (void)\n    category probe\n' "$next_number" "$1" >> "$OUT/table.tbl"
+}
+category_refused() {
+    local rc=0
+    probe_category "$1"
+    rm -rf "$OUT/headers"
+    run_gen || rc=$?
+    [ "$rc" -eq 1 ] && grep -q "category $1" "$OUT/gen.log" && [ ! -e "$OUT/headers" ]
+}
+check_that 'a new row cannot use the always-allowed category' category_refused -
+pledge_category() {
+    cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
+    printf '%s  pledge  all  -  rorthox_pledge  int (uint32_t promises)\n    next syscall\n' \
+        "$next_number" >> "$OUT/table.tbl"
+    run_gen
+}
+check_that 'syscall 30 pledge may use the always-allowed category' pledge_category
+check_that 'an unknown category is refused' category_refused unknown
+check_that 'exit must remain always allowed' bash -c '
+    sed "/^9 /s/ - / stdio /" include/rorthox/syscalls.tbl > "$1/table.tbl"
+    ! python3 scripts/gen-syscalls.py --arch i686 --table "$1/table.tbl" --no-lock --out "$1/headers" --options "$OPTIONS" 2> "$1/category.log" &&
+    grep -q "exit must use category -" "$1/category.log"' _ "$OUT"
+cat > "$OUT/categories.c" <<'C'
+#include <stddef.h>
+#include <stdint.h>
+#include "rorthox-syscalls.h"
+struct user_ptr { uint32_t addr; };
+#define SYSCALL_CATEGORIES_DEFINE
+#include "rorthox-syscall-kernel.h"
+int main(void)
+{
+    if (RORTHOX_PLEDGE_STDIO != 1u || RORTHOX_PLEDGE_RPATH != 2u ||
+        RORTHOX_PLEDGE_WPATH != 4u || RORTHOX_PLEDGE_CPATH != 8u ||
+        RORTHOX_PLEDGE_PROC != 16u || RORTHOX_PLEDGE_TTY != 32u ||
+        RORTHOX_PLEDGE_KLOG != 64u || RORTHOX_PLEDGE_DEBUG != 128u ||
+        syscall_categories[SYSCALL_EXIT] != 0 ||
+        syscall_categories[SYSCALL_SUM] != RORTHOX_PLEDGE_STDIO ||
+        syscall_categories[SYSCALL_FILE_OPEN] != RORTHOX_PLEDGE_RPATH ||
+        syscall_categories[SYSCALL_PROCESS_LOAD_START] != RORTHOX_PLEDGE_PROC ||
+        syscall_categories[SYSCALL_UNLINK] != RORTHOX_PLEDGE_CPATH ||
+        syscall_categories[SYSCALL_TERMINAL_MOVE_CURSOR] != RORTHOX_PLEDGE_TTY ||
+        syscall_categories[SYSCALL_KLOG_READ] != RORTHOX_PLEDGE_KLOG)
+        return 1;
+#ifdef HOOK_ON
+    return syscall_categories[SYSCALL_TRACE] != RORTHOX_PLEDGE_DEBUG;
+#else
+    return syscall_categories[SYSCALL_TRACE] != 0;
+#endif
+}
+C
+check_categories() { # <hook on|off>
+    local enabled=() define=()
+    if [ "$1" = on ]; then enabled=(--enabled "$OPTIONS"); define=(-DHOOK_ON); fi
+    python3 scripts/gen-syscalls.py --arch i686 --table include/rorthox/syscalls.tbl --no-lock \
+        --out "$OUT/categories" --options "$OPTIONS" "${enabled[@]}" > "$OUT/categories.log" 2>&1 &&
+        "$HOST_CC" -std=gnu99 -Wall -Werror "${define[@]}" -I "$OUT/categories" "$OUT/categories.c" \
+            -o "$OUT/categories-test" >> "$OUT/categories.log" 2>&1 &&
+        "$OUT/categories-test" >> "$OUT/categories.log" 2>&1
+}
+check_that 'category bits and enabled syscall slots agree with the table' check_categories on
+check_that 'an omitted profile has no category slot' check_categories off
+
 check_that 'a profile naming an option that --options lacks is refused' probe_refused 'int x' NO_SUCH_OPTION
 
 # --options lists the options a profile may name, --enabled the ones this build has on.
@@ -291,15 +356,15 @@ check_that 'an enabled option that is not in --options is refused' options_refus
 # The facts the generator writes, read back from the headers it makes: the string limits for the kernel
 # and rorthox-syscall-types.h. A row with the profile TEST_HOOKS has a slot only when that option is on.
 cp include/rorthox/syscalls.tbl "$OUT/table.tbl"
-printf '%s  probe_str  all - int (_In_z_(24) const char __user *s, _In_reads_or_z_(9) const char __user *t)\n    test row\n' \
+printf '%s  probe_str  all stdio - int (_In_z_(24) const char __user *s, _In_reads_or_z_(9) const char __user *t)\n    test row\n' \
     "$next_number" >> "$OUT/table.tbl"
-printf '%s  probe_buf  all - int (_In_reads_bytes_(n) const void __user *a, _Out_writes_z_(n) char __user *b, unsigned int n)\n    test row\n' \
+printf '%s  probe_buf  all stdio - int (_In_reads_bytes_(n) const void __user *a, _Out_writes_z_(n) char __user *b, unsigned int n)\n    test row\n' \
     "$((next_number + 1))" >> "$OUT/table.tbl"
-printf '%s  probe_obj  all - int (_In_ struct x __user *a, _Out_ struct y __user *b, _Inout_ struct z __user *c, _Addr_ void __user *d)\n    test row\n' \
+printf '%s  probe_obj  all stdio - int (_In_ struct x __user *a, _Out_ struct y __user *b, _Inout_ struct z __user *c, _Addr_ void __user *d)\n    test row\n' \
     "$((next_number + 2))" >> "$OUT/table.tbl"
-printf '%s  probe_rng  all - int (_In_range_(-5, 7) int v, _In_range_(0x10, UINT32_MAX) unsigned int w, _In_range_(-9223372036854775808, 0) int64_t o)\n    test row\n' \
+printf '%s  probe_rng  all stdio - int (_In_range_(-5, 7) int v, _In_range_(0x10, UINT32_MAX) unsigned int w, _In_range_(-9223372036854775808, 0) int64_t o)\n    test row\n' \
     "$((next_number + 3))" >> "$OUT/table.tbl"
-printf '%s  probe_hook  TEST_HOOKS - int (int x)\n    test row\n' "$((next_number + 4))" >> "$OUT/table.tbl"
+printf '%s  probe_hook  TEST_HOOKS stdio - int (int x)\n    test row\n' "$((next_number + 4))" >> "$OUT/table.tbl"
 cat > "$OUT/facts.c" <<'C'
 #define SYSCALL_TYPES_TABLE
 #include <stdio.h>
@@ -395,8 +460,8 @@ done
 # 64-bit arguments (int64_t, uint64_t) take two words on i686, low then high, and a call has at most
 # six words. The fixture rows seek64 and span64 belong to this test.
 cp include/rorthox/syscalls.tbl "$OUT/wide.tbl"
-printf '%s  seek64  all rorthox_seek64 int (int64_t off, int fd)\n    test row\n' "$next_number" >> "$OUT/wide.tbl"
-printf '%s  span64  all rorthox_span64 int (int fd, uint64_t from, uint64_t to)\n    test row\n' \
+printf '%s  seek64  all stdio rorthox_seek64 int (int64_t off, int fd)\n    test row\n' "$next_number" >> "$OUT/wide.tbl"
+printf '%s  span64  all stdio rorthox_span64 int (int fd, uint64_t from, uint64_t to)\n    test row\n' \
     "$((next_number + 1))" >> "$OUT/wide.tbl"
 rm -rf "$OUT/wide"
 python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/wide.tbl" --no-lock --out "$OUT/wide" --options "$OPTIONS" \

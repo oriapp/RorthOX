@@ -6,7 +6,7 @@ import sys
 
 import abi_lock
 # abi_lock.py reads the table through this module's parse.
-from syscall_table import MAX_ARGS, OPTION, WORD_BYTES, parse
+from syscall_table import CATEGORIES, MAX_ARGS, OPTION, WORD_BYTES, parse
 
 
 def arg_word(row, index, word_bytes):
@@ -76,9 +76,20 @@ def kernel_header(rows, profiles, arch):
     lines.append('')
     lines += [f"#define SYSCALL_STRMAX_{row['name']}_{fact['name']} {fact['max']}"
               for row in rows for fact in row['types'] if fact['kind'] == 'string']
+    lines.append('')
+    lines += [f'#define RORTHOX_PLEDGE_{name.upper()} (1u << {bit})'
+              for bit, name in enumerate(CATEGORIES)]
     lines += [
-        '',
         'extern const char *const syscall_names[SYSCALL_COUNT];',
+        'extern const uint32_t syscall_categories[SYSCALL_COUNT];',
+        '#ifdef SYSCALL_CATEGORIES_DEFINE',
+        'const uint32_t syscall_categories[SYSCALL_COUNT] = {',
+    ]
+    lines += [f"    [{row['nr']}] = {('0' if row['category'] == '-' else 'RORTHOX_PLEDGE_' + row['category'].upper())},"
+              for row in rows if row['profile'] in profiles]
+    lines += [
+        '};',
+        '#endif',
         '',
         '#endif',
     ]
@@ -182,6 +193,9 @@ def user_header(rows, profiles):
     lines = ['// Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
              '#ifndef RORTHOX_SYSCALL_USER_H', '#define RORTHOX_SYSCALL_USER_H',
              '#include <stddef.h>', '#include <stdint.h>', '']
+    lines += [f'#define RORTHOX_PLEDGE_{name.upper()} (1u << {bit})'
+              for bit, name in enumerate(CATEGORIES)]
+    lines.append('')
     lines += [f'struct {name};' for name in structs]
     lines.append('')
     for row in rows:
@@ -241,15 +255,16 @@ def docs(rows):
              'A scalar argument may have `_In_range_(lo, hi)` (SAL): the values the call accepts, both ends included; it refuses any other.',
              'A length or a string limit is an upper bound on what the kernel touches, and a handler may clamp it: `klog_read` reads and writes at most 256 bytes of `buf`, whatever `len` says. `process_load_start` reads up to 107 bytes of `filename` before it refuses a name longer than 104 characters, and looks for a name without `/` or `:` that is longer than 100 characters only in `0:/` (with `0:/bin/` it no longer fits the 108-byte path).',
              '`include/rorthox/abi.lock` locks the number, name, result and argument types of each call, not its annotations or profile: a new limit or range on a published call passes the lock check, so narrowing one is a change in behaviour that only review catches.',
-             'The annotations describe each call for the tools that read the table; the build also writes them to `rorthox-syscall-types.h`. The handlers stay the authority: each checks its arguments itself, and the string limits are checked against the handlers\' buffers at compile time.', '',
-             '| Number | Name | Profile | User function | Signature |',
-             '| ---: | --- | --- | --- | --- |']
+             'The annotations describe each call for the tools that read the table; the build also writes them to `rorthox-syscall-types.h`. The handlers stay the authority: each checks its arguments itself, and the string limits are checked against the handlers\' buffers at compile time.',
+             'A category groups calls for the per-program promise mask. `-` is reserved for exit and pledge: those calls always remain available. Category bit numbers are locked in `include/rorthox/abi.lock`; changing a call\'s category is a behaviour change and requires review.', '',
+             '| Number | Name | Profile | Category | User function | Signature |',
+             '| ---: | --- | --- | --- | --- | --- |']
     for row in rows:
         args = ', '.join((fact['annotation'] + ' ' if fact['annotation'] else '') +
                          (f"{kind.replace('__user ', '')}{name}" if kind.endswith('*') else f'{kind} {name}')
                          for (kind, name), fact in zip(row['params'], row['types'])) or 'void'
         sig = f"{row['result']} ({args})"
-        lines.append(f"| {row['nr']} | `{row['name']}` | `{row['profile']}` | "
+        lines.append(f"| {row['nr']} | `{row['name']}` | `{row['profile']}` | `{row['category']}` | "
                      f"`{row['function']}` | `{sig}` |")
     lines += ['', '## Details', '']
     for row in rows:

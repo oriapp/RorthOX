@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the syscall and error-number ABI against its append-only lock file."""
+"""Check syscall, error and category ABI rows against the append-only lock."""
 import argparse
 import importlib.util
 import pathlib
@@ -11,9 +11,10 @@ import sys
 LOCK_ROW = re.compile(r'syscall (0|[1-9][0-9]*) ([a-z][a-z0-9_]*) (.+?) \((.*)\)\Z')
 # An error number is locked to its name; the message may change.
 ERROR_ROW = re.compile(r'error ([1-9][0-9]*) (E[A-Z0-9]+)\Z')
+CATEGORY_ROW = re.compile(r'category (0|[1-9][0-9]*) ([a-z][a-z0-9_]*)\Z')
 HEADER = '# Syscall ABI: append new rows only with make abi-lock.\n'
-# The first number of each kind of row: syscalls count from 0, errors from 1 (0 is success).
-FIRST = {'syscall': 0, 'error': 1}
+# Syscalls and categories count from 0; errors count from 1 (0 is success).
+FIRST = {'syscall': 0, 'error': 1, 'category': 0}
 
 
 def row_text(row):
@@ -32,7 +33,7 @@ def read_lock(path):
         raise ValueError(f'{path}: missing ABI lock header')
     locked = {kind: [] for kind in FIRST}
     for number, line in enumerate(text.splitlines()[1:], 2):
-        for kind, pattern in (('syscall', LOCK_ROW), ('error', ERROR_ROW)):
+        for kind, pattern in (('syscall', LOCK_ROW), ('error', ERROR_ROW), ('category', CATEGORY_ROW)):
             match = pattern.fullmatch(line)
             if match:
                 break
@@ -72,8 +73,17 @@ def check_lock(path, groups, update=False):
         tmp.replace(path)
 
 
+def category_rows():
+    from syscall_table import CATEGORIES
+    return [dict(nr=bit, name=name) for bit, name in enumerate(CATEGORIES)]
+
+
+def category_text(row):
+    return f"category {row['nr']} {row['name']}"
+
+
 def check(rows, path, update=False):
-    check_lock(path, [('syscall', rows, row_text)], update)
+    check_lock(path, [('syscall', rows, row_text), ('category', category_rows(), category_text)], update)
 
 
 def check_errors(rows, path, update=False):
@@ -98,6 +108,7 @@ def main():
         groups = [('syscall', load('gen_syscalls', 'gen-syscalls.py').parse(args.table), row_text)]
         if args.errors:
             groups.append(('error', load('gen_errors', 'gen-errors.py').parse(args.errors), error_text))
+        groups.append(('category', category_rows(), category_text))
         check_lock(args.lock, groups, args.update_lock)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)

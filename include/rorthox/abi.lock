@@ -44,3 +44,11 @@ error 13 EMFILE
 error 14 EFBIG
 error 15 ENOSYS
 syscall 29 trace int (const char __user *)
+category 0 stdio
+category 1 rpath
+category 2 wpath
+category 3 cpath
+category 4 proc
+category 5 tty
+category 6 klog
+category 7 debug
