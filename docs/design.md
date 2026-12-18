@@ -128,7 +128,7 @@ written for a task that isn't the one that entered. A waiting task's result goes
 saved registers through `arch_task_set_return()` before it can run again (0 for a sleep, the
 key for a key wait). The rule is written in
 `kernel/isr80h/syscall.h` with the handler context: a handler runs with interrupts off, on
-the kernel page directory and the TSS stack, and never blocks. Linux does the same: the
+the kernel page directory and the calling task's kernel stack, and never blocks. Linux does the same: the
 return value goes into `pt_regs->ax`.
 
 ## Errors in pointers

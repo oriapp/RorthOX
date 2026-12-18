@@ -42,6 +42,7 @@
 #include "include/kernel/err.h"
 #include "task/task.h"
 #include "task/process.h"
+#include "task/tss.h"
 
 extern struct task *current_task;
 extern struct task *task_head;
@@ -78,6 +79,15 @@ void user_registers() {}
 void fpu_task_init(void *area) {}
 void fpu_save(void *area) {}
 void fpu_restore(void *area) {}
+// The kernel stack slots and the TSS exist only in the kernel: task_switch writes this copy's
+// esp0, and the canary band (kstack.c) is not modelled.
+struct tss tss;
+void task_kernel_stack_init(const struct task *task)
+{
+}
+void task_kernel_stack_check(const struct task *task)
+{
+}
 void task_return(struct registers *regs)
 {
     if (!dispatch_armed)

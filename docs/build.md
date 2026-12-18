@@ -91,9 +91,8 @@ Rules for kernel code:
   load before the segment reload would go through them.
 - Never log the guard, and never copy stack memory to a program without filling
   it first: stale stack holds copies of the canary.
-- A syscall that waits inside the kernel would break the protector. Every task
-  enters on the same kernel stack, so the next entry overwrites the waiting
-  frame and its canary.
+- Each task enters the kernel on its own stack, so another task's entry never
+  overwrites a frame a task leaves there, or its canary.
 
 Test and debug builds have syscall 31 (`debug_fault`): kind 1 overwrites a
 canary on purpose (`programs/ssptest`).

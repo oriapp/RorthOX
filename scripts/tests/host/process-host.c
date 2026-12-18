@@ -12,7 +12,7 @@
 #include "memory/paging/paging.h"
 #include "task/task.h"
 #include "task/process.h"
-
+#include "task/tss.h"
 
 #define FD 3
 #define MAX_FILE (3 * 1024 * 1024)
@@ -391,6 +391,15 @@ void user_registers() {}
 void fpu_task_init(void *area) {}
 void fpu_save(void *area) {}
 void fpu_restore(void *area) {}
+// The kernel stack slots and the TSS exist only in the kernel: task_switch writes this copy's
+// esp0, and the canary band (kstack.c) is not modelled.
+struct tss tss;
+void task_kernel_stack_init(const struct task *task)
+{
+}
+void task_kernel_stack_check(const struct task *task)
+{
+}
 
 // Sleeping is not under test with these stand-ins: task_next's idle loop and syscall 12's clock
 // stop the check if they are ever reached.

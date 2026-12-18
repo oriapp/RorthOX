@@ -5,6 +5,7 @@
 #   SYM_TASK_HEAD      task_head, the first task in the task list
 #   SYM_PAUSE          IRQ_ON_AND_PAUSE
 #   SYM_TASK_NEXT      task_next
+#   SYM_TSS            tss, the TSS (esp0 at offset 4 is the top of the running task's kernel stack)
 #   SYM_KERNEL_CHUNK   kernel_chunk (static in kernel.c), the kernel's page directory
 #   SYM_TASK_TAIL, SYM_CURRENT_PROCESS (the keyboard owner), SYM_PROCESSES (static in process.c,
 #   the process slots), SYM_ISR80H_HANDLER
@@ -35,7 +36,7 @@ kernel_link_symbols() {
     local out="$1" elf="$1/kernel.elf" map=build/kernel.map linked=ok
     shift
     SYM_TICKS='' SYM_CURRENT_TASK='' SYM_TASK_HEAD='' SYM_PAUSE='' SYM_KERNEL_CHUNK=''
-    SYM_TASK_TAIL='' SYM_CURRENT_PROCESS='' SYM_PROCESSES='' SYM_ISR80H_HANDLER='' SYM_TASK_NEXT=''
+    SYM_TASK_TAIL='' SYM_CURRENT_PROCESS='' SYM_PROCESSES='' SYM_ISR80H_HANDLER='' SYM_TASK_NEXT='' SYM_TSS=''
     local tool
     for tool in i686-elf-ld i686-elf-nm i686-elf-objcopy i686-elf-gcc; do
         command -v "$tool" > /dev/null ||
@@ -55,6 +56,7 @@ kernel_link_symbols() {
     SYM_PROCESSES=$(sym processes)
     SYM_ISR80H_HANDLER=$(sym isr80h_handler)
     SYM_TASK_NEXT=$(sym task_next)
+    SYM_TSS=$(sym tss)
     echo "  jiffies $SYM_TICKS, current_task $SYM_CURRENT_TASK, task_head $SYM_TASK_HEAD, IRQ_ON_AND_PAUSE $SYM_PAUSE, kernel_chunk $SYM_KERNEL_CHUNK"
 
     # Cross-check with the real link. Map lines "0x<address> <name>" are the global symbols;

@@ -45,8 +45,8 @@ reentry <socket> <map> <results>
 import struct
 import sys
 
-from rsp import (EFLAGS_IF, Results, Rsp, RspError, read_config, read_elf_symbols, read_map, stop_at_key_wait,
-                 syscall_command)
+from rsp import (EFLAGS_IF, Results, Rsp, RspError, kernel_stack_top, read_config, read_elf_symbols, read_map,
+                 stop_at_key_wait, syscall_command)
 
 ERROR_VECTORS = {8, 10, 11, 12, 13, 14, 17, 21, 29, 30}
 CONFIG = None
@@ -139,7 +139,6 @@ CASES = {
 def catch_mode(sock, map_path, result_path, ready_path, case):
     setup(map_path, result_path)
     watched, want_vector, want_error, ring, insn = CASES[case]
-    top = CONFIG["RORTHOX_KERNEL_TSS_STACK_TOP"]
     user_cs = CONFIG["USER_CODE_SEGMENT"]
     kernel_cs = CONFIG["KERNEL_CODE_SELECTOR"]
     try:
@@ -170,6 +169,7 @@ def catch_mode(sock, map_path, result_path, ready_path, case):
         for addr in stubs:
             r.remove_breakpoint(addr)
         task = r.read32(SYMBOLS["current_task"])   # nothing has switched tasks yet
+        top = kernel_stack_top(r, SYMBOLS)         # the faulting task's own kernel stack
 
         esp = r.reg("esp")
         has_error = vector in ERROR_VECTORS

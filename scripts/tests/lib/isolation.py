@@ -29,7 +29,7 @@ import re
 import struct
 import sys
 
-from rsp import Results, Rsp, RspError, read_config, read_elf_symbols, read_map
+from rsp import Results, Rsp, RspError, kernel_stack_top, read_config, read_elf_symbols, read_map
 
 PAGE = 4096
 P, W, U = 1, 2, 4
@@ -188,7 +188,6 @@ class Attack:
 
     def run(self):
         box = int(self.opts["box"], 16)
-        top = self.config["RORTHOX_KERNEL_TSS_STACK_TOP"]
         user_cs = self.config["USER_CODE_SEGMENT"]
         self.r = r = Rsp(self.sock)
         tasks = self.tasks()
@@ -272,7 +271,7 @@ class Attack:
                      "stopped at %s, process_terminate argument %s" % (self.where(eip, stubs), arg))
             self.after_terminate(r, process)
         else:
-            self.fault(r, eip, stubs, target, process, probe_dir, top, user_cs)
+            self.fault(r, eip, stubs, target, process, probe_dir, user_cs)
         if before is not None:
             self.add("owner_unchanged", r.read(page_down(target), PAGE) == before, "the owner's page changed")
         if "done" in self.opts:
@@ -288,7 +287,7 @@ class Attack:
             return "process_terminate (no exception: the access went through)"
         return "%#x" % eip
 
-    def fault(self, r, eip, stubs, target, process, probe_dir, top, user_cs):
+    def fault(self, r, eip, stubs, target, process, probe_dir, user_cs):
         want_error = 0x7 if self.op == "w" else 0x5
         if not self.add("stub_vector", stubs.get(eip) == 14, "stopped at %s, expected int14" % self.where(eip, stubs)):
             if eip == self.symbols["process_terminate"]:
@@ -296,6 +295,7 @@ class Attack:
             return
         r.remove_breakpoint(eip)
         esp = r.reg("esp")
+        top = kernel_stack_top(r, self.symbols)   # the probe's own kernel stack
         frame_bytes = r.read(esp, 24)
         error, f_eip, f_cs, f_flags, f_esp, f_ss = struct.unpack("<6I", frame_bytes)
         cr = r.control_registers()

@@ -459,6 +459,14 @@ def syscall_command(r):
     return r.read32(r.reg("esp") + 4)
 
 
+def kernel_stack_top(r, symbols):
+    """TSS esp0 (offset 4 of `tss`): where the running task's next ring-3 entry puts its CPU frame.
+
+    Each task has its own kernel stack, so a test that looks for the frame of an entry from ring 3
+    asks the TSS at its stop, never a fixed address."""
+    return r.read32(symbols["tss"] + 4)
+
+
 def stop_at_key_wait(r, site, pipe, timeout, number=syscall_command):
     """Stop at <site> in a program's syscall 33 (getkey_wait): number(r) gives the syscall number there.
 

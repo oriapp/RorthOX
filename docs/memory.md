@@ -22,7 +22,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
-| 0x500000-0x5FFFFF | kernel stack for interrupts from ring 3 (TSS `esp0` = 0x600000); the idle loop runs on it too, there is no separate idle stack |
+| 0x500000-0x5FFFFF | kernel stacks for interrupts and syscalls from ring 3: 64 KiB per process id, slot `id` ends at 0x600000 - id x 0x10000 (TSS `esp0` is set to the running task's slot top; 12 slots use 0x540000-0x5FFFFF), each with a 64-byte canary at its bottom. The idle loop runs on the stack of the task that went idle; there is no separate idle stack |
 | 0x01000000-0x073FFFFF | kernel heap (100 MiB), so the machine needs 128 MiB of RAM |
 
 The values shared between C, NASM, the linker scripts and the shell scripts live in one place, `config.mk`: among
@@ -66,7 +66,7 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
   boots still differ (measured); only a recorded run replays with the same canary, and without a TSC
   it stays the constant 0x0AFF0D00; there's no entropy source such as
   RDRAND. It covers kernel C functions with local arrays or address-taken locals only: not an overflow of a
-  stack itself (the kernel entry stack and the boot stack have no guard page), not the heap, not the
+  stack itself (the kernel stacks and the boot stack have no guard page), not the heap, not the
   assembly stubs and not the programs, which build without it.
 - **Resources.** `PROCESS_HEAP_LIMIT_BYTES` limits each process's live `malloc` allocations and copied argv pointer
   array and strings to 8 MiB by default. Each allocation is charged rounded up to 4 KiB, while checked user copies

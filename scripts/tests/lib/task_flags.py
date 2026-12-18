@@ -14,7 +14,7 @@ frame <gdb socket> <kernel.map> <results file>
 entry <gdb socket> <kernel.map> <results file> <flagstest.elf>
     Attached after flagstest got its key: wait until it spins in wait_for_debugger, release it, then
     break at interrupt_handler and isr80h_handler. For every entry from ring 3 whose saved user
-    EFLAGS (top of the TSS stack) has DF set, the live DF on entry to C must be clear. Needs one
+    EFLAGS (top of the task's kernel stack) has DF set, the live DF on entry to C must be clear. Needs one
     such timer-vector entry and one syscall entry. Also breaks at task_return: each of the four
     timer-wait patterns must come back through it with the saved EIP inside the wait loop.
 """
@@ -23,7 +23,7 @@ import struct
 import sys
 import time
 
-from rsp import EFLAGS_DF, REGS, Results, Rsp, RspError, read_config, read_elf_symbols, read_map
+from rsp import EFLAGS_DF, REGS, Results, Rsp, RspError, kernel_stack_top, read_config, read_elf_symbols, read_map
 
 KEEP = 0x00250DD5
 FORCE = 0x00000202
@@ -126,7 +126,6 @@ def entry_mode(sock, map_path, result_path, program_path):
     config = read_config("build/config/rorthox-config.h", "build/config/rorthox-config.inc")
     symbols, _ = read_map(map_path)
     handlers = {symbols["interrupt_handler"]: "timer", symbols["isr80h_handler"]: "syscall"}
-    top = config["RORTHOX_KERNEL_TSS_STACK_TOP"]
     timer_vector = config["RORTHOX_PIC_MASTER_VECTOR_BASE"]
     # flagstest spins at wait_for_debugger.spin (after "xor eax, eax") until EAX = GATE_VALUE.
     gate = read_elf_symbols(program_path)["wait_for_debugger"] + 2
@@ -170,7 +169,8 @@ def entry_mode(sock, map_path, result_path, program_path):
         kind = handlers.get(eip)
         if kind is None:
             raise SystemExit("stopped at %#x, not at a handler" % eip)
-        # CPU frame of an entry from ring 3, at the top of the TSS stack: eip cs eflags esp ss.
+        # CPU frame of an entry from ring 3, at the top of the task's own kernel stack (tss.esp0): eip cs eflags esp ss.
+        top = kernel_stack_top(r, symbols)
         user_cs, user_flags = struct.unpack("<II", r.read(top - 16, 8))
         if user_cs != config["USER_CODE_SEGMENT"] or not user_flags & EFLAGS_DF:
             continue

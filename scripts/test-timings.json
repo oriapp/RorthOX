@@ -45,6 +45,7 @@
     "scripts/tests/kassert.sh": 2.0,
     "scripts/tests/kernel-bss.sh": 2.4,
     "scripts/tests/kernel-exceptions.sh": 6.0,
+    "scripts/tests/kernel-stacks.sh": 3.0,
     "scripts/tests/keyboard-burst.sh": 5.0,
     "scripts/tests/keyboard-extended.sh": 13.0,
     "scripts/tests/keyboard-queue.sh": 0.1,

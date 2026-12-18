@@ -86,9 +86,7 @@ SYSCALL_DEFINE1(process_load_start, struct user_ptr, filename_address)
     }
 
     process_switch(process);
-    task_switch(process->task);
-    task_return(&process->task->registers); // change all the CPU registers and drop us to lower privilege state
-
+    task_enter_user(process->task); // change all the CPU registers and drop us to lower privilege state
 
 out:
     return 0;
@@ -164,7 +162,7 @@ SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
 
     struct process *process = 0;
     int res = isr80h_load_program(program_name, &process, arguments);
-    // task_return does not return through this stack, so release the snapshot first.
+    // task_enter_user does not return through this stack, so release the snapshot first.
     kfree(arguments);
     if (res < 0)
     {
@@ -172,8 +170,7 @@ SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
     }
 
     process_switch(process);
-    task_switch(process->task);
-    task_return(&process->task->registers);
+    task_enter_user(process->task);
 
     return 0;
 }

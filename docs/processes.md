@@ -111,6 +111,11 @@ valid, including values with the high bit set: this call does not return errors.
   that gets the keyboard is woken; one that lost it to a program started after it waits until it has it again. When every
   task sleeps or waits for a key, the kernel halts the CPU until a tick or a key wakes one. `rorthox_getkeyblock` (and
   so readline and the shell's prompt) waits this way.
+- **Kernel stacks:** each process has its own 64 KiB kernel stack, slot `id` of the region 0x500000-0x5FFFFF (top
+  0x600000 - id x 0x10000), so a syscall or interrupt from one program never lands on another's kernel stack. The
+  lowest 64 bytes of each stack hold a canary that is checked at every task switch and every return to ring 3; a
+  stack that overflowed stops the machine with a `Kernel stack overflow` panic naming the slot. There's no guard
+  page, so an overflow is found afterwards, not prevented.
 - **Syscalls:** 34 calls (30 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or

@@ -63,7 +63,7 @@ void kernel_main(void)
     klog_info("kernel", "%s %s, %s build (-O%s)", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE, RORTHOX_OPT_LEVEL);
     kheap_init();           // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
     do_initcalls();         // needs the heap; pit_init, fs_init, keyboard_init, disk_search_and_init (only the disk probe allocates)
-    tss_init();             // needs gdt_init; ring-3 interrupts load SS0:ESP0 from it, so before the first task
+    tss_init();             // needs gdt_init; ring-3 interrupts load SS0:ESP0 from it, so before the first task; esp0 = slot 0's top until task_switch sets each task's
 
     // Needs the heap; kernel_chunk must be set before the first interrupt from ring 3 (kernel_page)
     kernel_chunk = paging_new_4gb(PAGING_IS_WRITEABLE | PAGING_IS_PRESENT);

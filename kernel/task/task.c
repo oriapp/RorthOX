@@ -3,6 +3,7 @@
 #include "include/kernel/err.h"
 #include "status.h"
 #include "process.h"
+#include "tss.h"
 #include "memory/heap/kheap.h"
 #include "memory/memory.h"
 #include "string/string.h"
@@ -64,6 +65,9 @@ struct task *task_new(struct process *process)
     task->id = tasks++;
     task->burstTime = burstTime;
     task->remainingTime = burstTime;
+    // The slot may have belonged to an ended process: nothing runs on it any more, because a
+    // process is created in a syscall of another, live one, on that one's own slot.
+    task_kernel_stack_init(task);
 
 out:
     if (res < 0)
@@ -179,6 +183,8 @@ int task_free(struct task *task)
         return 0;
     }
 
+    // Its slot's band is not looked at again: the next process with this id fills it anew.
+    task_kernel_stack_check(task);
     task_list_remove(task); // remove from the list
     task_discard(task);
     return 0;
@@ -208,8 +214,7 @@ void task_next(void)
         }
     }
 
-    task_switch(next_task);
-    task_return(&next_task->registers);
+    task_enter_user(next_task);
 }
 
 void task_sleep_until(uint32_t deadline)
@@ -238,11 +243,26 @@ void task_wake_sleepers(uint32_t now)
     }
 }
 
+uint32_t task_kernel_stack_top(const struct task *task)
+{
+    // process_load_for_slot_with_arguments checks the id before task_new.
+    KASSERT(task->process->id < RORTHOX_MAX_PROCESSES);
+    return RORTHOX_KERNEL_TSS_STACK_TOP - (uint32_t)task->process->id * TASK_KERNEL_STACK_SIZE;
+}
+
 // Every way back to ring 3 comes through here (task_page for the same task), with IF=0 and
 // the kernel's CR3. FPU state moves only when the owner changes, and only with FXSAVE, FNINIT
 // and FXRSTOR, which never raise a pending x87 exception in ring 0.
 int task_switch(struct task *task)
 {
+    // The outgoing task too: an overflow of its slot reaches the top of the next lower slot,
+    // and that slot's own task may not run for a long time.
+    if (current_task && current_task != task)
+    {
+        task_kernel_stack_check(current_task);
+    }
+    task_kernel_stack_check(task);
+
     if (task != fpu_owner)
     {
         if (fpu_owner)
@@ -254,8 +274,20 @@ int task_switch(struct task *task)
     }
 
     current_task = task;
+    // An interrupt or syscall from ring 3 loads SS0:ESP0 from the TSS (Intel SDM Vol. 3A 6.12.1),
+    // so the task's next entry starts at the top of its own slot. Whatever runs now, on the
+    // caller's stack, leaves through iret or returns before that.
+    tss.esp0 = task_kernel_stack_top(task);
     paging_switch(task->page_directory);
     return 0;
+}
+
+void task_enter_user(struct task *task)
+{
+    KASSERT(irqs_disabled());
+    KASSERT(task && task->state == TASK_RUNNABLE);
+    task_switch(task);
+    task_return(&task->registers);
 }
 
 static void task_save_state(struct task *task, struct interrupt_frame *frame)
@@ -506,8 +538,11 @@ void task_current_save_state(struct interrupt_frame *frame)
 */
 int task_page(void)
 {
+    // Only on a way back to ring 3, so a task is current.
+    struct task *task = current_task;
+    KASSERT(task);
     user_registers();
-    task_switch(current_task);
+    task_switch(task);
     return 0;
 }
 
@@ -531,8 +566,7 @@ void task_run_first_ever_task(void)
         PANIC("task_run_first_ever_task(): No current task exists!\n", __FILE__, __LINE__);
     }
 
-    task_switch(task_head);
-    task_return(&task_head->registers);
+    task_enter_user(task_head);
 }
 
 int task_init(struct task *task, struct process *process)

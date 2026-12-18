@@ -46,8 +46,9 @@ rm -rf "$OUT"/snap-* "$OUT"/*.txt "$OUT"/*.bin
 [ -f bin/os.bin ] && [ -f "$PROGRAM" ] && [ -f build/kernelfull.o ] || { echo "sleep-idle: run 'make all' first" >&2; exit 1; }
 
 echo "sleep-idle: kernel symbols"
-# Only the two symbols this test reads (no jiffies, task list or struct offsets).
-kernel_link_or_stop "$OUT" sleep-idle IRQ_ON_AND_PAUSE kernel_chunk || exit 1
+# Only the symbols this test reads (no jiffies, task list or struct offsets): the idle loop, the kernel
+# directory and the TSS (esp0 is the top of the kernel stack the idle loop runs on).
+kernel_link_or_stop "$OUT" sleep-idle IRQ_ON_AND_PAUSE kernel_chunk tss || exit 1
 PAUSE_RESUME=$(printf '%08x' $((0x${SYM_PAUSE:-0} + 2)))
 
 hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
@@ -62,7 +63,7 @@ R="$OUT/results.txt"
 # word <file> [offset]: the little-endian 32-bit word at offset (hex) in file, as 8 hex digits.
 word() { od -An -tx4 -j $((0x${2:-0})) -N4 "$1" | tr -d ' \n'; }
 
-# sample <dir>: stop the VM, save registers, PIC state, the bytes at IRQ_ON_AND_PAUSE and the kernel
+# sample <dir>: stop the VM, save registers, PIC state, the bytes at IRQ_ON_AND_PAUSE, TSS esp0 and the kernel
 # page directory in <dir>, then let it run on.
 sample() {
     local d="$1" lines
@@ -73,7 +74,8 @@ sample() {
     qemu_cmd "info pic"
     qemu_cmd "pmemsave 0x$SYM_KERNEL_CHUNK 4 \"$d/chunk.bin\""
     qemu_cmd "pmemsave 0x$SYM_PAUSE 4 \"$d/pause.bin\""
-    wait_file "$d/pause.bin" 4 && wait_file "$d/chunk.bin" 4 || true
+    qemu_cmd "pmemsave $((0x$SYM_TSS + 4)) 4 \"$d/esp0.bin\""
+    wait_file "$d/pause.bin" 4 && wait_file "$d/chunk.bin" 4 && wait_file "$d/esp0.bin" 4 || true
     if [ -f "$d/chunk.bin" ]; then
         qemu_cmd "pmemsave 0x$(word "$d/chunk.bin") 4 \"$d/directory.bin\""
         wait_file "$d/directory.bin" 4 || true
@@ -127,6 +129,15 @@ idle_ok() {
 esp_of() {
     local m="$OUT/snap-$1/monitor.txt"
     grep -q 'HLT=1' "$m" && grep -o 'ESP=[0-9a-f]*' "$m" | head -n 1 | cut -d= -f2
+}
+
+# depth_of <name>: how far below its kernel stack's top (TSS esp0) the idle loop of a halted sample runs. Each task has
+# its own kernel stack, and the idle loop runs on the one of the task that went idle last, so the same loop on
+# another task's stack has another ESP and the same depth.
+depth_of() {
+    local esp
+    esp=$(esp_of "$1")
+    [ -n "$esp" ] && [ -f "$OUT/snap-$1/esp0.bin" ] && echo $((0x$(word "$OUT/snap-$1/esp0.bin") - 0x$esp))
 }
 
 # mon <command>...: run monitor commands and put what they printed in $OUT/mon.txt (a pmemsave after them
@@ -188,7 +199,7 @@ fi
 if wait_log '^# idle sleeping 2$' "$STEP_TIMEOUT" && wait_log '^# idlechild sleeping 1$' "$STEP_TIMEOUT"; then
     snap s3
     idle_ok s3
-    [ -n "$(esp_of s1)" ] && [ "$(esp_of s1)" = "$(esp_of s3)" ] && echo "PASS idle stack again" >> "$R"
+    [ -n "$(depth_of s1)" ] && [ "$(depth_of s1)" = "$(depth_of s3)" ] && echo "PASS idle stack again" >> "$R"
 fi
 # The child ends while the parent sleeps on: idle again, entered from the exit.
 if wait_log '^# end .*/libtest[.]elf$' "$STEP_TIMEOUT"; then
@@ -208,7 +219,7 @@ check "the guest took the key IRQs and the NMI"              "$R" "PASS key and 
 check "after a key and an NMI: still halted in the idle loop" "$R" "PASS s2 idle" line
 check "idle stack pointer unchanged over the key and NMI"     "$R" "PASS idle stack" line
 check "two tasks asleep: halted in the idle loop"             "$R" "PASS s3 idle" line
-check "idle stack pointer the same in the second sleep"       "$R" "PASS idle stack again" line
+check "idle stack depth the same in the second sleep"            "$R" "PASS idle stack again" line
 check "child ended, parent asleep: halted in the idle loop"   "$R" "PASS s4 idle" line
 tap_check "every sleep returned 0 after enough ticks, the key was read, registers kept" "$Q_LOG"
 check "only the child ended (the parent sleeps on)"           "$OUT/ended.txt" "ended=1" line

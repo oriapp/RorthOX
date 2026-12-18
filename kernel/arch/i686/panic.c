@@ -188,7 +188,7 @@ void panic_nested_exception(int vector, const struct interrupt_frame *frame)
     line_end(&line);
 }
 
-// 1 for the boot stack, 2 for the TSS entry stack, 0 when [addr, addr + len) is in neither.
+// 1 for the boot stack, 2 for the task kernel stacks (the TSS stack region), 0 when [addr, addr + len) is in neither.
 // Both are identity mapped and present in every page directory, so a checked read can't fault.
 static int panic_stack(uint32_t addr, uint32_t len)
 {

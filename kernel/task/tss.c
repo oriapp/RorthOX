@@ -13,6 +13,7 @@ struct tss tss;
 void tss_init(void)
 {
     memset(&tss, 0x00, sizeof(tss));
+    // The top of kernel stack slot 0 (task.h). task_switch sets each task's own slot before it runs.
     tss.esp0 = RORTHOX_KERNEL_TSS_STACK_TOP;
     tss.ss0 = KERNEL_DATA_SELECTOR;
     // No I/O permission bitmap: the map base is past the TSS limit, so ring 3 port I/O faults

@@ -219,15 +219,10 @@ int process_switch(struct process *process)
     return 0;
 }
 
-int task_switch(struct task *task)
+void task_enter_user(struct task *task)
 {
     if (task != &child_task)
         attempt_problem = 5;
-    return 0;
-}
-
-void task_return(struct registers *regs)
-{
     started = 1;
     switched_before_start = switched;
     freed_before_start = kalloc_live() == live_before;

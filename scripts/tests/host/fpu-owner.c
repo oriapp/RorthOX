@@ -42,6 +42,7 @@
 #include "include/kernel/fpu.h"
 #include "task/task.h"
 #include "task/process.h"
+#include "task/tss.h"
 
 extern struct task *current_task;
 
@@ -196,6 +197,15 @@ struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
 }
 void paging_free_4gb(struct paging_4gb_chunk *chunk) { __real_kfree(chunk); }
 void paging_switch(struct paging_4gb_chunk *directory) {}
+// The kernel stack slots and the TSS exist only in the kernel: task_switch writes this copy's
+// esp0, and the canary band (kstack.c) is not modelled.
+struct tss tss;
+void task_kernel_stack_init(const struct task *task)
+{
+}
+void task_kernel_stack_check(const struct task *task)
+{
+}
 int process_user_span(struct process *p, uint32_t a, int w, uint32_t *n) { exit(4); }
 int paging_user_translate(uint32_t *d, uint32_t a, int w, void **p) { exit(4); }
 void *paging_get_physical_address(uint32_t *directory, void *virt) { return virt; }

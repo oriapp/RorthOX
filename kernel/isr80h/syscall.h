@@ -22,7 +22,7 @@
 // as it was. The kernel never reads the user stack for an argument, so a bad esp can't make an
 // argument unreadable.
 //
-// Handlers run with IF=0, kernel CR3, on the TSS entry stack, after task_current_save_state().
+// Handlers run with IF=0, kernel CR3, on the calling task's kernel stack, after task_current_save_state().
 // They may not block; a syscall that waits ends in a continuation (see sys_sleep).
 //
 // Results: a handler that returns gives its value to the caller through arch_syscall_set_return()

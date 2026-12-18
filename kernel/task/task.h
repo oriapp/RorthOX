@@ -113,6 +113,22 @@ _Static_assert(sizeof(((struct task *)0)->fpu) == FPU_STATE_SIZE, "the FXSAVE ar
 // task_new takes one kernel heap block per task.
 _Static_assert(sizeof(struct task) <= RORTHOX_HEAP_BLOCK_SIZE, "a task must fit one heap block");
 
+// Each process id has its own kernel stack, a fixed slot in the TSS stack region: slot id ends at
+// RORTHOX_KERNEL_TSS_STACK_TOP - id * TASK_KERNEL_STACK_SIZE, so slot 0 (the shell) ends at the
+// region's top. A task enters the kernel from ring 3 at the top of its own slot (task_switch sets
+// TSS esp0). The lowest TASK_KERNEL_STACK_BAND bytes of a slot hold TASK_KERNEL_STACK_CANARY;
+// a stack that grew into them panics at the next switch or return to ring 3. A neighbour that
+// overflows reaches the top of this slot and is caught by its own band. There is no guard page.
+#define TASK_KERNEL_STACK_SIZE 0x10000
+#define TASK_KERNEL_STACK_BAND 64
+#define TASK_KERNEL_STACK_CANARY 0x5354414BU
+_Static_assert((RORTHOX_MAX_PROCESSES * TASK_KERNEL_STACK_SIZE) <= RORTHOX_KERNEL_TSS_STACK_SIZE,
+               "every process's kernel stack fits the TSS stack region");
+_Static_assert(RORTHOX_KERNEL_TSS_STACK_TOP % 16 == 0 && TASK_KERNEL_STACK_SIZE % 16 == 0,
+               "kernel stack tops are 16-byte aligned");
+_Static_assert(TASK_KERNEL_STACK_BAND % 4 == 0 && TASK_KERNEL_STACK_BAND < TASK_KERNEL_STACK_SIZE,
+               "the canary band is whole words at the bottom of a slot");
+
 // Construct a detached task; publish it exactly once after setup succeeds.
 struct task *task_new(struct process *process);
 void task_publish(struct task *task);
@@ -125,8 +141,16 @@ struct task *task_get_next(void);
 // Unlink and destroy a published task.
 int task_free(struct task *task);
 
+// The address right above the task's kernel stack slot (its TSS esp0).
+uint32_t task_kernel_stack_top(const struct task *task);
+// kstack.c: fills the canary band of the task's slot. task_new, before the task is published.
+void task_kernel_stack_init(const struct task *task);
+// kstack.c: PANICs "Kernel stack overflow" with the slot if its canary band changed.
+void task_kernel_stack_check(const struct task *task);
+
 // Switches to the next runnable task and does not return. If every task waits, halts with
-// interrupts on until a PIT tick or a key wakes one. IF=0, kernel CR3, on the TSS entry stack.
+// interrupts on until a PIT tick or a key wakes one. IF=0, kernel CR3, on the kernel stack of
+// whichever task called it (the idle loop too).
 // No master PIC interrupt may still be in service: a caller coming from an IRQ sends its EOI
 // first. The 8259 holds back that IRQ and every lower-priority one while it is in service
 // (IRQ0 blocks both the tick and the keyboard), so the idle halt could wait forever.
@@ -140,6 +164,9 @@ void task_sleep_until(uint32_t deadline) __attribute__((noreturn));
 // key wakes it.
 void task_wake_sleepers(uint32_t now);
 int task_switch(struct task *task);
+// Every direct return to ring 3 (program start, the first task, task_next): checks the task,
+// switches to it and leaves through task_return. IF=0, kernel CR3.
+void task_enter_user(struct task *task) __attribute__((noreturn));
 int task_page(void);
 int task_page_task(struct task *task);
 
