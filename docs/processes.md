@@ -17,8 +17,8 @@ Programs, task switching, sleeping, the keyboard, the console and the syscall in
 | `kernel/task` | tasks, processes, switching to ring 3, sleeping tasks and the idle loop |
 | `kernel/isr80h` | the syscalls (file syscalls in `file.c`) |
 | `kernel/keyboard` | keyboard queue and the PS/2 driver |
-| `kernel/time/rtc` | CMOS clock read at boot ("System Time"); bounded time-string helpers return allocated strings, or NULL on failure |
-| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, error codes |
+| `kernel/time/rtc` | CMOS clock reader (boot "System Time" line, syscall 32, [devices](devices.md#cmos-clock)); bounded time-string helpers return allocated strings, or NULL on failure |
+| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, the time struct, error codes |
 
 ## Syscalls
 
@@ -37,7 +37,7 @@ OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrin
 
 | Category | Calls |
 | --- | --- |
-| `stdio` | sum, print, getkey, putchar, malloc, free, get_program_arguments, printc, sleep, read, write, seek, stat, close, get_ticks |
+| `stdio` | sum, print, getkey, putchar, malloc, free, get_program_arguments, printc, sleep, read, write, seek, stat, close, get_ticks, get_time |
 | `rpath` | open (READ), open_long (READ), readdir |
 | `wpath` | no call of its own: opening a file for WRITE or APPEND |
 | `cpath` | unlink, rename, mkdir, rmdir |
@@ -105,7 +105,7 @@ valid, including values with the high bit set: this call does not return errors.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 32 calls (28 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
+- **Syscalls:** 33 calls (29 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or
   list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so

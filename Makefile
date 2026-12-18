@@ -444,7 +444,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2 FUZZ_SECONDS=<seconds>'
+	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2|rtc FUZZ_SECONDS=<seconds>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:
@@ -475,7 +475,7 @@ test: all
 analyze: all
 	./scripts/tests/static-analysis.sh
 
-# Fuzz one parser with libFuzzer (docs/development.md): FUZZ_TARGET fat (the FAT driver), elf, path or ps2 (the keyboard driver), for
+# Fuzz one parser with libFuzzer (docs/development.md): FUZZ_TARGET fat (the FAT driver), elf, path, ps2 (the keyboard driver) or rtc (the CMOS clock reader), for
 # FUZZ_SECONDS. Needs clang-18 with libFuzzer. Findings are written to build/fuzz/artifacts/<target>/.
 FUZZ_TARGET ?= fat
 FUZZ_SECONDS ?= 60

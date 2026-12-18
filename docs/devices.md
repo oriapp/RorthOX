@@ -1,6 +1,6 @@
 # Devices
 
-How the drivers behave as seen from a program. The code is in `kernel/keyboard`.
+How the drivers behave as seen from a program. The code is in `kernel/keyboard` and `kernel/time/rtc`.
 
 ## Keyboard
 
@@ -58,7 +58,27 @@ most 100,000 status reads.
   took.
 - `rx-kbd` in gdb shows the lock states and the update in flight ([debugging](debugging.md)).
 
-### Known limitations
+## CMOS clock
+
+The battery-backed clock of the PC (MC146818A registers on ports 0x70 and 0x71, `kernel/time/rtc/rtc.c`). The
+kernel prints it at boot (`System Time`, or `unavailable` when it can't be read), and programs get the date and time
+with syscall 32 (`rorthox_get_time`, [the syscall reference](syscalls.md)) as a `struct rorthox_time`
+(`include/rorthox/time.h`): year, month, day, hour, minute, second. It is the clock's own time, with no time zone.
+
+- **Reading:** the clock updates once a second, and its time bytes are undefined while it does. The reader waits until
+  status A bit 7 (update in progress) is clear, which promises no update for the next 244 microseconds, reads the
+  seconds, minutes, hours, day, month, year and status B, then waits and reads them all again. Only two reads that
+  agree count, so a time is never pieced together from both sides of an update (23:59:59 on one side, the next day on
+  the other). It tries 5 times and gives up with `-EIO`; each wait gives up after 100,000 reads of status A.
+- **Formats:** BCD or binary (status B bit 2), 24-hour or 12-hour (status B bit 1; PM in bit 7 of the hour, 12 AM is
+  0 and 12 PM is 12). A BCD byte with a digit above 9, a value out of range (seconds or minutes above 59, hour above
+  23, day 0 or above 31, month 0 or above 12), PM in 24-hour mode and hour 0 in 12-hour mode give `-EIO`.
+- **Lost power:** status D bit 7 clear means the clock lost its power and holds garbage; the reader gives `-EIO`.
+- On any error nothing is written to the program's buffer. The syscall checks the whole buffer before it reads the
+  clock (`-EINVARG` for one the program can't write).
+- QEMU starts the clock at the host's time in UTC, or at `-rtc base=<date>T<time>` (`clock=vm` makes it run with the guest).
+
+## Known limitations
 
 - The LEDs were only tried in QEMU, whose keyboard answers at once and keeps sending keys while it waits for the LED
   byte. With such a keyboard, if it stops answering, the LEDs can lag behind the lock states until a lock key is
@@ -70,3 +90,9 @@ most 100,000 status reads.
 - The per-process key queue holds 1024 unread keys; more are dropped.
 - The driver drops the two bytes after each E1 (Pause), so a cut-off Pause sequence swallows up to two real key bytes.
 - Caps, Num and Scroll Lock each toggle on the first make and re-arm on their break, so a lost break makes the next press of that key count for nothing.
+- The CMOS clock was only read in QEMU, in BCD and 24-hour mode; binary and 12-hour clocks are covered by host checks.
+- The century register isn't read: the clock gives years 2000-2099.
+- The clock is read with interrupts off. A clock whose update flag stays set (broken hardware) costs 100,001 register
+  reads, about 0.2 seconds on real hardware, before `-EIO`, and timer ticks are lost meanwhile; no read of the clock
+  takes more than about 1,000,000. A program can repeat the call, so such a clock starves the other tasks while it
+  runs. Only a hardware fault causes it: QEMU's clock never does.

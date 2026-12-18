@@ -83,7 +83,7 @@ check_that 'changing a locked category name is refused' check_categories_locked
 check_that 'swapping two numbers is refused, naming a row' table_refused file_read 14 '14 ' '15 ' 15 '15 ' '14 '
 check_that 'retyping an argument is refused' table_refused file_seek 16 '@type:2:int' 'unsigned int'
 check_that 'changing a result type is refused' table_refused sleep 12 'int (' 'uint32_t ('
-check_that 'renaming a syscall is refused' table_refused get_ticks 19 'get_ticks' 'get_time'
+check_that 'renaming a syscall is refused' table_refused get_ticks 19 'get_ticks' 'get_ticks_renamed'
 check_that 'dropping a const from an argument is refused' table_refused file_write 15 'const void __user' 'void __user'
 check_that 'adding an argument is refused' table_refused sleep 12 '@append' 'int flags'
 read -r last_locked last_name < <(awk '/^syscall [0-9]+ / { number=$2; name=$3 } END { print number, name }' "$LOCK")

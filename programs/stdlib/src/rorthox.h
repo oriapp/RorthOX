@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "rorthox-config.h"
 #include "../../../include/rorthox/file.h"
+#include "../../../include/rorthox/time.h"
 
 // A linked list of arguments
 struct command_argument

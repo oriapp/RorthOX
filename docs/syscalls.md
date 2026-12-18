@@ -55,6 +55,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 29 | `trace` | `SYSCALL_TRACE` | `debug` | `rorthox_trace` | `int (_In_z_(32) const char *program)` |
 | 30 | `pledge` | `all` | `-` | `rorthox_pledge` | `int (uint32_t promises)` |
 | 31 | `debug_fault` | `TEST_HOOKS` | `debug` | `rorthox_debug_fault` | `int (_In_range_(1, 1) int kind)` |
+| 32 | `get_time` | `all` | `stdio` | `rorthox_get_time` | `int (_Out_ struct rorthox_time *time)` |
 
 ## Details
 
@@ -185,3 +186,7 @@ narrows the categories of calls this process may make to `promises` (RORTHOX_PLE
 ### 31 debug_fault
 
 makes the kernel fault on purpose, to test how it reports one. Kind 1 overwrites a canary in a kernel stack frame, so the stack protector panics the kernel and the call never returns (-EIO if the frame isn't laid out as expected, then nothing was written); any other value returns -EINVARG
+
+### 32 get_time
+
+writes the date and time of the CMOS clock into a `struct rorthox_time` (year 2000-2099, month 1-12, day 1-31, hour 0-23, minute and second 0-59; the clock's own time, no time zone). Returns 0; -EINVARG for a buffer the process can't write, -EIO when the clock can't be read (it lost power, an update never ends or two reads never agree, or it holds an invalid value), and then nothing is written

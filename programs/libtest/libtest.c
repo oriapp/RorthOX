@@ -88,6 +88,17 @@
  *     always returned a value between the calls before and after it and gave the same esp back; and
  *     "lt-t: ebx esi edi ebp esp and stack kept". Ends with "libtest clock: done" (or FAIL lines
  *     and "libtest clock: FAIL").
+ *
+ * libtest.elf time <earliest> <latest>
+ *     The time syscall (32), for scripts/tests/rtc-syscall.sh. The arguments are decimal seconds
+ *     since 1970-01-01 (UTC) of the earliest and the latest time the clock may show. Reports on
+ *     the debug log (tap.h), no keys needed: the call returns 0 with every field in range and
+ *     reserved 0, guard bytes around the result stay, the time is in the given range, after
+ *     sleep(1100) a second call shows a time 1 to 10 seconds later and not after the latest, and
+ *     a pointer that is NULL, in the kernel at 0x100000, at the end of the address space, in a
+ *     read-only string, in freed memory, across the end of the stack or across the end of a 16-byte
+ *     allocation gives -EINVARG and writes nothing (the last 8 bytes of the allocation work).
+ *     A call after the refused ones works, then the plan.
  */
 #include "rorthox.h"
 #include "stdlib.h"
@@ -193,9 +204,10 @@ static void result_is(const char *what, unsigned int value, int got, int expecte
 {
     char name[48];
     char reason[48];
-    strcpy(name, what);
-    strcpy(name + strlen(name), " ");
-    strcpy(name + strlen(name), itoa((int)value));
+    // strncpy stops one byte short of the count and always ends the string: a long name is cut, not overrun
+    strncpy(name, what, sizeof(name));
+    strncpy(name + strlen(name), " ", sizeof(name) - strlen(name));
+    strncpy(name + strlen(name), itoa((int)value), sizeof(name) - strlen(name));
     if (got == expected)
     {
         tap_ok(true, name);
@@ -792,6 +804,145 @@ static int clock_ticks(void)
     return tap_done() | failed;
 }
 
+// ---- get_time (syscall 32) ----
+
+// Seconds since 1970-01-01 of a date (year >= 1970) and time of day, all in UTC (days from civil
+// date, Howard Hinnant's algorithm).
+static unsigned int unix_seconds(unsigned int year, unsigned int month, unsigned int day, unsigned int hour,
+                                 unsigned int minute, unsigned int second)
+{
+    year -= month <= 2;
+    unsigned int era = year / 400;
+    unsigned int year_of_era = year - era * 400;
+    unsigned int day_of_year = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1;
+    unsigned int day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    unsigned int days = era * 146097 + day_of_era - 719468;
+    return days * 86400 + hour * 3600 + minute * 60 + second;
+}
+
+static unsigned int parse_number(const char *text)
+{
+    unsigned int value = 0;
+    for (; text && *text >= '0' && *text <= '9'; text++)
+    {
+        value = value * 10 + (unsigned int)(*text - '0');
+    }
+    return value;
+}
+
+// A result buffer with 8 guard bytes of 0xA5 on each side and 0xA5 in the result itself
+struct time_slot
+{
+    uint8_t before[8];
+    struct rorthox_time time;
+    uint8_t after[8];
+};
+
+static void time_slot_fill(struct time_slot *slot)
+{
+    uint8_t *bytes = (uint8_t *)slot;
+    for (unsigned int i = 0; i < sizeof(*slot); i++)
+    {
+        bytes[i] = 0xA5;
+    }
+}
+
+static bool time_slot_guarded(const struct time_slot *slot)
+{
+    for (int i = 0; i < 8; i++)
+    {
+        if (slot->before[i] != 0xA5 || slot->after[i] != 0xA5)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool time_fields_valid(const struct rorthox_time *t)
+{
+    return t->year >= 2000 && t->year <= 2099 && t->month >= 1 && t->month <= 12 && t->day >= 1 && t->day <= 31 &&
+           t->hour <= 23 && t->minute <= 59 && t->second <= 59 && t->reserved == 0;
+}
+
+static unsigned int time_seconds(const struct rorthox_time *t)
+{
+    return unix_seconds(t->year, t->month, t->day, t->hour, t->minute, t->second);
+}
+
+// libtest.elf time <earliest> <latest>: see the top of the file.
+static int get_time_checks(int argc, char **argv)
+{
+    unsigned int earliest = argc > 2 ? parse_number(argv[2]) : 0;
+    unsigned int latest = argc > 3 ? parse_number(argv[3]) : 0;
+    struct time_slot slot;
+
+    time_slot_fill(&slot);
+    int res = rorthox_get_time(&slot.time);
+    tap_note("get_time result", res);
+    tap_ok(res == 0, "get_time returns 0");
+    tap_ok(time_fields_valid(&slot.time), "every field in range, reserved 0");
+    tap_ok(time_slot_guarded(&slot), "nothing written around the result");
+    unsigned int first = time_seconds(&slot.time);
+    tap_note("seconds since 1970", (int)first);
+    tap_ok(first >= earliest && first <= latest, "the time is in the range the test gave");
+
+    // The clock moves on with the guest's time: a second call after a sleep is later, by about the sleep.
+    sleep(1100);
+    time_slot_fill(&slot);
+    res = rorthox_get_time(&slot.time);
+    unsigned int second = time_seconds(&slot.time);
+    tap_ok(res == 0 && time_fields_valid(&slot.time) && time_slot_guarded(&slot), "a second call works");
+    tap_ok(second >= first + 1 && second <= first + 10, "after a 1.1 s sleep the clock is 1 to 10 seconds later");
+    tap_ok(second <= latest, "the second time is not later than the latest");
+
+    // Pointers the program does not own for 8 bytes: -EINVARG and nothing written
+    char *freed = malloc(4096);
+    char *block = malloc(16);
+    tap_ok(freed != 0 && block != 0, "malloc");
+    free(freed);
+    for (int i = 0; block && i < 16; i++)
+    {
+        block[i] = (char)0xA5;
+    }
+    // The top of the stack: its last 4 bytes are the program's, the 4 after them are not
+    volatile uint8_t *stack_top = (volatile uint8_t *)(RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START - 4);
+    uint8_t stack_before[4];
+    for (int i = 0; i < 4; i++)
+    {
+        stack_before[i] = stack_top[i];
+    }
+    result_is("get_time at NULL", 0, rorthox_get_time(0), -EINVARG);
+    result_is("get_time in the kernel", 0x100000, rorthox_get_time((void *)0x100000), -EINVARG);
+    result_is("get_time at the end of the address space", 0xfffffffc, rorthox_get_time((void *)0xfffffffc), -EINVARG);
+    result_is("get_time in read-only memory", 0, rorthox_get_time((void *)"constant string"), -EINVARG);
+    result_is("get_time in freed memory", 0, rorthox_get_time((void *)freed), -EINVARG);
+    result_is("get_time across the end of the stack", 4, rorthox_get_time((void *)stack_top), -EINVARG);
+    bool stack_same = true;
+    for (int i = 0; i < 4; i++)
+    {
+        stack_same &= stack_top[i] == stack_before[i];
+    }
+    tap_ok(stack_same, "nothing written at the end of the stack");
+    if (block)
+    {
+        // 16 bytes: the last 8 are the result's, one byte further is across the end
+        result_is("get_time across the end of an allocation", 9, rorthox_get_time((void *)(block + 9)), -EINVARG);
+        bool block_same = true;
+        for (int i = 0; i < 16; i++)
+        {
+            block_same &= block[i] == (char)0xA5;
+        }
+        tap_ok(block_same, "nothing written into the allocation by the refused calls");
+        result_is("get_time in an allocation's last 8 bytes", 8, rorthox_get_time((void *)(block + 8)), 0);
+        free(block);
+    }
+    time_slot_fill(&slot);
+    res = rorthox_get_time(&slot.time);
+    tap_ok(res == 0 && time_fields_valid(&slot.time) && time_slot_guarded(&slot), "a call after the refused ones works");
+    return tap_done();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 0)
@@ -831,6 +982,10 @@ int main(int argc, char **argv)
     {
         return clock_ticks();
     }
-    print("libtest: usage libtest.elf printc|keys|cursor|readline|sleep|clock\n");
+    if (strncmp(mode, "time", 5) == 0)
+    {
+        return get_time_checks(argc, argv);
+    }
+    print("libtest: usage libtest.elf printc|keys|cursor|readline|sleep|clock|time\n");
     return 1;
 }

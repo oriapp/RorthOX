@@ -7,6 +7,7 @@
 #include "string/string.h"
 #include "include/kernel/tty.h"
 #include "include/kernel/time/pit.h"
+#include "include/kernel/time/rtc.h"
 
 SYSCALL_DEFINE2(sum, int, a, int, b)
 {
@@ -17,4 +18,22 @@ SYSCALL_DEFINE2(sum, int, a, int, b)
 SYSCALL_DEFINE0(get_ticks)
 {
     return pit_get_ticks();
+}
+
+SYSCALL_DEFINE1(get_time, struct user_ptr, address)
+{
+    struct task *task = task_current();
+    struct rorthox_time time;
+    // The whole buffer is checked before the clock is read: on any error nothing is written
+    int res = task_validate_user_span(task, address, sizeof(time), 1);
+    if (res < 0)
+    {
+        return res;
+    }
+    res = rtc_read(&time);
+    if (res < 0)
+    {
+        return res;
+    }
+    return task_copy_to_user(task, address, &time, sizeof(time));
 }

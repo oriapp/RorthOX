@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
 # Fuzzing of the three parsers that read data a program or a disk controls: the FAT16/VFAT driver
-# (fat), the ELF loader (elf) and the path parsers (path), and of the PS/2 keyboard driver (ps2), which
-# reads what a keyboard sends. The harnesses are scripts/fuzz/<target>.c;
+# (fat), the ELF loader (elf) and the path parsers (path), of the PS/2 keyboard driver (ps2), which
+# reads what a keyboard sends, and of the CMOS clock reader (rtc). The harnesses are scripts/fuzz/<target>.c;
 # they run the real kernel sources on the host (scripts/tests/host stand-ins for the heap, the disk,
-# the file layer and the keyboard controller). docs/development.md says how to run one and how to turn a crash into a case.
+# the file layer and the keyboard controller; the clock's is in its harness). docs/development.md says how to run one and how to turn a crash into a case.
 #
 #   scripts/fuzz.sh build [target...]        libFuzzer binaries (clang) in build/fuzz/<target>
 #   scripts/fuzz.sh seeds                    seed inputs in build/fuzz/seeds/<target>
@@ -24,7 +24,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TARGETS="fat elf path ps2"
+TARGETS="fat elf path ps2 rtc"
 FUZZ_CLANG="${FUZZ_CLANG:-clang-18}"
 HOST_CC="${HOST_CC:-cc}"
 OUT="${FUZZ_OUT:-build/fuzz}"
@@ -37,6 +37,7 @@ sources() {
         elf) echo "scripts/fuzz/elf.c $KERNEL_BASE kernel/loader/formats/elfloader.c" ;;
         path) echo "scripts/fuzz/path.c $KERNEL_BASE kernel/fs/pparser.c" ;;
         ps2) echo "scripts/fuzz/ps2.c" ;;
+        rtc) echo "scripts/fuzz/rtc.c" ;;
     esac
 }
 
@@ -45,7 +46,7 @@ max_len() {
     case "$1" in
         fat | elf) echo 262144 ;;
         path) echo 300 ;;
-        ps2) echo 4096 ;;
+        ps2 | rtc) echo 4096 ;;
     esac
 }
 
@@ -56,7 +57,7 @@ die() {
 
 valid_target() {
     case " $TARGETS " in *" $1 "*) return 0 ;; esac
-    die "unknown target '$1' (fat, elf, path or ps2)"
+    die "unknown target '$1' (fat, elf, path, ps2 or rtc)"
 }
 
 need_tree() {
@@ -87,9 +88,9 @@ cmd_seeds() {
     local seeds="$OUT/seeds" fx="$OUT/fixtures" f
     need_tree
     rm -rf "$seeds" "$fx"
-    mkdir -p "$seeds/fat" "$seeds/elf" "$seeds/path" "$seeds/ps2" "$fx"
+    mkdir -p "$seeds/fat" "$seeds/elf" "$seeds/path" "$seeds/ps2" "$seeds/rtc" "$fx"
     # FAT: the first 256 KiB of the disk image, and of the legacy and foreign-made (mtools, mkfs.fat) test volumes.
-    # (PS/2 has no seeds of its own: its committed cases start the corpus.)
+    # (PS/2 and the clock have no seeds of their own: their committed cases start the corpus.)
     head -c 262144 bin/os.bin > "$seeds/fat/os-bin"
     python3 -B scripts/tests/lib/legacy-fat-image.py history "$fx/legacy-history.img" > /dev/null
     python3 -B scripts/tests/lib/legacy-fat-image.py labelled "$fx/legacy-labelled.img" > /dev/null
@@ -131,7 +132,7 @@ sanitizer_env() {
 
 cmd_run() {
     local t="${1:-}" seconds="${2:-}" status=0
-    [ -n "$t" ] && [ -n "$seconds" ] || die "usage: fuzz.sh run <fat|elf|path|ps2> <seconds>"
+    [ -n "$t" ] && [ -n "$seconds" ] || die "usage: fuzz.sh run <fat|elf|path|ps2|rtc> <seconds>"
     valid_target "$t"
     case "$seconds" in '' | *[!0-9]*) die "seconds must be a number" ;; esac
     cmd_build "$t"

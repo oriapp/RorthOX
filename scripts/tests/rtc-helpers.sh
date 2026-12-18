@@ -28,7 +28,8 @@ cd "$(dirname "$0")/../.."
 host_begin rtc-helpers
 host_check rtc-helpers -fsanitize=signed-integer-overflow -fno-sanitize-recover=all \
     -Dsnprintf=kernel_snprintf -Dvsnprintf=kernel_vsnprintf -- \
-    scripts/tests/host/rtc-helpers.c scripts/tests/host/kalloc.c kernel/string/string.c kernel/memory/memory.c
+    scripts/tests/host/rtc-helpers.c scripts/tests/host/kalloc.c kernel/string/string.c kernel/memory/memory.c \
+    kernel/time/rtc/rtc.c
 for c in tokens repeat literals empty alloc_fail gettime printtime; do
     check "$c" "$HOST_LOG" "PASS $c" line
 done

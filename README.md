@@ -22,7 +22,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Memory:** a 100 MiB kernel heap, one page directory per process, an 8 MiB allocation budget per process, and user pages that can reach only their own memory ([memory](docs/memory.md)).
 - **Disk and FAT16:** ATA PIO reads and writes, long names, subdirectories, and creating, writing, removing and renaming files and directories in a fixed, flushed order ([filesystem](docs/filesystem.md)).
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 12 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
-- **Syscalls:** 32 calls (28 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
+- **Syscalls:** 33 calls (29 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
 - **Console and keyboard:** VGA text, a kernel `printf`, a PS/2 keyboard with lock keys and a keypad that works with Num Lock on or off, and a shell with line editing ([processes](docs/processes.md#what-works), [devices](docs/devices.md#keyboard)).
 - **Program lookup:** bare names are searched in the directories of `PROGRAM_SEARCH_PATHS` ([processes](docs/processes.md#program-lookup)).
 
@@ -166,7 +166,7 @@ This builds everything and runs every test (`scripts/smoke.sh` plus every `scrip
 kernel/            the kernel (boot sector, entry, drivers, memory, filesystems, loader, tasks, syscalls)
 kernel/**/Kbuild   ordered kernel objects and local compiler flags; see docs/build.md
 kernel/boot/grub.cfg.in   the GRUB menu for the ISO
-include/rorthox/   shared headers (file types, error codes) and the syscall table (syscalls.tbl)
+include/rorthox/   shared headers (file types, the time struct, error codes) and the syscall table (syscalls.tbl)
 programs/stdlib/   user-space runtime and syscall wrappers
 programs/shell/    the shell
 programs/blank/    a small program that prints its arguments

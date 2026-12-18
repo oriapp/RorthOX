@@ -55,3 +55,4 @@ category 7 debug
 syscall 30 pledge int (uint32_t)
 error 16 EPERM
 syscall 31 debug_fault int (int)
+syscall 32 get_time int (struct rorthox_time __user *)

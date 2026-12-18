@@ -30,6 +30,7 @@
 #include "status.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/errname.h"
+#include "rorthox/time.h"
 
 #define TRACE_STRING_BYTES 48
 #define TRACE_DATA_BYTES 32
@@ -197,6 +198,8 @@ static uint32_t trace_object_size(uint32_t nr)
         return sizeof(struct rorthox_dirent);
     case SYSCALL_KLOG_READ:
         return sizeof(uint32_t);
+    case SYSCALL_GET_TIME:
+        return sizeof(struct rorthox_time);
     default:
         return 0;
     }

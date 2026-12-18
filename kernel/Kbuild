@@ -16,4 +16,5 @@ obj-y += task/
 obj-y += fs/
 obj-y += string/
 obj-y += klog/
+obj-y += time/rtc/
 obj-y += boot/

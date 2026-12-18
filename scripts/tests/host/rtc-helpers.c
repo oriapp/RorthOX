@@ -417,6 +417,7 @@ static void c_printtime(void)
         cmos[0x09] = 0x26;
         cmos[0x0A] = 0x26;   // update not in progress
         cmos[0x0B] = cases[i].b;
+        cmos[0x0D] = 0x80; // valid RAM and time
         set_time(77, 77, 77);
         screen_len = 0;
         screen_text[0] = 0;
