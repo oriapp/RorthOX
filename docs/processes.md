@@ -142,8 +142,9 @@ valid, including values with the high bit set: this call does not return errors.
 - **Shell:** reads a line, splits it at spaces and runs the first word as a program (`blank.elf hello world`).
   Commands may have up to 32 words, including the program name; longer commands print the limit and run nothing.
   Command lists are freed after use; running out of memory while parsing runs nothing, not a partial command.
-  While typing, Left/Right, Home/End, Backspace and Delete work anywhere in the line; Up, Down, Insert and the page
-  keys are ignored. There are no built-in commands.
+  While typing, Left/Right, Home/End, Backspace and Delete work anywhere in the line. Up and Down recall the last 16
+  lines (a line equal to the newest isn't stored twice; Down past the newest brings back what you had typed);
+  Insert and the page keys are ignored. There are no built-in commands.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`
   and a line reader with the editing keys above (`rorthox_terminal_readline`).
 
@@ -158,8 +159,10 @@ valid, including values with the high bit set: this call does not return errors.
 - **Keyboard.** See [devices](devices.md#known-limitations): no LEDs, a 1024-key queue, Pause swallows two bytes.
   Shift doesn't flip the keypad between digits and the navigation keys.
 - **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.
-  With echo on it also stops at 1023 characters; without echo only the buffer size limits it. There's no history,
-  no overwrite mode and no scrolling inside a line: the whole line has to stay on the visible page. The screen is
+  With echo on it also stops at 1023 characters; without echo only the buffer size limits it. Only the shell keeps a
+  history; other programs get none. Edits to a recalled line are lost when you move to another entry with Up or
+  Down. There's no overwrite mode and no scrolling inside a line: the whole line has to
+  stay on the visible page. The screen is
   shared, so if another program prints while a line is being edited, the echo and the cursor get out of step with
   the line.
 - **One shared screen.** There's no per-program console: any program can move the cursor anywhere on the page

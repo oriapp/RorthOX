@@ -95,11 +95,84 @@ int rorthox_getkeyblock(void)
     return rorthox_getkey_wait();
 }
 
+static bool rorthox_history_valid(const struct rorthox_history *history)
+{
+    return history && history->count >= 0 && history->count <= RORTHOX_HISTORY_ENTRIES &&
+           history->head >= 0 && history->head < RORTHOX_HISTORY_ENTRIES;
+}
+
+// The entry back steps before the next one (1 = the newest, count = the oldest).
+static const char *rorthox_history_entry(const struct rorthox_history *history, int back)
+{
+    int index = (history->head - back + RORTHOX_HISTORY_ENTRIES) % RORTHOX_HISTORY_ENTRIES;
+    return history->entries[index];
+}
+
+void rorthox_history_add(struct rorthox_history *history, const char *line)
+{
+    if (!rorthox_history_valid(history) || !line || !line[0])
+    {
+        return;
+    }
+    if (history->count > 0 &&
+        strncmp(rorthox_history_entry(history, 1), line, RORTHOX_HISTORY_LINE_SIZE - 1) == 0)
+    {
+        return;
+    }
+
+    strncpy(history->entries[history->head], line, RORTHOX_HISTORY_LINE_SIZE);
+    history->head = (history->head + 1) % RORTHOX_HISTORY_ENTRIES;
+    if (history->count < RORTHOX_HISTORY_ENTRIES)
+    {
+        history->count++;
+    }
+}
+
+// Puts text (cut to capacity) in place of the line: rewrites it from the line's start, blanks
+// the cells the old line used past the new one and leaves the cursor at the new line's end.
+static void rorthox_readline_replace(char *out, int capacity, const char *text, int *length,
+                                     int *position, bool output_while_typing)
+{
+    int new_length = strnlen(text, capacity);
+    for (int i = 0; i < new_length; i++)
+    {
+        out[i] = text[i];
+    }
+    out[new_length] = 0;
+
+    if (output_while_typing)
+    {
+        if (*position > 0)
+            rorthox_terminal_move_cursor(-*position);
+        for (int i = 0; i < new_length; i++)
+            rorthox_putchar(out[i]);
+        int blanks = *length - new_length;
+        if (blanks > 0)
+        {
+            for (int i = 0; i < blanks; i++)
+                rorthox_putchar(' ');
+            rorthox_terminal_move_cursor(-blanks);
+        }
+    }
+    *length = new_length;
+    *position = new_length;
+}
+
 void rorthox_terminal_readline(char *out, int max, bool output_while_typing)
+{
+    rorthox_terminal_readline_history(out, max, output_while_typing, NULL);
+}
+
+void rorthox_terminal_readline_history(char *out, int max, bool output_while_typing,
+                                       struct rorthox_history *history)
 {
     if (!out || max <= 0)
     {
         return;
+    }
+    if (!rorthox_history_valid(history))
+    {
+        history = NULL;
     }
 
     int length = 0;
@@ -109,14 +182,38 @@ void rorthox_terminal_readline(char *out, int max, bool output_while_typing)
     {
         capacity = RORTHOX_READLINE_ECHO_LIMIT;
     }
+    if (history && capacity > RORTHOX_HISTORY_LINE_SIZE - 1)
+    {
+        capacity = RORTHOX_HISTORY_LINE_SIZE - 1;
+    }
     out[0] = 0;
+    if (capacity == 0)
+    {
+        return;
+    }
 
-    while (length < capacity)
+    // The line typed before the first Up, and how many entries back the shown line is (0 = it).
+    char draft[RORTHOX_HISTORY_LINE_SIZE];
+    int back = 0;
+    while (true)
     {
         int key = rorthox_getkeyblock();
         if (key == 13)
         {
             break;
+        }
+
+        if (history && (key == RORTHOX_KEY_UP || key == RORTHOX_KEY_DOWN))
+        {
+            int next_back = back + (key == RORTHOX_KEY_UP ? 1 : -1);
+            if (next_back < 0 || next_back > history->count)
+                continue;
+            if (back == 0)
+                strncpy(draft, out, sizeof(draft));
+            back = next_back;
+            const char *text = back ? rorthox_history_entry(history, back) : draft;
+            rorthox_readline_replace(out, capacity, text, &length, &position, output_while_typing);
+            continue;
         }
 
         int next_position = position;
@@ -176,8 +273,9 @@ void rorthox_terminal_readline(char *out, int max, bool output_while_typing)
             continue;
         }
 
-        // LF is not a single-cell key; unsupported special keys are not text.
-        if (key <= 0 || key > 255 || key == '\n')
+        // LF is not a single-cell key; unsupported special keys are not text. Only a recalled
+        // line can already fill the buffer.
+        if (key <= 0 || key > 255 || key == '\n' || length >= capacity)
         {
             continue;
         }
@@ -197,6 +295,10 @@ void rorthox_terminal_readline(char *out, int max, bool output_while_typing)
         if (output_while_typing && position < length)
         {
             rorthox_terminal_move_cursor(position - length);
+        }
+        if (length == capacity)
+        {
+            break;
         }
     }
 

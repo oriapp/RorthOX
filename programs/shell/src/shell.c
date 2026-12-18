@@ -5,6 +5,9 @@
 #include "rorthox.h"
 #include "tap.h"
 
+// Lines typed at this shell, for Up and Down.
+static struct rorthox_history history;
+
 int main(int argc, char const *argv[])
 {
     print("Codename Spectrum\n");
@@ -13,9 +16,10 @@ int main(int argc, char const *argv[])
         print("> ");
         tap_ready("shell");
         char buf[1024];
-        rorthox_terminal_readline(buf, sizeof(buf), true);
+        rorthox_terminal_readline_history(buf, sizeof(buf), true, &history);
 
         print("\n");
+        rorthox_history_add(&history, buf);
 
         int words = rorthox_command_word_count(buf);
         if (words > RORTHOX_MAX_COMMAND_ARGUMENTS)

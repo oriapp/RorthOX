@@ -71,6 +71,7 @@
     "scripts/tests/program-lookup.sh": 19.0,
     "scripts/tests/raw-program.sh": 9.5,
     "scripts/tests/readline-edit.sh": 20.0,
+    "scripts/tests/readline-history.sh": 8.0,
     "scripts/tests/readline.sh": 5.0,
     "scripts/tests/release-profile.sh": 2.0,
     "scripts/tests/rtc-helpers.sh": 1.0,

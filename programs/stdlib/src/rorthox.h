@@ -42,6 +42,28 @@ void rorthox_free_command(struct command_argument *command);
 // Editing assumes no other program writes to the shared screen during the read.
 void rorthox_terminal_readline(char *out, int max, bool output_while_typing);
 
+#define RORTHOX_HISTORY_ENTRIES 16
+#define RORTHOX_HISTORY_LINE_SIZE 1024
+// Submitted lines, kept in the caller's memory; all zeroes is an empty history.
+struct rorthox_history
+{
+    char entries[RORTHOX_HISTORY_ENTRIES][RORTHOX_HISTORY_LINE_SIZE];
+    // The slot the next line goes to, and how many slots hold a line.
+    int head;
+    int count;
+};
+// Stores a non-empty line (cut to RORTHOX_HISTORY_LINE_SIZE - 1 bytes) unless it equals the
+// newest entry; the oldest entry goes when all slots are taken. NULL arguments do nothing.
+void rorthox_history_add(struct rorthox_history *history, const char *line);
+// rorthox_terminal_readline with history: Up shows the previous entry (it stays at the oldest),
+// Down the next one, and Down past the newest brings back the line typed before the first Up.
+// A shown entry is edited like a typed line and is cut to the line's limit. With a history the
+// line is also capped at RORTHOX_HISTORY_LINE_SIZE - 1 bytes, echo or not. A recalled line that
+// fills the buffer ignores text and waits for Enter; once edited, the read returns as soon as a
+// typed character fills it again. Edits to a recalled line are lost when Up or Down moves to
+// another entry. NULL history is plain rorthox_terminal_readline.
+void rorthox_terminal_readline_history(char *out, int max, bool output_while_typing,
+                                       struct rorthox_history *history);
 
 int rorthox_system_run(const char *command);
 
