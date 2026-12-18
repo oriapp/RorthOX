@@ -1,0 +1,4 @@
+prog-y := diskirq
+diskirq-y := diskirq.o
+image := test
+ccflags-y := -I$(srctree)/kernel

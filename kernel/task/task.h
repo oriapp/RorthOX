@@ -135,8 +135,9 @@ void task_next(void) __attribute__((noreturn));
 // Does not return: the caller's kernel stack is dropped. Set the task's result first
 // (arch_task_set_return).
 void task_sleep_until(uint32_t deadline) __attribute__((noreturn));
-// Wakes every sleeping task whose deadline is due at now (wrap-safe). IF=0, from the PIT tick.
-// A task waiting for a key stays: only its key wakes it.
+// Wakes every sleeping task whose deadline is due at now (wrap-safe). IF=0, from the PIT tick,
+// which comes from ring 3, the idle loop or a disk wait. A task waiting for a key stays: only its
+// key wakes it.
 void task_wake_sleepers(uint32_t now);
 int task_switch(struct task *task);
 int task_page(void);

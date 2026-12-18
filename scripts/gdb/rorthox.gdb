@@ -17,6 +17,7 @@
 #   rx-syscalls [<number>|off]  print each syscall (or only <number>) as it is called; off stops it
 #   rx-kbd                      lock keys, the keyboard LED update in flight, who gets the keys
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
+#   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -328,6 +329,34 @@ class RxIrqs(gdb.Command):
             int(gdb.parse_and_eval("spurious_irq15")) & 0xFFFFFFFF))
 
 
+class RxAta(gdb.Command):
+    """The disk driver (kernel/disk/disk.c): whether its waits poll (boot) or halt until IRQ 14,
+    the command in flight, the last status a wait read, IRQ 14's count and the failed commands."""
+
+    COMMANDS = {0x20: "READ SECTORS", 0x30: "WRITE SECTORS", 0xE7: "FLUSH CACHE", 0xEC: "IDENTIFY DEVICE"}
+    STATUS_BITS = ((0x80, "BSY"), (0x40, "DRDY"), (0x20, "DF"), (0x08, "DRQ"), (0x01, "ERR"))
+
+    def __init__(self):
+        super().__init__("rx-ata", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        mode = int(gdb.parse_and_eval("ata_irq_mode"))
+        print("waits: %s" % ("halt until IRQ 14 or the next tick" if mode else "poll (boot)"))
+        command = int(gdb.parse_and_eval("ata_command")) & 0xFF
+        if command:
+            print("command: 0x%02x %s" % (command, self.COMMANDS.get(command, "?")))
+        else:
+            print("command: none")
+        status = int(gdb.parse_and_eval("ata_last_status")) & 0xFF
+        bits = [name for bit, name in self.STATUS_BITS if status & bit]
+        print("last status: 0x%02x %s" % (status, " ".join(bits) if bits else "-"))
+        print("irq 14: %d" % (int(gdb.parse_and_eval("irq_count[14]")) & 0xFFFFFFFF))
+        print("timeouts: %d  errors: %d" % (
+            int(gdb.parse_and_eval("ata_timeouts")) & 0xFFFFFFFF,
+            int(gdb.parse_and_eval("ata_errors")) & 0xFFFFFFFF))
+
+
 RxTasks()
 RxCurrent()
 RxPagewalk()
@@ -335,5 +364,6 @@ RxLog()
 RxSyscalls()
 RxKbd()
 RxIrqs()
+RxAta()
 rx_setup()
 end

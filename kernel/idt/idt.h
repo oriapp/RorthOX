@@ -6,9 +6,10 @@
 
 struct interrupt_frame;
 // IRQ callbacks run with IF=0 and kernel addressing. frame->cs & 3 tells where the IRQ came
-// from: 3 = a user task, 0 = the idle loop in task_next (frame ends after flags).
+// from: 3 = a user task, 0 = the idle loop in task_next or a disk wait (frame ends after flags).
 // From ring 0 a callback must return: it never frees a task or process and never switches
 // tasks (no task_next), or the idle loop keeps a stale task list and its stack never unwinds.
+// No callback does disk I/O (the disk wait panics inside one).
 typedef void(*INTERRUPT_CALLBACK_FUNCTION)(struct interrupt_frame *frame);
 
 
@@ -77,12 +78,17 @@ void pic_send_eoi(int interrupt);
 int pic_irq_enter(int interrupt);
 // Copies all RORTHOX_IRQ_LINES counters, IRQ 0 first (call with IF=0 for one instant).
 void pic_irq_counts(uint32_t counts[RORTHOX_IRQ_LINES]);
+// Opens IRQ line irq (0-15) in its PIC's mask. Call with IF=0, after its callback is registered.
+void pic_unmask(int irq);
 extern uint32_t irq_count[RORTHOX_IRQ_LINES];
 extern uint32_t spurious_irq7;
 extern uint32_t spurious_irq15;
 void enable_interrupts(void);
 void disable_interrupts(void);
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback);
+// 1 while an IRQ callback runs. A callback from ring 3 that switches tasks (the timer) never
+// comes back to clear it: the next entry from ring 3 does, since no callback can be running then.
+int irq_callback_running(void);
 // Called from the stubs in idt.asm only.
 void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr2);
 void *isr80h_handler(int command, struct interrupt_frame *frame);

@@ -20,6 +20,14 @@
  * drive's sector count (after IDENTIFY, before WRITE). FLUSH: ok, slow (past the normal poll
  * limit), ERR, DF, DRQ, BSY forever (gives up within its own limit). A write after a failed one.
  *
+ * IRQ mode (the same driver after disk_enable_interrupts(), with ata-irq.h standing in for the timer and
+ * the halt): writes, IDENTIFY and FLUSH to drives that stay busy halt the CPU instead of polling,
+ * whether INTRQ comes, comes stale before the first halt, or never comes (the timer wakes it: the
+ * first block of a WRITE and a FLUSH on a drive with no INTRQ), also while the tick counter wraps (a
+ * 200-tick FLUSH); ERR and DF are taken at once; a drive that never answers (BSY, DRQ for the first
+ * block, FLUSH, IDENTIFY) gives -EIO after between 10 and 120 s of ticks; a write follows a failed
+ * one. Without disk_enable_interrupts these cases fail.
+ *
  * Prints one line per failing case and "disk-write host check: <failed> of <cases> cases failed".
  */
 #include "host.h"
@@ -37,6 +45,7 @@ unsigned int alarm(unsigned int seconds);
 #define NORMAL_LIMIT 2000000L     // a failing command (not FLUSH) must give up within this
 #define FLUSH_LIMIT 200000000L    // a stuck FLUSH must give up within this
 #define WORDS 256
+static long status_limit = NORMAL_LIMIT; // the limit in use: the IRQ cases set it to HARD_CAP (their bound is in ticks)
 
 enum phase { IDLE, BUSY, DRQ_W, DRQ_ID, DONE, FAILED, FLUSHING };
 
@@ -68,6 +77,8 @@ static struct
     unsigned short *data;
     char first_violation[160];
 } dev;
+
+#include "ata-irq.h"
 
 static void violation(const char *fmt, unsigned int a, unsigned int b)
 {
@@ -198,6 +209,25 @@ static unsigned char status_read(void)
     return status_now();
 }
 
+// A halt (ata-irq.h): the drive moves on with the IRQ, or a tick of drive time passes.
+static int drive_halt(int arrives)
+{
+    if (dev.phase == BUSY || (dev.phase == FLUSHING && dev.flush_reads >= 0))
+    {
+        if (arrives)
+        {
+            dev.countdown = 0;
+            return 1;
+        }
+        dev.countdown = dev.countdown > IRQ_TICK_READS ? dev.countdown - IRQ_TICK_READS : 0;
+    }
+    else if (dev.phase == IDLE && dev.pre_reads > 0)
+    {
+        dev.pre_reads = dev.pre_reads > IRQ_TICK_READS ? dev.pre_reads - IRQ_TICK_READS : 0;
+    }
+    return 0;
+}
+
 unsigned char insb(unsigned short port)
 {
     dev.port_ops++;
@@ -256,7 +286,7 @@ void outw(unsigned short port, unsigned short val)
 void outb(unsigned short port, unsigned char val)
 {
     dev.port_ops++;
-    if (port == 0x3F6)
+    if (irq_port_out(port, val))
     {
         return;
     }
@@ -392,7 +422,7 @@ static int ident(const char *what, int expected, unsigned int sectors_expected)
     }
     if (res != 0 && sectors != 12345)
         return fail(what, "wrote *sectors on failure");
-    if (dev.status_reads > NORMAL_LIMIT)
+    if (dev.status_reads > status_limit)
         return fail(what, "too many status reads");
     return clean(what);
 }
@@ -428,7 +458,7 @@ static int c_id_float(void)
         return fail("status 0xFF", "not refused");
     if (dev.ncmd)
         return fail("status 0xFF", "a command was sent");
-    if (dev.status_reads > NORMAL_LIMIT)
+    if (dev.status_reads > status_limit)
         return fail("status 0xFF", "too many status reads");
     return 0;
 }
@@ -527,7 +557,7 @@ static int write_fails(const char *what, unsigned int lba, int total, long words
         snprintf(m, sizeof(m), "%ld words sent, expected %ld", dev.words_out, words_expected);
         return fail(what, m);
     }
-    if (dev.status_reads > NORMAL_LIMIT + 10000)
+    if (dev.status_reads > status_limit + 10000)
         return fail(what, "too many status reads");
     if (prompt && dev.status_reads - dev.event_reads > 100)
         return fail(what, "kept polling after the failure showed");
@@ -638,23 +668,314 @@ static int c_write_then_read_ok(void)
     return clean("write after a failed one");
 }
 
+// ---- IRQ mode: the driver as the kernel runs it after disk_enable_interrupts() (see disk-ata.c) ----
+
+extern void disk_enable_interrupts(void) __attribute__((weak));
+
+static int irq_begin(const char *what, int mode, int stale, uint32_t start_ticks)
+{
+    if (!disk_enable_interrupts)
+    {
+        printf("    %s: the driver has no IRQ mode (disk_enable_interrupts)\n", what);
+        return 0;
+    }
+    irq.active = 1;
+    irq.mode = mode;
+    irq.stale = 0;
+    irq.ticks = irq.start = start_ticks;
+    disk_enable_interrupts();
+    if (!enable_step_ok(what))
+    {
+        return 0;
+    }
+    dev.status_reads = 0;
+    dev.port_ops = 0;
+    irq.halts = 0;
+    irq.stale = stale;
+    // A dead drive costs what the deadline says in ticks: the bound is the ticks, not the reads.
+    status_limit = HARD_CAP;
+    return 1;
+}
+
+// A failure that the drive shows is taken within a second of ticks; a dead drive is given up on by
+// the deadline.
+static int irq_timed_out(const char *what, int dead)
+{
+    if (dead ? !gave_up_in_time(what) : irq.ticks - irq.start > IRQ_PROMPT_TICKS)
+    {
+        if (!dead)
+        {
+            printf("    %s: took %u ticks to see the failure\n", what, irq.ticks - irq.start);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+// The CPU halted instead of polling: at least min_halts halts, and fewer status reads than max_reads.
+static int irq_halted(const char *what, long min_halts, long max_reads)
+{
+    if (irq.halts < min_halts || dev.status_reads > max_reads)
+    {
+        printf("    %s: %ld halts and %ld status reads (expected at least %ld and at most %ld): it polled\n", what,
+               irq.halts, dev.status_reads, min_halts, max_reads);
+        return 1;
+    }
+    return 0;
+}
+
+// A good write to a drive that is busy for 50000 status reads after the command and after each
+// sector (and for the IDENTIFY that runs first).
+static int irq_write(const char *what, int mode, int stale, uint32_t start_ticks, int total)
+{
+    dev.busy_reads = 50000;
+    if (!irq_begin(what, mode, stale, start_ticks) || write_ok(what, 1000, total))
+    {
+        return 1;
+    }
+    return irq_halted(what, total, 20000L * (total + 1));
+}
+
+// A write that must fail with -EIO after words_expected words.
+static int irq_write_fails(const char *what, int mode, uint32_t start_ticks, int total, long words_expected, int dead)
+{
+    dev.busy_reads = 50000;
+    if (!irq_begin(what, mode, 0, start_ticks) || write_fails(what, 500, total, words_expected, !dead))
+    {
+        return 1;
+    }
+    return irq_timed_out(what, dead);
+}
+
+// FLUSH CACHE with the drive busy for flush_reads status reads: result expected, bounded in halts or ticks.
+static int irq_flush(const char *what, int mode, uint32_t start_ticks, long flush_reads, unsigned char flush_end,
+                     int expected, int dead)
+{
+    dev.flush_reads = flush_reads;
+    dev.flush_end = flush_end;
+    if (!irq_begin(what, mode, 0, start_ticks))
+    {
+        return 1;
+    }
+    int res = disk_flush(disk_get(0));
+    if (res != expected)
+    {
+        printf("    %s: returned %d, expected %d\n", what, res, expected);
+        return 1;
+    }
+    if (count_cmd(0xE7) != 1)
+    {
+        printf("    %s: %d FLUSH commands\n", what, count_cmd(0xE7));
+        return 1;
+    }
+    if (clean(what))
+    {
+        return 1;
+    }
+    if (expected == 0)
+    {
+        // 2,000,000 reads of drive time must not be polled: about 200 ticks of halts and a few
+        // status reads per halt, never millions.
+        return flush_reads > 100000 ? irq_halted(what, 50, 1000000) : irq_halted(what, 1, 100000);
+    }
+    return irq_timed_out(what, dead);
+}
+
+static int c_irq_w1(void)
+{
+    return irq_write("IRQ mode, INTRQ ends each wait", HALT_IRQ, 0, 0, 3);
+}
+static int c_irq_w_tick(void)
+{
+    return irq_write("IRQ mode, INTRQ never comes (timer wake only)", HALT_TICK, 0, 0, 2);
+}
+static int c_irq_w_stale(void)
+{
+    return irq_write("IRQ mode, a stale request ends the first halts", HALT_IRQ, 3, 0, 2);
+}
+static int c_irq_w_wrap(void)
+{
+    return irq_write("IRQ mode, the tick counter wraps inside the wait", HALT_TICK, 0, 0xFFFFFFF8u, 2);
+}
+
+static int c_irq_w_drdy(void)
+{
+    unsigned int s;
+    if (!irq_begin("IRQ mode, DRDY late before WRITE", HALT_TICK, 0, 1))
+    {
+        return 1;
+    }
+    disk_write_capacity(disk_get(0), &s);
+    dev.phase = IDLE; // the drive waits for the next command, now not ready yet
+    dev.pre_reads = 5 * IRQ_TICK_READS;
+    dev.pre_status = 0x10;
+    return write_ok("IRQ mode, DRDY late before WRITE", 100, 2) || irq_halted("IRQ mode, DRDY late before WRITE", 3, 100000);
+}
+
+static int c_irq_w_err(void)
+{
+    dev.fail_sector = 1;
+    dev.fail_status = 0x41;
+    return irq_write_fails("IRQ mode, ERR after sector 1 of 3", HALT_IRQ, 1, 3, WORDS, 0);
+}
+
+static int c_irq_w_df(void)
+{
+    dev.fail_sector = 2;
+    dev.fail_status = 0x60;
+    return irq_write_fails("IRQ mode, DF before sector 3", HALT_IRQ, 1, 3, 2 * WORDS, 0);
+}
+
+static int c_irq_w_end_err(void)
+{
+    dev.end_status = 0x41;
+    return irq_write_fails("IRQ mode, ERR at the end", HALT_IRQ, 1, 2, 2 * WORDS, 0);
+}
+
+static int c_irq_w_bsy(void)
+{
+    dev.fail_sector = 1;
+    dev.fail_status = 0x80;
+    return irq_write_fails("IRQ mode, BSY forever after sector 1", HALT_TICK, 1, 2, WORDS, 1);
+}
+
+static int c_irq_w_nodrq(void)
+{
+    dev.fail_sector = 0;
+    dev.fail_status = 0x50;
+    return irq_write_fails("IRQ mode, DRQ never comes (no INTRQ before the first block)", HALT_TICK, 0xFFFFFF00u, 1, 0, 1);
+}
+
+static int c_irq_id(void)
+{
+    dev.busy_reads = 50000;
+    if (!irq_begin("IRQ mode, IDENTIFY", HALT_IRQ, 0, 0) || ident("IRQ mode, IDENTIFY", 0, 0x8077))
+    {
+        return 1;
+    }
+    return irq_halted("IRQ mode, IDENTIFY", 1, 20000);
+}
+
+static int c_irq_id_stuck(void)
+{
+    dev.id_fail = 0x80;
+    if (!irq_begin("IRQ mode, IDENTIFY BSY forever", HALT_TICK, 0, 1) || ident("IRQ mode, IDENTIFY BSY forever", -EIO, 0))
+    {
+        return 1;
+    }
+    return irq_timed_out("IRQ mode, IDENTIFY BSY forever", 1);
+}
+
+static int c_irq_flush(void)
+{
+    return irq_flush("IRQ mode, FLUSH, INTRQ at the end", HALT_IRQ, 0, 5000, 0x50, 0, 0);
+}
+static int c_irq_flush_tick(void)
+{
+    return irq_flush("IRQ mode, FLUSH, timer wake only (200 ticks)", HALT_TICK, 0, 2000000, 0x50, 0, 0);
+}
+static int c_irq_flush_wrap(void)
+{
+    return irq_flush("IRQ mode, FLUSH, the tick counter wraps", HALT_TICK, 0xFFFFFFF0u, 2000000, 0x50, 0, 0);
+}
+static int c_irq_flush_err(void)
+{
+    return irq_flush("IRQ mode, FLUSH ERR", HALT_IRQ, 0, 5000, 0x41, -EIO, 0);
+}
+static int c_irq_flush_stuck(void)
+{
+    return irq_flush("IRQ mode, FLUSH BSY forever", HALT_TICK, 0, -1, 0x50, -EIO, 1);
+}
+
+static int c_irq_w_after_failure(void)
+{
+    dev.fail_sector = 0;
+    dev.fail_status = 0x41;
+    if (irq_write_fails("IRQ mode, first of two writes, ERR", HALT_IRQ, 0, 1, 0, 0))
+    {
+        return 1;
+    }
+    dev.fail_sector = -1;
+    dev.phase = IDLE;
+    dev.idle_status = 0x41;
+    dev.words_out = 0;
+    fill(20, 1);
+    int res = disk_write_block(disk_get(0), 20, 1, buf);
+    if (res != 0 || !data_ok(20, 1))
+    {
+        return fail("IRQ mode, a write after a failed one", "failed");
+    }
+    return clean("IRQ mode, a write after a failed one");
+}
+
 struct test_case { const char *name; int (*run)(void); };
 static const struct test_case cases[] = {
-    { "id qemu", c_id_qemu }, { "id no flush", c_id_noflush }, { "id w83 11", c_id_w83_invalid },
-    { "id w83 00", c_id_w83_zero }, { "id w0 atapi", c_id_atapi_w0 }, { "id w0 incomplete", c_id_incomplete_w0 },
-    { "id no lba", c_id_nolba },
-    { "id 0 sectors", c_id_zero }, { "id clamp", c_id_clamp }, { "id max", c_id_max }, { "id 4k", c_id_4k },
-    { "id 512 long", c_id_512long }, { "id w106 invalid", c_id_106_invalid }, { "id absent", c_id_absent },
-    { "id float", c_id_float }, { "id abort", c_id_abort }, { "id DF", c_id_df }, { "id no DRQ", c_id_nodrq },
-    { "id stuck", c_id_stuck }, { "id end ERR", c_id_end_err }, { "id DRDY late", c_id_nodrdy }, { "id words", c_id_words },
-    { "id cached", c_id_cached }, { "id fail cached", c_id_fail_cached },
-    { "w 1", c_w1 }, { "w 3", c_w3 }, { "w 256", c_w256 }, { "w slow", c_w_slow }, { "w high", c_w_high },
-    { "w DRDY late", c_w_drdy }, { "w ERR 2", c_w_err2 }, { "w ERR 0", c_w_err0 }, { "w DF", c_w_df },
-    { "w ERR|DRQ", c_w_errdrq }, { "w end ERR", c_w_end_err }, { "w end DF", c_w_end_df },
-    { "w end DRQ", c_w_end_drq }, { "w end BSY", c_w_end_bsy }, { "w BSY", c_w_bsy }, { "w no DRQ", c_w_nodrq },
-    { "w refused", c_w_refused }, { "flush", c_flush_ok }, { "flush slow", c_flush_slow },
-    { "flush ERR", c_flush_err }, { "flush DF", c_flush_df }, { "flush DRQ", c_flush_drq },
-    { "flush stuck", c_flush_stuck }, { "write after failure", c_write_then_read_ok },
+    {"id qemu", c_id_qemu},
+    {"id no flush", c_id_noflush},
+    {"id w83 11", c_id_w83_invalid},
+    {"id w83 00", c_id_w83_zero},
+    {"id w0 atapi", c_id_atapi_w0},
+    {"id w0 incomplete", c_id_incomplete_w0},
+    {"id no lba", c_id_nolba},
+    {"id 0 sectors", c_id_zero},
+    {"id clamp", c_id_clamp},
+    {"id max", c_id_max},
+    {"id 4k", c_id_4k},
+    {"id 512 long", c_id_512long},
+    {"id w106 invalid", c_id_106_invalid},
+    {"id absent", c_id_absent},
+    {"id float", c_id_float},
+    {"id abort", c_id_abort},
+    {"id DF", c_id_df},
+    {"id no DRQ", c_id_nodrq},
+    {"id stuck", c_id_stuck},
+    {"id end ERR", c_id_end_err},
+    {"id DRDY late", c_id_nodrdy},
+    {"id words", c_id_words},
+    {"id cached", c_id_cached},
+    {"id fail cached", c_id_fail_cached},
+    {"w 1", c_w1},
+    {"w 3", c_w3},
+    {"w 256", c_w256},
+    {"w slow", c_w_slow},
+    {"w high", c_w_high},
+    {"w DRDY late", c_w_drdy},
+    {"w ERR 2", c_w_err2},
+    {"w ERR 0", c_w_err0},
+    {"w DF", c_w_df},
+    {"w ERR|DRQ", c_w_errdrq},
+    {"w end ERR", c_w_end_err},
+    {"w end DF", c_w_end_df},
+    {"w end DRQ", c_w_end_drq},
+    {"w end BSY", c_w_end_bsy},
+    {"w BSY", c_w_bsy},
+    {"w no DRQ", c_w_nodrq},
+    {"w refused", c_w_refused},
+    {"flush", c_flush_ok},
+    {"flush slow", c_flush_slow},
+    {"flush ERR", c_flush_err},
+    {"flush DF", c_flush_df},
+    {"flush DRQ", c_flush_drq},
+    {"flush stuck", c_flush_stuck},
+    {"write after failure", c_write_then_read_ok},
+    {"IRQ: w 3", c_irq_w1},
+    {"IRQ: w timer only", c_irq_w_tick},
+    {"IRQ: w stale request", c_irq_w_stale},
+    {"IRQ: w counter wraps", c_irq_w_wrap},
+    {"IRQ: w DRDY late", c_irq_w_drdy},
+    {"IRQ: w ERR", c_irq_w_err},
+    {"IRQ: w DF", c_irq_w_df},
+    {"IRQ: w end ERR", c_irq_w_end_err},
+    {"IRQ: w BSY", c_irq_w_bsy},
+    {"IRQ: w no DRQ", c_irq_w_nodrq},
+    {"IRQ: identify", c_irq_id},
+    {"IRQ: identify stuck", c_irq_id_stuck},
+    {"IRQ: flush", c_irq_flush},
+    {"IRQ: flush timer only", c_irq_flush_tick},
+    {"IRQ: flush counter wraps", c_irq_flush_wrap},
+    {"IRQ: flush ERR", c_irq_flush_err},
+    {"IRQ: flush stuck", c_irq_flush_stuck},
+    {"IRQ: write after failure", c_irq_w_after_failure},
 };
 
 int main(void)

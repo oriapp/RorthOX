@@ -7,6 +7,9 @@
 // 8259A command ports and the non-specific end-of-interrupt command (OCW2).
 #define PIC_MASTER_COMMAND 0x20
 #define PIC_SLAVE_COMMAND 0xA0
+// Reads and writes of the data ports are the interrupt mask register (OCW1) once ICW1-4 are done.
+#define PIC_MASTER_DATA 0x21
+#define PIC_SLAVE_DATA 0xA1
 #define PIC_EOI 0x20
 // OCW3 (D4=0, D3=1). RR=1 with RIS=1 makes the next read of the command port return the ISR;
 // RIS=0 the IRR, which ICW1 selects and the rest of the kernel expects.
@@ -91,4 +94,10 @@ void pic_irq_counts(uint32_t counts[RORTHOX_IRQ_LINES])
     {
         counts[i] = irq_count[i];
     }
+}
+
+void pic_unmask(int irq)
+{
+    uint16_t port = irq < 8 ? PIC_MASTER_DATA : PIC_SLAVE_DATA;
+    outb(port, insb(port) & ~(1 << (irq & 7)));
 }

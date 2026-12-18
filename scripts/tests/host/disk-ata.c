@@ -20,6 +20,15 @@
  * failed one; and requests that are refused before any port is touched (0, -1, 257 sectors, LBAs
  * past 28 bits, a NULL buffer, another disk).
  *
+ * IRQ mode (the same driver after disk_enable_interrupts(), with ata-irq.h standing in for the timer
+ * and the halt): the enable step registers the callback and then opens IRQ 14 (slave IR6) and nothing else, nIEN and SRST clear; good reads
+ * of drives that stay busy halt the CPU instead of polling, whether INTRQ comes, comes stale before
+ * the first halt, or never comes (the timer wakes it), also while the tick counter wraps; ERR, DF and
+ * ERR after the last sector are taken at once; a drive that never answers (BSY, DRQ that never comes,
+ * BSY before the command) gives -EIO after between 10 and 120 s of ticks, also across a wrap; a good
+ * read follows a failed one; a read inside an IRQ callback panics. Polling mode may not call the timer,
+ * the halt or the interrupt controller. Without disk_enable_interrupts the IRQ cases fail.
+ *
  * Prints one line per failing case and "disk-ata host check: <failed> of <cases> cases failed".
  */
 #include "host.h"
@@ -42,6 +51,9 @@ unsigned int alarm(unsigned int seconds);
 #define SLOW_READS 50000
 // ERR, DF or DRQ left after the last sector must be seen within this many status reads.
 #define PROMPT_READS 100
+// A dead drive must be given up on within this many status reads (poll mode). The IRQ mode cases set the
+// limit to HARD_CAP: their bound is the deadline in ticks (ata-irq.h).
+static long status_read_limit = POLL_LIMIT;
 
 #define ST_ERR 0x01
 #define ST_DRQ 0x08
@@ -76,6 +88,8 @@ static struct
     long event_reads;            // status_reads when the failure or the end of the command came
     char first_violation[160];
 } dev;
+
+#include "ata-irq.h"
 
 static int violation(const char *fmt, unsigned int a, unsigned int b)
 {
@@ -154,6 +168,25 @@ static unsigned char status_read(void)
     return status_now();
 }
 
+// A halt (ata-irq.h): the drive moves on with the IRQ, or a tick of drive time passes.
+static int drive_halt(int arrives)
+{
+    if (dev.phase == BUSY)
+    {
+        if (arrives)
+        {
+            dev.countdown = 0;
+            return 1;
+        }
+        dev.countdown = dev.countdown > IRQ_TICK_READS ? dev.countdown - IRQ_TICK_READS : 0;
+    }
+    else if (dev.phase == PRE && dev.pre_reads > 0)
+    {
+        dev.countdown += IRQ_TICK_READS;
+    }
+    return 0;
+}
+
 unsigned char insb(unsigned short port)
 {
     dev.port_ops++;
@@ -207,7 +240,7 @@ unsigned short insw(unsigned short port)
 void outb(unsigned short port, unsigned char val)
 {
     dev.port_ops++;
-    if (port == 0x3F6)
+    if (irq_port_out(port, val))
     {
         return; // device control
     }
@@ -356,9 +389,9 @@ static int read_fails(const char *what, unsigned int lba, int count, long words_
         printf("    %s: returned %d, expected %d\n", what, res, -EIO);
         ok = 0;
     }
-    else if (dev.status_reads > POLL_LIMIT)
+    else if (dev.status_reads > status_read_limit)
     {
-        printf("    %s: gave up only after %ld status reads (limit %ld)\n", what, dev.status_reads, POLL_LIMIT);
+        printf("    %s: gave up only after %ld status reads (limit %ld)\n", what, dev.status_reads, status_read_limit);
         ok = 0;
     }
     else if (prompt && dev.status_reads - dev.event_reads > PROMPT_READS)
@@ -571,6 +604,220 @@ static int c_refused(void)
     return failed;
 }
 
+// ---- IRQ mode: the driver as the kernel runs it after disk_enable_interrupts() ----
+
+// disk_enable_interrupts() is the driver's switch to IRQ mode; without it every IRQ case fails.
+extern void disk_enable_interrupts(void) __attribute__((weak));
+
+// Switch to IRQ mode the way the kernel does, then forget the enable step's own port traffic.
+// stale: halts that end at once with nothing changed (a request left over from before).
+// A drive that is not ready for a command yet (set after the enable step, which selects the drive and
+// must find it idle): BSY or the like for pre_arm.reads status reads, -1 for ever.
+static struct
+{
+    int on;
+    long reads;
+    unsigned char status;
+} pre_arm;
+
+static int irq_begin(const char *what, int mode, int stale, uint32_t start_ticks)
+{
+    if (!disk_enable_interrupts)
+    {
+        printf("    %s: the driver has no IRQ mode (disk_enable_interrupts)\n", what);
+        return 0;
+    }
+    irq.active = 1;
+    irq.mode = mode;
+    irq.stale = 0;
+    irq.ticks = irq.start = start_ticks;
+    disk_enable_interrupts();
+    if (!enable_step_ok(what))
+    {
+        return 0;
+    }
+    dev.status_reads = 0;
+    dev.port_ops = 0;
+    irq.halts = 0;
+    irq.stale = stale;
+    status_read_limit = HARD_CAP;
+    if (pre_arm.on)
+    {
+        dev.phase = PRE;
+        dev.pre_reads = pre_arm.reads;
+        dev.pre_status = pre_arm.status;
+        dev.countdown = 0;
+    }
+    return 1;
+}
+
+// A good read of a drive that is busy for 50000 status reads per sector: the CPU halts for it
+// (at least once per sector, and far fewer status reads than polling would need).
+static int irq_read(const char *what, int mode, int stale, uint32_t start_ticks, int count)
+{
+    dev.busy_reads = SLOW_READS;
+    if (!irq_begin(what, mode, stale, start_ticks) || read_ok(what, 2000, count))
+    {
+        return 1;
+    }
+    if (irq.halts < count || dev.status_reads > 20000L * count)
+    {
+        printf("    %s: %ld halts and %ld status reads for %d busy sectors: it polled\n", what, irq.halts,
+               dev.status_reads, count);
+        return 1;
+    }
+    return 0;
+}
+
+// A read that must fail. dead: the drive never answers, so it is given up on by the deadline
+// (in ticks); else the drive shows the failure and it is taken within a second of ticks.
+static int irq_read_fails(const char *what, int mode, uint32_t start_ticks, unsigned int lba, int count,
+                          long words_expected, int dead)
+{
+    if (!irq_begin(what, mode, 0, start_ticks) || read_fails(what, lba, count, words_expected, !dead))
+    {
+        return 1;
+    }
+    if (dead ? !gave_up_in_time(what) : irq.ticks - irq.start > IRQ_PROMPT_TICKS)
+    {
+        if (!dead)
+        {
+            printf("    %s: took %u ticks to see the failure\n", what, irq.ticks - irq.start);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int c_irq_read(void)
+{
+    return irq_read("IRQ mode, INTRQ ends each wait", HALT_IRQ, 0, 100, 3);
+}
+static int c_irq_read_tick(void)
+{
+    return irq_read("IRQ mode, INTRQ never comes (timer wake only)", HALT_TICK, 0, 100, 3);
+}
+static int c_irq_read_stale(void)
+{
+    return irq_read("IRQ mode, a stale request ends the first halts", HALT_IRQ, 3, 100, 2);
+}
+static int c_irq_read_wrap(void)
+{
+    return irq_read("IRQ mode, the tick counter wraps inside the wait", HALT_TICK, 0, 0xFFFFFFF8u, 2);
+}
+static int c_irq_read_256(void)
+{
+    dev.busy_reads = 10;
+    if (!irq_begin("IRQ mode, 256 sectors", HALT_IRQ, 0, 5))
+    {
+        return 1;
+    }
+    return read_ok("IRQ mode, 256 sectors", 0x123400, 256);
+}
+
+static int c_irq_err(void)
+{
+    dev.busy_reads = SLOW_READS;
+    dev.fail_sector = 0;
+    dev.fail_status = ST_DRDY | ST_ERR;
+    return irq_read_fails("IRQ mode, ERR on the first sector", HALT_IRQ, 1, 5000, 1, 0, 0);
+}
+
+static int c_irq_df_later(void)
+{
+    dev.busy_reads = SLOW_READS;
+    dev.fail_sector = 1;
+    dev.fail_status = ST_DRDY | ST_DF;
+    return irq_read_fails("IRQ mode, DF on sector 2 of 3", HALT_IRQ, 1, 6000, 3, SECTOR_WORDS, 0);
+}
+
+static int c_irq_end_err(void)
+{
+    dev.end_status = ST_DRDY | ST_ERR;
+    return irq_read_fails("IRQ mode, ERR after the last sector", HALT_IRQ, 1, 9000, 2, 2 * SECTOR_WORDS, 0);
+}
+
+static int c_irq_stuck(void)
+{
+    dev.fail_sector = 0;
+    dev.fail_status = ST_BSY;
+    return irq_read_fails("IRQ mode, BSY that never ends", HALT_TICK, 1, 7000, 1, 0, 1);
+}
+
+static int c_irq_stuck_wrap(void)
+{
+    dev.fail_sector = 1;
+    dev.fail_status = ST_BSY | ST_DRQ;
+    return irq_read_fails("IRQ mode, BSY with DRQ that never ends, the tick counter wraps", HALT_TICK, 0xFFFFFF00u, 7000, 2,
+                          SECTOR_WORDS, 1);
+}
+
+static int c_irq_no_drq(void)
+{
+    dev.fail_sector = 0;
+    dev.fail_status = 0x50;
+    return irq_read_fails("IRQ mode, DRQ that never comes", HALT_TICK, 1, 8000, 1, 0, 1);
+}
+
+static int c_irq_pre_stuck(void)
+{
+    pre_arm.on = 1;
+    pre_arm.reads = -1;
+    pre_arm.status = ST_BSY;
+    int res = irq_read_fails("IRQ mode, BSY that never ends before the command", HALT_TICK, 1, 9500, 1, 0, 1);
+    if (!res && dev.commands != 0)
+    {
+        printf("    IRQ mode, BSY that never ends before the command: a command was sent\n");
+        res = 1;
+    }
+    return res;
+}
+
+static int c_irq_pre_slow(void)
+{
+    pre_arm.on = 1;
+    pre_arm.reads = 5 * IRQ_TICK_READS;
+    pre_arm.status = ST_BSY | ST_DRQ;
+    if (!irq_begin("IRQ mode, BSY and DRQ for five ticks before the command", HALT_TICK, 0, 1))
+    {
+        return 1;
+    }
+    return read_ok("IRQ mode, BSY and DRQ for five ticks before the command", 3000, 2);
+}
+
+static int c_irq_after_failure(void)
+{
+    dev.fail_sector = 0;
+    dev.fail_status = ST_DRDY | ST_ERR;
+    dev.busy_reads = SLOW_READS;
+    if (irq_read_fails("IRQ mode, first of two reads, ERR", HALT_IRQ, 1, 10000, 1, 0, 0))
+    {
+        return 1;
+    }
+    dev.fail_sector = -1;
+    dev.commands = 0;
+    dev.data_words = 0;
+    dev.status_reads = 0;
+    irq.halts = 0;
+    return read_ok("IRQ mode, a good read after a failed one", 11000, 2);
+}
+
+// A disk wait must never run inside an IRQ callback: the driver stops the kernel (PANIC, which the
+// model takes as a pass) before it halts with that IRQ in service.
+static int c_irq_in_callback(void)
+{
+    if (!irq_begin("IRQ mode, a disk read inside an IRQ callback", HALT_IRQ, 0, 0))
+    {
+        return 1;
+    }
+    irq.in_callback = 1;
+    irq.panic_expected = 1;
+    buffer_fill();
+    disk_read_block(disk_get(0), 100, 1, buffer);
+    printf("    IRQ mode, a disk read inside an IRQ callback: it did not panic\n");
+    return 1;
+}
+
 struct test_case
 {
     const char *name;
@@ -578,30 +825,45 @@ struct test_case
 };
 
 static const struct test_case cases[] = {
-    { "1 sector", c_one },
-    { "3 sectors, LBA bits 24-27", c_three },
-    { "255 sectors", c_255 },
-    { "256 sectors", c_256 },
-    { "last LBA28 sector", c_last },
-    { "slow sectors", c_slow },
-    { "BSY|DRQ before the command", c_pre_bsy },
-    { "DRQ before the command", c_pre_drq },
-    { "stale ERR", c_stale_err },
-    { "ERR", c_err },
-    { "ERR|DRQ", c_err_drq },
-    { "DF", c_df },
-    { "DF|DRQ", c_df_drq },
-    { "ERR on a later sector", c_err_later },
-    { "stuck BSY", c_bsy_stuck },
-    { "stuck BSY|DRQ", c_bsy_drq_stuck },
-    { "no DRQ", c_no_drq },
-    { "ERR at the end", c_end_err },
-    { "DF at the end", c_end_df },
-    { "DRQ at the end", c_end_drq },
-    { "BSY at the end", c_end_bsy },
-    { "stuck BSY before the command", c_pre_stuck },
-    { "good read after a failed one", c_after_failure },
-    { "refused requests", c_refused },
+    {"1 sector", c_one},
+    {"3 sectors, LBA bits 24-27", c_three},
+    {"255 sectors", c_255},
+    {"256 sectors", c_256},
+    {"last LBA28 sector", c_last},
+    {"slow sectors", c_slow},
+    {"BSY|DRQ before the command", c_pre_bsy},
+    {"DRQ before the command", c_pre_drq},
+    {"stale ERR", c_stale_err},
+    {"ERR", c_err},
+    {"ERR|DRQ", c_err_drq},
+    {"DF", c_df},
+    {"DF|DRQ", c_df_drq},
+    {"ERR on a later sector", c_err_later},
+    {"stuck BSY", c_bsy_stuck},
+    {"stuck BSY|DRQ", c_bsy_drq_stuck},
+    {"no DRQ", c_no_drq},
+    {"ERR at the end", c_end_err},
+    {"DF at the end", c_end_df},
+    {"DRQ at the end", c_end_drq},
+    {"BSY at the end", c_end_bsy},
+    {"stuck BSY before the command", c_pre_stuck},
+    {"good read after a failed one", c_after_failure},
+    {"refused requests", c_refused},
+    {"IRQ: reads, INTRQ", c_irq_read},
+    {"IRQ: reads, timer only", c_irq_read_tick},
+    {"IRQ: reads, stale request", c_irq_read_stale},
+    {"IRQ: reads, tick counter wraps", c_irq_read_wrap},
+    {"IRQ: 256 sectors", c_irq_read_256},
+    {"IRQ: ERR", c_irq_err},
+    {"IRQ: DF on a later sector", c_irq_df_later},
+    {"IRQ: ERR at the end", c_irq_end_err},
+    {"IRQ: stuck BSY", c_irq_stuck},
+    {"IRQ: stuck BSY|DRQ, counter wraps", c_irq_stuck_wrap},
+    {"IRQ: no DRQ", c_irq_no_drq},
+    {"IRQ: stuck BSY before the command", c_irq_pre_stuck},
+    {"IRQ: slow BSY before the command", c_irq_pre_slow},
+    {"IRQ: good read after a failed one", c_irq_after_failure},
+    {"IRQ: a read inside a callback panics", c_irq_in_callback},
 };
 
 int main(void)

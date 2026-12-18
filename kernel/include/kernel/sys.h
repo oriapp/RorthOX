@@ -14,7 +14,7 @@ void PAUSE(void) __attribute__((noreturn));
 // An NMI is not held back that way: if one comes between sti and hlt, a pending IRQ can run
 // before hlt and the halt then waits for the next interrupt (at most one PIT tick).
 // Returns with IF=0 once the halt has ended; more than one interrupt may run before the cli.
-// The idle loop in task_next is the only caller.
+// The idle loop in task_next and the disk waits in disk.c are the callers.
 void IRQ_ON_AND_PAUSE(void);
 void PANIC(const char *msg, const char *file, int line) __attribute__((noreturn));
 // 1 when EFLAGS.IF is clear. Every kernel path runs with IF=0 except the halt in

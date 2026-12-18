@@ -120,7 +120,8 @@ large/deep directories can delay scheduling and keyboard input.
 
 ## Writing files
 
-The disk is driven by polling: IRQ14 stays masked, and every disk write runs inside the syscall with interrupts off.
+Every disk write runs inside the syscall: while the drive works the CPU halts until IRQ 14 or the next tick, but no
+other task runs until the call returns ([how the disk waits](devices.md#disk)).
 Before a write changes anything, the kernel checks that both FAT copies are the same (once per boot), that the
 file's cluster chain is intact and exactly as long as its size needs, and that there are enough free clusters. If
 any check fails, the call returns an error and nothing has been written. A handle checks the chain once and keeps
@@ -218,7 +219,7 @@ counted a directory's entries without following its cluster chain.
 
 ## What works
 
-- **Disk:** ATA PIO (LBA28) with polling and status checks: reads, writes (WRITE SECTORS), FLUSH CACHE, and IDENTIFY
+- **Disk:** ATA PIO (LBA28) with status checks, woken by IRQ 14 (polled while the kernel boots): reads, writes (WRITE SECTORS), FLUSH CACHE, and IDENTIFY
   DEVICE to find out whether and how far the disk can be written.
 - **FAT16:** a path parser (`0:/dir/file`), a small VFS and a FAT16 driver with ASCII VFAT long names,
   8.3 aliases, subdirectories and cluster chains. It can create files in existing directories, truncate them, overwrite them in place, append to them and remove them, create and remove directories, and rename and move files and directories.
@@ -285,9 +286,10 @@ counted a directory's entries without following its cluster chain.
   write until the image is repaired), a file with more clusters than its size (it reads, but append and write
   return `-EIO`), or bytes overwritten in place only partly. Nothing marks the volume dirty, so run `fsck.fat -n`
   after a crash. The order has been checked against a disk model and in QEMU, not with power cuts on a real drive.
-- **Disk writes stop everything else.** The driver polls with IRQ14 masked and interrupts off, so a long write
-  (zero-filling a new 2 KiB cluster on the default image, several flushes) delays timer ticks, which makes the clock and sleeps run
-  late, and keys typed meanwhile can be lost. After a timeout or a drive error the driver returns `-EIO` and doesn't
+- **Disk writes stop the other tasks.** While a syscall waits for the drive the CPU halts with interrupts on, so
+  timer ticks and keys still arrive, but no other task runs until the call returns, and a long write (zero-filling a
+  new 2 KiB cluster on the default image, several flushes) holds them all that time. A drive that stops answering
+  holds the system for up to 30 seconds per wait. After a timeout or a drive error the driver returns `-EIO` and doesn't
   reset the drive; if it happened during a file write or flush, file writes stay off until the next boot.
 - **Directory work with interrupts off.** Syscall 24 looks its path up with interrupts off, scanning each directory
   on the path whole (the long-name lookup checks that no second record answers to the name). A directory holds at
@@ -296,13 +298,14 @@ counted a directory's entries without following its cluster chain.
   2 KiB, 4,096 at 512 bytes). On a valid image the directories on one path are distinct, so a call reads at most
   the image's directory storage (about 16 MiB on the default image). A crafted image can point every level of a path at
   one 2 MiB directory: a path of 128 components, the most 259 bytes hold, then makes a call scan 128 x 2 MiB
-  (256 MiB; the 512-slot root is one small part of it). Timer ticks and keys are delayed meanwhile, as during disk writes.
-- **Creating and growing with interrupts off.** A syscall 25 call also runs with interrupts off from start to end.
+  (256 MiB; the 512-slot root is one small part of it). Timer ticks and keys are delayed meanwhile, except while it waits for the disk.
+- **Creating and growing with interrupts off.** A syscall 25 call also runs with interrupts off from start to end,
+  except while it waits for the disk.
   The lookup scans every directory on the path whole, and in the target directory the alias choice and the slot
   reservation each walk it again (the same bounds as a listing: about 16 MiB on a valid image, 128 x 2 MiB on a
   crafted one, plus FAT-chain work). A creation then writes and flushes up to 21 long-name records and the short
   entry, and growing a directory adds at most two zero-filled clusters, each with its FAT entries written to both
-  copies and flushed: one call can delay timer ticks and keys for as long as dozens of synchronous disk writes.
+  copies and flushed: one call can keep the other tasks waiting for as long as dozens of synchronous disk writes.
   Truncating an existing file frees its old chain in the same call. Syscall 20 makes the same lookup, then writes
   up to 21 directory slots and every FAT entry of the file's chain in both copies, with four flushes. Syscall 22
   makes the same lookups and scans as a 25 creation, then zero-fills one cluster and writes its FAT entry in both

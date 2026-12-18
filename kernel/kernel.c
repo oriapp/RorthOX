@@ -94,6 +94,7 @@ void kernel_main(void)
     printc("< -;\n", VGA_COLOR_LIGHT_MAGENTA);
     printtime();
 
+    disk_enable_interrupts();   // after the last boot disk read (the shell load); IRQ 14 can come from the iret below on
     task_run_first_ever_task(); // last: the iret into the shell sets IF=1; never returns
 }
 

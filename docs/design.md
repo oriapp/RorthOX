@@ -150,7 +150,9 @@ Subsystems that only need the heap (the PIT, filesystems, keyboard and disk) reg
 an initcall instead, and `do_initcalls()` runs them right after the heap, level by
 level ([docs/build.md](build.md#initcalls)). Both boot
 paths (the boot sector and GRUB) reach it through the same `kernel_boot_init`, and no step enables
-interrupts: the first IRQ arrives at the `iret` into the shell. When you add a step, put it
+interrupts: the first IRQ arrives at the `iret` into the shell. The disk switches to IRQ 14
+(`disk_enable_interrupts()`) only right before that `iret`, after the last disk read of the boot (the
+shell load), so every boot read polls. When you add a step, put it
 where its needs are met and write the need next to it.
 
 Rules the kernel relies on are checked with `KASSERT()` and `BUG_ON()`
@@ -191,10 +193,15 @@ buffer, without the lockless parts.
 ## Interrupts and locks
 
 The kernel runs with interrupts off. They are on only in ring 3 and in the
-`sti; hlt; cli` windows (the idle loop and, later, the disk wait). With one CPU
+`sti; hlt; cli` windows (the idle loop and the disk wait). With one CPU
 and no preemption inside the kernel, turning interrupts off is all the
 locking there is, so there are no spinlocks. An interrupt callback never
-blocks, never frees a task and never does disk I/O. Save-and-restore helpers
+blocks, never frees a task and never does disk I/O (a disk wait inside one
+panics). A callback that comes in during a disk wait runs on top of the
+syscall that waits, so it must not touch what that syscall may be changing;
+today the timer only counts and wakes sleeping tasks, the keyboard queues a
+key, wakes the task that waits for it and moves the LED update on, and IRQ 14
+only reads the drive's status. Save-and-restore helpers
 for the interrupt flag (`irq_save`, `irq_restore`) are added with their first
 caller, because code without a caller is removed.
 

@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 #
-# Both 8259 PICs must be remapped and masked: boot, run blank.elf (loading it does ATA PIO
-# reads, which raise IRQ14 on the slave), then ask QEMU for the PIC state with "info pic".
+# Both 8259 PICs must be remapped, with only the lines the kernel uses open: boot, run blank.elf
+# (loading it does ATA PIO reads, which raise IRQ14 on the slave), then ask QEMU for the PIC state
+# with "info pic".
 # Master: only IRQ0-2 open, nothing in service.
-# Slave: all masked, nothing in service.
+# Slave: only IRQ14 (input 6, the disk) open, nothing in service, and no request pending on it: the
+# request that the polled boot reads leave latched in the slave (QEMU behaviour: a real 8259A drops an
+# edge that the drive withdrew before the CPU took it) was taken right after the first program started
+# and its interrupt handler found no wait; a later disk wait must not meet it.
 #
 # "info pic" is read with the guest stopped while the shell waits for a key in syscall 33 (the
 # guest-state rendezvous, scripts/tests/lib/guest-state.sh, its quiescent stop), once after boot and
@@ -62,19 +66,22 @@ for tag in boot blank; do
     for chip in pic0 pic1; do
         line=$(tr -d '\r' < "$OUT/pic-$tag.txt" | grep -a -o "^$chip: irr=.*" | tail -1 || true)
         echo "  $tag: ${line:-$chip: none}"
-        for field in irq_base imr isr; do
+        for field in irq_base imr isr irr; do
             value=$(echo "$line" | sed -n "s/.* $field=\([0-9a-f]*\).*/\1/p")
             echo "$chip $field=$value" >> "$OUT/fields-$tag.txt"
         done
     done
 done
 
+irr_bit6_clear() { local v; v=$(sed -n 's/^pic1 irr=//p' "$1"); [ -n "$v" ] && (( (16#$v & 0x40) == 0 )); }
 B="$OUT/fields-boot.txt"
 S="$OUT/fields-blank.txt"
 check "kernel symbols for the rendezvous found"      "$OUT/symbols.txt" "found" line
 check "boot: PIC read while the shell waits for a key" "$OUT/state-boot.txt" "PASS boot_rendezvous" line
 check "boot: master PIC has nothing in service"     "$B" "pic0 isr=00" line
 check "boot: slave PIC has nothing in service"      "$B" "pic1 isr=00" line
+check "boot: slave PIC has only IRQ14 open"         "$B" "pic1 imr=bf" line
+check_that "boot: no request pending on IRQ14"        irr_bit6_clear "$B"
 check_that "blank.elf ran (the kernel reached user mode) and exited with status 0" test "$blank" = 0
 check "PIC read while the shell waits for a key"     "$OUT/state-blank.txt" "PASS blank_rendezvous" line
 check "blank.elf had ended: the shell alone"         "$OUT/state-blank.txt" "PASS blank_task_count" line
@@ -84,6 +91,7 @@ check "master PIC at configured vector"       "$S" "pic0 irq_base=$master_base" 
 check "master PIC masks all but IRQ0-2"      "$S" "pic0 imr=f8" line
 check "master PIC has nothing in service"    "$S" "pic0 isr=00" line
 check "slave PIC at configured vector"        "$S" "pic1 irq_base=$slave_base" line
-check "slave PIC masks everything"           "$S" "pic1 imr=ff" line
+check "slave PIC has only IRQ14 (input 6) open"  "$S" "pic1 imr=bf" line
 check "slave PIC has nothing in service"     "$S" "pic1 isr=00" line
+check_that "no request pending on IRQ14 after blank.elf" irr_bit6_clear "$S"
 finish pic

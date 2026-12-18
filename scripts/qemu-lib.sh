@@ -2,7 +2,9 @@
 # Source this file from a bash test script, then:
 #
 #   qemu_start <image> <outdir>   boot <image>; the debug log (debugcon, port 0xE9) goes to $Q_LOG = <outdir>/debugcon.log,
-#                                 and the exit device (isa-debug-exit) is there, so a program can end QEMU
+#                                 and the exit device (isa-debug-exit) is there, so a program can end QEMU.
+#                                 Q_DRIVE_FILE, when set, is the drive's file= value instead of <image> (a blkdebug: spec),
+#                                 Q_DRIVE_OPTS more drive options (throttling.bps-read=...); both are set before qemu_start
 #   wait_screen <text> <seconds>  poll the VGA text screen until <text> shows up (returns 1 on timeout)
 #   type_line <text>              type <text> and Enter on the PS/2 keyboard
 #   qemu_cmd <monitor command>    send any QEMU monitor command
@@ -157,7 +159,7 @@ qemu_start() {
     exec 3<> "$Q_TMP/monitor"
     timeout "$QEMU_TIMEOUT" "$QEMU" -m "$QEMU_RAM_MIB" -display none -no-reboot \
         -accel "$Q_ACCEL" -cpu "${QEMU_CPU:-qemu32}" \
-        -drive "file=$Q_IMAGE,format=raw,index=0,media=disk" \
+        -drive "file=${Q_DRIVE_FILE:-$Q_IMAGE},format=raw,index=0,media=disk${Q_DRIVE_OPTS:+,$Q_DRIVE_OPTS}" \
         -debugcon "file:$Q_LOG" -serial "${Q_SERIAL:-none}" -monitor stdio \
         ${Q_EXIT_DEVICE[@]+"${Q_EXIT_DEVICE[@]}"} ${Q_KERNEL_ARGS[@]+"${Q_KERNEL_ARGS[@]}"} \
         ${QEMU_FLAGS:-} < "$Q_TMP/monitor" > "$Q_OUT/monitor.log" 2>&1 3<&- &

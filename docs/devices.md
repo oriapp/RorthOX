@@ -1,7 +1,7 @@
 # Devices
 
-How the drivers behave as seen from a program. The code is in `kernel/keyboard`, `kernel/time/rtc` and
-`kernel/idt/pic.c`.
+How the drivers behave as seen from a program. The code is in `kernel/keyboard`, `kernel/time/rtc`,
+`kernel/idt/pic.c` and `kernel/disk`.
 
 ## Keyboard
 
@@ -85,7 +85,8 @@ with syscall 32 (`rorthox_get_time`, [the syscall reference](syscalls.md)) as a 
 The two 8259A PICs are set up at boot (`kernel_boot_init` in `kernel/kernel.asm`) for vectors 0x20-0x27
 (master, IRQ 0-7) and 0x28-0x2F (slave, IRQ 8-15, on the master's IR2), edge triggered, with normal EOIs;
 `kernel/idt/pic.c` sends the EOIs and keeps the counters. A line stays masked until it has a driver: the masks
-set there unmask IRQ 0 (the timer), IRQ 1 (the keyboard) and IRQ 2 (the slave).
+set there unmask IRQ 0 (the timer), IRQ 1 (the keyboard) and IRQ 2 (the slave); the disk driver opens IRQ 14
+right before the first program runs.
 
 - **Counters:** every IRQ is counted per line, in a uint32_t that wraps, before the driver's handler runs.
   Programs read the counters with syscall 34 (`rorthox_irq_counts`, [the syscall reference](syscalls.md)): one
@@ -99,6 +100,36 @@ set there unmask IRQ 0 (the timer), IRQ 1 (the keyboard) and IRQ 2 (the slave).
   counters, shown by `rx-irqs` and the panic report only (syscall 34 returns the 16 lines).
 - **EOI:** the slave first, then the master, after the handler; the timer sends its own before it switches
   tasks.
+
+## Disk
+
+The primary master ATA drive, with PIO and 28-bit LBAs (`kernel/disk/disk.c`): READ SECTORS, WRITE SECTORS,
+FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses it is in
+[the filesystem notes](filesystem.md).
+
+- **Waits:** every step waits for the status register: BSY and DRQ clear before a command (and DRDY for the
+  ones that need it), DRQ for each sector, and at the end BSY clear with no ERR, DF or DRQ. ERR or DF anywhere
+  give `-EIO`. The status register decides every wait; an interrupt only says "look again".
+- **While the kernel boots** (the shell load) the waits poll: they read the status up to 1,000,000 times
+  (100,000,000 for FLUSH CACHE) and give up with `-EIO`.
+- **From the first program on** (`disk_enable_interrupts`, the last step of `kernel_main`): the drive's
+  interrupts are switched on (Device Control 0x08) and IRQ 14 is unmasked. A wait that finds the drive not
+  ready halts the CPU with interrupts on until IRQ 14, the next timer tick or a key, then reads the status
+  again, so the clock keeps running and keys get through during disk I/O. The drive raises IRQ 14 for each
+  sector of a read, after each sector of a write but the first, and at the end of a flush. For the waits it
+  raises nothing for (before a command, the first sector of a write, the end of a read), the driver reads the
+  status 1,000 times before each halt, so a drive that answers within about a millisecond doesn't cost a
+  tick. A lost interrupt costs one tick per wait: if IRQ 14 never arrives, a 4 MiB load takes over a minute.
+- **Deadlines:** 30 seconds for the waits before a command, the first one after it and a flush (a drive
+  in standby may need that long to spin up), 10 seconds between sectors and at the end of a command. Then
+  the call gives up with `-EIO`. The drive isn't reset and the command isn't retried.
+- **Log:** each failed command writes one kernel log line from `ata`: a warning when a wait ran out, an
+  error when the drive reported ERR or DF, with the command, LBA, sector count, status and error registers,
+  the ticks and status reads the wait took, and the count so far. `rx-ata` in gdb shows whether the waits
+  poll or halt, the command in flight, the last status, IRQ 14's count and the failure counts
+  ([debugging](debugging.md)).
+- In QEMU the polled reads at boot leave one IRQ 14 request waiting in the slave PIC. It is taken right after
+  the shell starts, finds no wait and only reads the status.
 
 ## Known limitations
 
@@ -123,3 +154,9 @@ set there unmask IRQ 0 (the timer), IRQ 1 (the keyboard) and IRQ 2 (the slave).
 - The interrupt counters are global: any program that may call syscall 34 sees how often every device
   interrupted, the keyboard's IRQ 1 included, and so can time another program's key presses (like Linux's
   `/proc/interrupts`). A program that pledges `klog` away gives up the call.
+- Nothing else runs while a syscall waits for the disk: the CPU halts until the drive is done. A drive that
+  stops answering holds the whole system for up to 30 seconds per wait (10 between sectors) before the call
+  gives up. The drive is not reset after a timeout, so on a real drive every later command waits again.
+- The disk was only tried in QEMU, which answers the waits without an interrupt at once and never spins
+  down. The interrupt points, the 1,000 status reads before a halt and the deadlines follow the ATA
+  standard but never met a real drive.

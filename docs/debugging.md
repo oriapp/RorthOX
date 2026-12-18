@@ -163,6 +163,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name, its argument registers in hex and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
 | `rx-kbd` | Caps, Num and Scroll Lock, the keyboard LED update in flight (what it waits for, the LED byte, resends, ticks since the last byte) and the process that gets the keys |
 | `rx-irqs` | interrupts per PIC line since boot (the counters syscall 34 returns), then the spurious IRQ 7 and IRQ 15 counts |
+| `rx-ata` | the disk driver: whether its waits poll (boot) or halt until IRQ 14, the command in flight, the last status it read (bits named), IRQ 14's count, and how many commands timed out or failed |
 
 The shell waits for a key in syscall 33 (one call per key), so a trace of every syscall stays quiet
 while it waits; a program that polls with syscall 2 fills it.

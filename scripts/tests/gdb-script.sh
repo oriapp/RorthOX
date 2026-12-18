@@ -8,7 +8,9 @@
 #   - rx-pagewalk finds the same physical page for the program's first page as QEMU's own walk
 #     (monitor gva2gpa) under the same CR3;
 #   - rx-kbd shows Num Lock on (the boot state), no LED update in flight, and the shell getting the keys;
-#   - rx-irqs shows a timer (IRQ 0) count above 0 (the shell runs on timer ticks).
+#   - rx-irqs shows a timer (IRQ 0) count above 0 (the shell runs on timer ticks);
+#   - rx-ata reports the disk counters: IRQ 14 has been taken (the request the polled boot reads leave
+#     latched is delivered once the first program runs) and no command has timed out or failed.
 # gdb reaches the gdbstub's Unix socket through scripts/tests/lib/unix_pipe.py (gdb itself connects only
 # to TCP ports), so tests running side by side don't share port 1234.
 #
@@ -47,7 +49,7 @@ fail() {
     exit 1
 }
 
-echo "gdb-script: rx-tasks, rx-log, rx-pagewalk, rx-kbd and rx-irqs with the shell waiting"
+echo "gdb-script: rx-tasks, rx-log, rx-pagewalk, rx-kbd, rx-irqs and rx-ata with the shell waiting"
 QEMU_FLAGS="-gdb unix:$GDB_DIR/gdb,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
 wait_shell 60 || fail "shell did not start"
 if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
@@ -55,7 +57,7 @@ if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
     timeout 120 gdb-multiarch -nx -batch -x scripts/gdb/rorthox.gdb \
     -ex 'echo @tasks\n' -ex 'rx-tasks' -ex 'echo @log\n' -ex 'rx-log 5' \
     -ex 'echo @walk\n' -ex 'rx-pagewalk 0x400000' -ex 'echo @qemu\n' -ex 'monitor gva2gpa 0x400000' \
-    -ex 'echo @kbd\n' -ex 'rx-kbd' -ex 'echo @irqs\n' -ex 'rx-irqs' \
+    -ex 'echo @kbd\n' -ex 'rx-kbd' -ex 'echo @irqs\n' -ex 'rx-irqs' -ex 'echo @ata\n' -ex 'rx-ata' \
     -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
 sed 's/^/  /' "$OUT/gdb.log"
 echo "exit=$status" > "$OUT/gdb-status.txt"
@@ -66,6 +68,7 @@ section walk > "$OUT/walk.txt"
 section qemu > "$OUT/qemu-walk.txt"
 section kbd > "$OUT/kbd.txt"
 section irqs > "$OUT/irqs.txt"
+section ata > "$OUT/ata.txt"
 klog_lines "$Q_LOG" | tail -n 5 > "$OUT/klog-tail.txt"
 qemu_stop || :
 
@@ -85,4 +88,6 @@ check_that "rx-kbd: Num Lock on, no LED update in flight, the shell gets the key
     bash -c 'grep -qE "caps off .*num on .*scroll off" "$1" && grep -qE "wanted 0x02 .*idle" "$1" &&
         grep -qE "pid [0-9]+ .*0:/shell\.elf" "$1"' _ "$OUT/kbd.txt"
 check_that "rx-irqs: the timer has ticked" grep -qE '^irq +0: [1-9][0-9]*$' "$OUT/irqs.txt"
+check_that "rx-ata: IRQ 14 was taken, no command failed or timed out" \
+    bash -c 'grep -qE "^irq 14: [1-9][0-9]*$" "$1" && grep -qE "^timeouts: 0 +errors: 0$" "$1"' _ "$OUT/ata.txt"
 finish gdb-script

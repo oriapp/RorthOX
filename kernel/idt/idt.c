@@ -23,6 +23,8 @@ _Static_assert(RORTHOX_TOTAL_INTERRUPTS == 256, "x86 has 256 interrupt vectors")
 extern void *interrupt_pointer_table[RORTHOX_TOTAL_INTERRUPTS];
 
 static INTERRUPT_CALLBACK_FUNCTION interrupt_callbacks[RORTHOX_TOTAL_INTERRUPTS];
+// IRQ callbacks in progress (irq_callback_running).
+static int irq_callbacks_in_service;
 
 extern void idt_load(struct idtr_desc *ptr);
 extern void isr80h_wrapper(void);
@@ -64,6 +66,7 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
         current_syscall = -1;
         current_syscall_args.nr = -1;
+        irq_callbacks_in_service = 0;
     }
     if (exception_fatal)
     {
@@ -131,8 +134,8 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
 
     // From ring 3 the task's registers are saved and its addressing is put back before the
     // iret, also when no callback is set (iret to ring 3 drops kernel data selectors). From
-    // ring 0 it is the idle loop in task_next: the frame holds no task state and the idle loop
-    // keeps the kernel addressing.
+    // ring 0 it is the idle loop in task_next or a disk wait (disk.c): the frame holds no task
+    // state and the kernel addressing stays.
     // Interrupt gates clear IF. Checked before kernel_page(), which needs the kernel page directory.
     KASSERT(irqs_disabled());
     // kernel_page() loads the kernel data segments first: ring 3 may have left any selector in
@@ -144,6 +147,8 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
         current_syscall = -1;
         current_syscall_args.nr = -1;
+        // Nor is a callback: a timer tick that switched tasks never came back to count itself out.
+        irq_callbacks_in_service = 0;
     }
     // Counted before the callback: from ring 3 the IRQ0 callback switches tasks and never comes
     // back here. A spurious IRQ7/IRQ15 gets no callback and no EOI here (pic_irq_enter sent the
@@ -162,7 +167,9 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
         {
             task_current_save_state(frame);
         }
+        irq_callbacks_in_service++;
         interrupt_callbacks[interrupt](frame);
+        irq_callbacks_in_service--;
     }
 
     if (from_user)
@@ -216,6 +223,11 @@ int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION i
     return 0;
 }
 
+int irq_callback_running(void)
+{
+    return irq_callbacks_in_service != 0;
+}
+
 // The arguments live in this callee's frame, not in isr80h_handler's: a local array there would
 // make -fstack-protector-strong read the guard in its prologue, through the user's DS, before
 // kernel_page(). noinline keeps it that way at -O2.
@@ -243,6 +255,7 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     kernel_page();
     current_syscall = (uint32_t)command < SYSCALL_COUNT ? command : -1;
     current_syscall_args.nr = -1;
+    irq_callbacks_in_service = 0; // a syscall comes from ring 3, so no IRQ callback is running
     KASSERT(irqs_disabled());
     void *res = 0;
     task_current_save_state(frame); // save the registers from this frame into the task

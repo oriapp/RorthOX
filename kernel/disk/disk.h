@@ -42,6 +42,10 @@ int disk_write_capacity(struct disk *idisk, unsigned int *sectors);
 int disk_write_block(struct disk *idisk, unsigned int lba, int total, const void *buf);
 // FLUSH CACHE: every sector written before it is on the media when this returns 0.
 int disk_flush(struct disk *idisk);
+// From here on disk waits halt with interrupts on until IRQ 14 or the next timer tick, and give up
+// after a deadline in ticks instead of a count of status reads. Before it they poll. Called once,
+// right before the first program runs (needs the IDT, the PIT and the PICs; IF=0).
+void disk_enable_interrupts(void);
 
 #ifdef __cplusplus
 }

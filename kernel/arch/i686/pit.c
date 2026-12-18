@@ -31,8 +31,9 @@ static void pit_tick(struct interrupt_frame *frame)
 {
     if ((frame->cs & 3) != 3)
     {
-        // The idle loop in task_next: count, wake whoever is due and go back to it. It picks
-        // the next task itself, and interrupt_handler sends the EOI.
+        // The idle loop in task_next, or a disk wait halted inside a syscall: count, wake
+        // whoever is due and go back to it. Neither switches tasks here (the idle loop picks
+        // the next task itself), and interrupt_handler sends the EOI.
         jiffies++;
         task_wake_sleepers(jiffies);
         return;
