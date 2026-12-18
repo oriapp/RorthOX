@@ -4,6 +4,7 @@
     "scripts/smoke.sh": 3.4,
     "scripts/tests/abi-lock.sh": 2.0,
     "scripts/tests/argument-oom.sh": 23.0,
+    "scripts/tests/boot-area.sh": 2.0,
     "scripts/tests/boot-args.sh": 5.0,
     "scripts/tests/boot-clock.sh": 7.5,
     "scripts/tests/ci-annotations.sh": 3.0,

@@ -10,9 +10,25 @@ BITS 16
 %ifndef SECTORS_PER_FAT
 %fatal "SECTORS_PER_FAT is not defined (build with make)"
 %endif
-%if KERNEL_SECTORS < 1 || KERNEL_SECTORS > 255
-%fatal "the kernel area must be 1 to 255 sectors (the ATA sector count register is 8 bits)"
+; The kernel must land between KERNEL_LOAD_ADDRESS and the bottom of the boot stack (same rule as the Makefile).
+%if KERNEL_SECTORS < 1 || KERNEL_LOAD_ADDRESS + KERNEL_SECTORS * SECTOR_SIZE > KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE
+%fatal "the kernel area must be at least 1 sector and end below the boot stack"
 %endif
+
+; One READ SECTORS command moves at most this many sectors. The sector count register is
+; 8 bits and 0 there means 256, so a chunk is 1 to 255 sectors.
+ATA_MAX_SECTORS equ 255
+%if ATA_MAX_SECTORS < 1 || ATA_MAX_SECTORS > 255
+%fatal "ATA_MAX_SECTORS must be 1 to 255"
+%endif
+; Status polls before a wait gives up: about 30 s at roughly 1 us per port read, the time a
+; drive may take to spin up or recover.
+ATA_POLLS equ 0x2000000
+; Status register bits (ATA-6 section 7.15)
+ATA_BSY equ 0x80
+ATA_DF  equ 0x20
+ATA_DRQ equ 0x08
+ATA_ERR equ 0x01
 
 CODE_SEG equ gdt_code - gdt_start
 DATA_SEG equ gdt_data - gdt_start
@@ -171,134 +187,104 @@ load32:
     jmp .a20_failed
 
 .a20_on:
-    mov eax, 1          ;   Starting sector, 0 is the boot sector
-    mov ecx, KERNEL_SECTORS ; Number of kernel sectors (ReservedSectors - 1)
-    mov edi, KERNEL_LOAD_ADDRESS  ; Kernel load destination
+    ; Read the kernel area (LBA 1 .. KERNEL_SECTORS) to KERNEL_LOAD_ADDRESS in
+    ; chunks of at most ATA_MAX_SECTORS, one READ SECTORS command each.
+    mov esi, 1          ;   Next LBA; sector 0 is the boot sector
+    mov ebp, KERNEL_SECTORS ; Sectors still to read
+    mov edi, KERNEL_LOAD_ADDRESS ; rep insw carries EDI on from chunk to chunk
+    ; Select the primary master once, so the first status wait polls the drive
+    ; the commands go to (the BIOS may have left the other one selected).
+    mov dx, 0x1F6
+    mov al, 0xE0
+    out dx, al
+.next_chunk:
+    mov ecx, ATA_MAX_SECTORS
+    cmp ebp, ecx
+    jae .read_chunk
+    mov ecx, ebp        ;   Last chunk: 1 .. ATA_MAX_SECTORS - 1 sectors, never 0
+.read_chunk:
+    sub ebp, ecx
     call ata_lba_read
-    ; call ata_lba_write
+    test ebp, ebp
+    jnz .next_chunk
     jmp CODE_SEG: KERNEL_LOAD_ADDRESS
 
-
+; Read ECX (1 .. 255) sectors from LBA ESI to ES:EDI with one READ SECTORS (0x20,
+; PIO data-in). Returns with ESI and EDI past what it read; changes EAX, EBX, ECX
+; and EDX. Any error or timeout ends in boot_error.
 ata_lba_read:
-    mov ebx, eax    ;   Backup the LBA
-    ; Send the highest 8 bits of the lba hard disk controller
-    shr eax, 24     ; Short eax register 24 bits to the right (32 - 24 = 8)
-    ;   EAX after the line above will contain the 8 highest bits of the LBA
-    or eax, 0xE0    ; Select the master drive (there is slave and master)
-    mov dx, 0x1F6
-    out dx, al      ; AL is bits containing highest 8 bits of the LBA
-    ; Finished sending the highest 8 bits of the LBA
-
-    ; Send the total sectors to read
-    mov eax, ecx
+    ; The registers and the command may only be written with BSY = 0 and DRQ = 0
+    ; (ATA-6); QEMU ignores a command written while either is set.
+    push ecx
+    mov bl, ATA_BSY | ATA_DRQ
+    call ata_wait
+    pop ecx
     mov dx, 0x1F2
-    out dx, al
-    ; Finished sending the total sectors to read
-
-    ; Send more bits of the LBA
-    mov eax, ebx    ; Restore the backup LBA
-    mov dx, 0x1F3
-    out dx, al
-    ; Finished sending more bits of the LBA
-
-    ; Send more bits of the LBA
-    mov dx, 0x1F4
-    mov eax, ebx    ; Restore the backup LBA 
+    mov al, cl
+    out dx, al          ;   0x1F2 sector count
+    mov eax, esi
+    add esi, ecx
+    inc edx
+    out dx, al          ;   0x1F3 LBA 0-7
+    inc edx
     shr eax, 8
-    out dx, al
-    ; Finished sending more bits of the LBA
-
-    ; Send upper 16 bits of the LBA
-    mov dx, 0x1F5
-    mov eax, ebx    ; Restore the backup LBA
-    shr eax, 16
-    out dx, al
-    ; Finished sending upper 16 bits of the LBA
-
-    mov dx, 0x1F7
+    out dx, al          ;   0x1F4 LBA 8-15
+    inc edx
+    shr eax, 8
+    out dx, al          ;   0x1F5 LBA 16-23
+    inc edx
+    shr eax, 8
+    or al, 0xE0         ;   LBA mode, master, LBA 24-27
+    out dx, al          ;   0x1F6
+    inc edx
     mov al, 0x20
-    out dx, al
+    out dx, al          ;   0x1F7 READ SECTORS
 
-    ; Read all sectors into memory
 .next_sector:
+    ; One data block per sector: wait for BSY = 0, then the drive must show
+    ; DRQ = 1 with ERR = 0 and DF = 0 (ATA-6 section 9.5, PIO data-in).
     push ecx
-
-; Checking if we need to read
-.try_again:
-    mov dx, 0x1F7
-    in al, dx
-    test al, 8
-    jz .try_again
-
-; We need to read 256 words at a time
+    mov bl, ATA_BSY
+    call ata_wait
+    and al, ATA_ERR | ATA_DF | ATA_DRQ
+    cmp al, ATA_DRQ
+    jne boot_error
     mov ecx, SECTOR_SIZE / 2    ; one sector in words
-    ; ^ Do the insw instruction 256 times
     mov dx, 0x1F0
-    rep insw    ; Input word from I/O port specified in DX into memory location specified in ES:(E)DI
-    ; Reading from port 0x1F0 and storing it into "0x0100000"
+    rep insw            ;   256 words from the data port to ES:EDI
     pop ecx
     loop .next_sector
-    ; End of reading sectors into memory
     ret
 
-ata_lba_write:
-    ; Backup the LBA
-    mov ebx, eax
-
-    ; Send the highest 8 bits of the LBA to hard disk controller
-    shr eax, 24
-    or eax, 0xE0    ; Select the master drive (there is slave and master)
-    mov dx, 0x1F6
-    out dx, al
-
-    ; Send the total sectors to write
-    mov eax, ecx
-    mov dx, 0x1F2
-    out dx, al
-
-    ; Send more bits of the LBA
-    mov eax, ebx
-    mov dx, 0x1F3
-    out dx, al
-
-    ; Send more bits of the LBA
-    mov dx, 0x1F4
-    mov eax, ebx
-    shr eax, 8
-    out dx, al
-
-    ; Send upper 16 bits of the LBA
-    mov dx, 0x1F5
-    mov eax, ebx
-    shr eax, 16
-    out dx, al
-
-    ; Send the command to write sectors
-    mov dx, 0x1F7
-    mov al, 0x30    ; Command for writing sectors
-    out dx, al
-
-    ; Write all sectors from memory
-.next_sector:
-    push ecx
-
-    ; Check if we need to write
-.try_again:
-    mov dx, 0x1F7
+; Wait until the Status bits in BL are all 0 and return the status in AL.
+; First read Alternate Status 4 times and drop the value: the drive may take
+; 400 ns after a command or a data block before Status is valid (ATA-6 section
+; 9), and this read doesn't clear a pending interrupt. Give up after ATA_POLLS
+; reads (a dead drive, or no drive: a floating bus reads 0xFF). Changes ECX
+; and EDX.
+ata_wait:
+    mov dx, 0x3F6
     in al, dx
-    test al, 8
-    jz .try_again
-
-    ; We need to write 256 words at a time
-    mov ecx, SECTOR_SIZE / 2
-    mov dx, 0x1F0
-    rep outsw    ; Output word from memory location specified in DS:(E)SI to I/O port specified in DX
-    ; Writing to port 0x1F0 from "0x0100000" (memory)
-    pop ecx
-    loop .next_sector
-
-    ; End of writing sectors to disk
+    in al, dx
+    in al, dx
+    in al, dx
+    mov dx, 0x1F7
+    mov ecx, ATA_POLLS
+.poll:
+    in al, dx
+    test al, bl
+    loopnz .poll        ;   ECX - 1, again while a bit is set and ECX != 0
+    jnz boot_error      ;   Still set after the last poll
     ret
+
+; A failed or timed-out read: show "BE" (boot error, white on red) in the top
+; left corner and stop.
+boot_error:
+    mov dword [0xB8000], 0x4F454F42
+.halt:
+    cli
+    hlt
+    jmp .halt
 
 times 510-($ - $$) db 0
 dw 0xAA55

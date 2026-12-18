@@ -17,6 +17,11 @@ the same cases.
                                         fsck.fat finds nothing on the unchanged image: for tests
                                         that write and then expect a clean volume.
   legacy-fat-image.py check <image>     exit 1 unless the image has the legacy BPB and length.
+  legacy-fat-image.py batch7 <out>      the layout bin/os.bin had before the boot area grew (batch 7):
+                                        256 reserved sectors, 4-sector clusters, 512 root entries,
+                                        32-sector FATs, 32,968 sectors (8,154 clusters), the root
+                                        label entry, shipped programs read-only. fsck.fat finds
+                                        nothing on it. Prints the geometry as key=value lines.
 
 Run from the repository root after 'make all'. Prints the geometry as key=value lines. The kernel
 area (sectors 1-199) is bin/kernel.bin when it fits there and 199 sectors of zeroes otherwise;
@@ -46,6 +51,18 @@ SHIPPED = ('programs/shell/build/shell.elf', 'programs/blank/build/blank.elf')
 BPB = (b'RORTHOX ' + struct.pack('<HBHBHHBHHHII', SECTOR, 0x80, RESERVED, 2, 64, 0, 0xF8,
                                  SECTORS_PER_FAT, 0x20, 0x40, 0, TOTAL_SECTORS)
        + struct.pack('<BBBI', 0x80, 0, 0x29, 0xD105) + LABEL + b'FAT16   ')
+
+
+# The layout of bin/os.bin up to batch 9: the Makefile's recipe with these numbers (see 'batch7').
+B7_RESERVED = 256
+B7_SECTORS_PER_FAT = 32
+B7_SECTORS_PER_CLUSTER = 4
+B7_ROOT_ENTRIES = 512
+B7_TOTAL_SECTORS = 32968
+B7_CLUSTERS = (B7_TOTAL_SECTORS - B7_RESERVED - 2 * B7_SECTORS_PER_FAT - B7_ROOT_ENTRIES * 32 // SECTOR) // B7_SECTORS_PER_CLUSTER
+B7_BPB = (b'RORTHOX ' + struct.pack('<HBHBHHBHHHII', SECTOR, B7_SECTORS_PER_CLUSTER, B7_RESERVED, 2, B7_ROOT_ENTRIES,
+                                    B7_TOTAL_SECTORS, 0xF8, B7_SECTORS_PER_FAT, 0x20, 0x40, 0, 0)
+          + struct.pack('<BBBI', 0x80, 0, 0x29, 0xD105) + LABEL + b'FAT16   ')
 
 
 def fail(msg):
@@ -107,9 +124,35 @@ def build(variant, out):
     check(out)
 
 
+def build_batch7(out):
+    boot, kernel = read('bin/boot.bin'), read('bin/kernel.bin')
+    if len(boot) != SECTOR or boot[510:512] != b'\x55\xaa':
+        fail('bin/boot.bin is not a boot sector')
+    area = (B7_RESERVED - 1) * SECTOR
+    kernel = kernel if len(kernel) <= area else bytes(area)
+    image = bytearray(boot[:3] + B7_BPB + boot[62:] + kernel + bytes(B7_TOTAL_SECTORS * SECTOR - SECTOR - len(kernel)))
+    for fat in (B7_RESERVED, B7_RESERVED + B7_SECTORS_PER_FAT):
+        image[fat * SECTOR:fat * SECTOR + 4] = b'\xf8\xff\xff\xff'
+    root = (B7_RESERVED + 2 * B7_SECTORS_PER_FAT) * SECTOR
+    image[root:root + 12] = LABEL + b'\x08'
+    tmp = out + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(image)
+    os.replace(tmp, out)
+    run('mcopy', '-i', out, *SHIPPED, '::')
+    run('mattrib', '-i', out, '+r', *('::' + os.path.basename(p) for p in SHIPPED))
+    data = read(out)
+    if len(data) != B7_TOTAL_SECTORS * SECTOR or data[3:62] != B7_BPB:
+        fail('%s: not the batch 7 layout' % out)
+    print('clusters=%d' % B7_CLUSTERS)
+    print('total_bytes=%d' % len(data))
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] in ('history', 'labelled'):
         build(argv[0], argv[1])
+    elif len(argv) == 2 and argv[0] == 'batch7':
+        build_batch7(argv[1])
     elif len(argv) == 2 and argv[0] == 'check':
         check(argv[1])
     else:

@@ -8,8 +8,14 @@ The default path is my own boot sector:
 
 1. The BIOS loads the boot sector (`kernel/boot/boot.asm`) to 0x7C00.
 2. It loads a flat GDT, sets CR0.PE and far-jumps to 32-bit code.
-3. It reads the kernel area (sectors 1-255, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
-   with one READ SECTORS command (its sector count register is 8 bits, and 0 would mean 256, so the loader asks for at most 255), and jumps there.
+3. It reads the kernel area (sectors 1-511, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
+   and jumps there. It reads in chunks of at most 255 sectors, one READ SECTORS command each (the sector count
+   register is 8 bits, and 0 would mean 256), so 511 sectors take three commands (255, 255 and 1). Before each
+   command it waits until the drive shows BSY and DRQ clear; before each sector it reads the Alternate Status
+   register 4 times and drops the value (the 400 ns a drive may need before its status is valid), waits for BSY
+   to clear and then needs DRQ set with ERR and DF clear. Every wait gives up after about 2^25 status reads
+   (roughly 30 seconds on real hardware). A drive error, a wrong status or a wait that gives up shows `BE`
+   (boot error, white on red) in the top left corner of the screen and halts.
 4. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
 5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT and kernel heap,
@@ -41,28 +47,29 @@ the command line, for `loglevel=` (see `docs/debugging.md`).
 
 ## Disk image
 
-`bin/os.bin` has a boot sector, a kernel area of 255 sectors (130,560 bytes), then FAT16 metadata and data. Its exact
+`bin/os.bin` has a boot sector, a kernel area of 511 sectors (261,632 bytes), then FAT16 metadata and data. Its exact
 length is 16,879,616 bytes (32,968 sectors); the geometry comes from `config.mk`:
 
 | Sectors | What |
 |---|---|
 | 0 | boot sector with the BPB |
-| 1-255 | kernel area (`kernel.bin`; the build fails if it doesn't fit) |
-| 256–287 / 288–319 | FAT 1 and FAT 2 (32 sectors each) |
-| 320–351 | root directory (512 entries, including the volume label) |
-| 352–32967 | data (8,154 clusters of 2 KiB) |
+| 1-511 | kernel area (`kernel.bin`; the build fails if it doesn't fit) |
+| 512–543 / 544–575 | FAT 1 and FAT 2 (32 sectors each) |
+| 576–607 | root directory (512 entries, including the volume label) |
+| 608–32967 | data (8,090 clusters of 2 KiB) |
 
 The build copies `shell.elf`, `blank.elf` and `dmesg.elf` into the root directory with mtools, so no root access is needed,
 and marks them read-only: opening them for writing or appending returns `-ERDONLY`. To replace one in an image,
 clear the flag first (`mattrib -i bin/os.bin -r ::shell.elf`).
 
 The root has 511 file slots after its volume-label entry; unlike subdirectories it cannot grow. Each file
-uses whole 2 KiB clusters (numbers 2–8,155). The BPB and image length agree; the kernel still checks the
+uses whole 2 KiB clusters (numbers 2–8,091). The BPB and image length agree; the kernel still checks the
 actual drive capacity through IDENTIFY before allocating clusters. On this default image, writing past the
 remaining 2 KiB clusters returns `-ENOSPC` (earlier images reached this limit in 64 KiB steps); the
-2 GiB - 1 `-EFBIG` limit is unchanged. Existing FAT16 images with the earlier
-64 KiB-cluster, 64-root-entry layout can still be read. An old image holds its own old kernel in sectors 1-199,
-so don't boot from it: boot this kernel from the GRUB ISO with the old image as drive 0, e.g.
+2 GiB - 1 `-EFBIG` limit is unchanged. Existing FAT16 images with an earlier layout can still be read: the
+64 KiB-cluster, 64-root-entry layout, and the 2 KiB-cluster layout with a 255-sector kernel area. An old image
+holds its own old kernel in its kernel area, so don't boot from it: boot this kernel from the GRUB ISO with the
+old image as drive 0, e.g.
 `qemu-system-i386 -m 128 -drive file=old.img,format=raw,index=0 -cdrom bin/rorthox.iso -boot d`.
 Building a new image does not convert an old image or alter the kernel's BPB-based reader.
 
@@ -97,3 +104,6 @@ qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0,media=disk \
 ## Known limitations
 
 - **GRUB path is BIOS only.** No UEFI, and the ISO has only been booted in QEMU (not VirtualBox, not from USB).
+- **The boot sector always reads the primary master.** It selects that drive (0xE0) and ignores the BIOS boot
+  drive number in DL, so it can't boot the kernel from any other disk. It also writes the drive select before it
+  checks BSY and DRQ, which is fine after the BIOS's own reads but not guaranteed on every controller.

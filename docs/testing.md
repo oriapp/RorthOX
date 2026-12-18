@@ -78,7 +78,7 @@ kernel source with the host compiler (with sanitizers) to check one function aga
 
 | Area | Tests | What they check |
 |---|---|---|
-| Boot and CPU setup | `smoke`, `boot-segments`, `kernel-bss`, `descriptor-tables`, `idt-load`, `interrupt-count`, `pic`, `pit`, `boot-clock` | the shell starts and runs programs with exit status 0; the boot sector's segments, stack and A20; GDT, IDT, PIC and PIT state |
+| Boot and CPU setup | `smoke`, `boot-segments`, `boot-area`, `kernel-bss`, `descriptor-tables`, `idt-load`, `interrupt-count`, `pic`, `pit`, `boot-clock` | the shell starts and runs programs with exit status 0; the boot sector's segments, stack and A20, and its multi-read load of the whole kernel area (every sector in place, a drive error stops the boot); GDT, IDT, PIC and PIT state |
 | GRUB boot | `multiboot-header`, `grub-boot` | the Multiboot header, and the ISO booting through GRUB into the same shell |
 | Exceptions and privilege | `exception-frames`, `exceptions`, `kernel-exceptions`, `early-fault`, `kassert`, `stack-protector`, `panic`, `panic-screen`, `task-flags`, `tss-io` | one frame layout; a user fault ends only that program; kernel faults panic, also before the heap exists; the runtime asserts; the stack protector panics on a smashed canary; ring-3 access to ports and flags |
 | Memory | `heap`, `heap-free`, `heap-checks`, `heap-oom`, `print-oom`, `user-pages`, `isolation`, `write-protect`, `null-page`, `process-limit` | heap rules and running out of memory without a crash or a leak; the debug checks in `kmalloc` and `kfree` (a write past the end or into freed memory panics, bad frees change nothing, the release build leaves them out); user and kernel page permissions; the null page |

@@ -349,7 +349,7 @@ ifneq ($(shell r='$(strip $(RESERVED_SECTORS))'; f='$(strip $(SECTORS_PER_FAT))'
  t='$(strip $(TOTAL_SECTORS))'; \
  for n in "$$r" "$$f" "$$c" "$$e" "$$t"; do [ $${#n} -le 10 ] || exit 1; done; \
  r=$$((r)); f=$$((f)); c=$$((c)); e=$$((e)); t=$$((t)); \
- [ "$$r" -ge 2 ] && [ "$$r" -le 256 ] && \
+ [ "$$r" -ge 2 ] && [ "$$r" -le 65535 ] && \
  [ "$$f" -ge 1 ] && [ "$$f" -le 65535 ] && \
  [ "$$c" -ge 1 ] && [ "$$c" -le 64 ] && [ $$((c & (c - 1))) -eq 0 ] && \
  [ "$$e" -ge 16 ] && [ "$$e" -le 65520 ] && [ $$((e % 16)) -eq 0 ] && \
@@ -359,6 +359,16 @@ ifneq ($(shell r='$(strip $(RESERVED_SECTORS))'; f='$(strip $(SECTORS_PER_FAT))'
  [ "$$clusters" -ge 4101 ] && [ "$$clusters" -le 65508 ] && \
  [ $$((clusters + 2)) -le $$((f * 256)) ] && echo valid),valid)
 $(error FAT16 geometry must fit the BPB fields, sector-aligned root/data, both FATs and 16-cluster type margins)
+endif
+# The boot sector reads the kernel area (RESERVED_SECTORS - 1 sectors, in commands of at most
+# 255) to KERNEL_LOAD_ADDRESS; it must end below the boot stack.
+ifneq ($(shell r='$(strip $(RESERVED_SECTORS))'; a='$(strip $(KERNEL_LOAD_ADDRESS))'; \
+ t='$(strip $(KERNEL_BOOT_STACK_TOP))'; z='$(strip $(KERNEL_BOOT_STACK_SIZE))'; s='$(strip $(SECTOR_SIZE))'; \
+ for n in "$$r" "$$a" "$$t" "$$z" "$$s"; do [ $${#n} -le 10 ] || exit 1; done; \
+ r=$$((r)); a=$$((a)); t=$$((t)); z=$$((z)); s=$$((s)); \
+ [ "$$r" -ge 2 ] && [ "$$r" -le 65535 ] && \
+ [ $$((a + (r - 1) * s)) -le $$((t - z)) ] && echo valid),valid)
+$(error RESERVED_SECTORS must be at most 65535 (BPB field), and the kernel area KERNEL_LOAD_ADDRESS + (RESERVED_SECTORS - 1) * SECTOR_SIZE must end at or below KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE)
 endif
 # Identity values are emitted into C strings and shell assignments.
 ifneq ($(shell printf '%s\n' '$(RORTHOX_NAME)' '$(RORTHOX_VERSION)' | LC_ALL=C grep -Ec '^[A-Za-z0-9][A-Za-z0-9._-]*$$'),2)
