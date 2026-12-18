@@ -13,6 +13,7 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
 #include "isr80h/syscall.h"
+#include "fs/file.h"
 
 // The task the running kernel stack works for (task.h), NULL when there is none.
 struct task *current_task = 0;
@@ -154,11 +155,12 @@ static void task_list_remove(struct task *task)
     task->next = 0;
 }
 
-// A task that is freed or discarded must resume in ring 3 and wait on no queue: one that is
-// blocked still has frames on its kernel stack and may be on a queue.
+// A task that is freed or discarded must resume in ring 3, wait on no queue and not hold the
+// filesystem lock: one that is blocked still has frames on its kernel stack and may be on a queue.
 static void task_check_idle(const struct task *task)
 {
     KASSERT(task->kernel_esp == 0 && !task->waiting_on);
+    KASSERT(!fs_lock_held_by(task));
 }
 
 // The caller must have left this task's CR3 before destroying its owned tables.
@@ -205,15 +207,20 @@ void task_next(void)
 {
     KASSERT(irqs_disabled());
     KASSERT(!current_task || current_task->kernel_esp == 0);
-    // A ring-3 PIT tick comes here from inside its callback, which never counts itself out. The
-    // next task may resume inside the kernel, where the count must be 0 again.
-    irq_callback_abandon();
+    KASSERT(!fs_lock_held_by(current_task));
+    // The next task may resume inside the kernel, where no callback may still be counted: a
+    // ring-3 callback that switches counts itself out first (irq_callback_abandon).
+    KASSERT(!irq_callback_running());
     task_schedule();
 }
 
 void task_schedule(void)
 {
     KASSERT(irqs_disabled());
+    // Free, or held by a task: a lock held with no task (the boot's owner) could never be
+    // given back, and every file call after it would wait for good.
+    int fs_depth;
+    KASSERT(fs_lock_owner(&fs_depth) || fs_depth == 0);
     if (!task_head)
     {
         PANIC("No more tasks\n", __FILE__, __LINE__);
@@ -282,6 +289,8 @@ int task_block(const uint32_t *deadline)
 {
     struct task *task = task_blocking();
     task_kernel_stack_check(task);
+    // task_resume takes the saved context back only from the task's own slot.
+    task_kernel_stack_check_own(task);
 
     struct syscall_record record;
     syscall_record_save(&record);
@@ -310,6 +319,9 @@ int wait_queue_block(struct wait_queue *queue, const uint32_t *deadline)
 {
     struct task *task = task_blocking();
     KASSERT(queue && !task->waiting_on);
+    // A task holding the filesystem lock waits only for the drive, which has a deadline: a wait
+    // with none could need another task's file call, and that one waits for this task.
+    KASSERT(!fs_lock_held_by(task) || deadline);
     task->wait_next = 0;
     if (queue->tail)
     {
@@ -456,10 +468,12 @@ int task_switch(struct task *task)
     return 0;
 }
 
-// A task about to run in ring 3: runnable, not stopped inside the kernel.
+// A task about to run in ring 3: runnable, not stopped inside the kernel, not holding the
+// filesystem lock.
 static void task_check_user(const struct task *task)
 {
     KASSERT(task && task->state == TASK_RUNNABLE && task->kernel_esp == 0);
+    KASSERT(!fs_lock_held_by(task));
 }
 
 void task_enter_user(struct task *task)
@@ -745,6 +759,10 @@ void task_run_first_ever_task(void)
     {
         PANIC("task_run_first_ever_task(): No task exists!\n", __FILE__, __LINE__);
     }
+    // The boot's loads held the filesystem lock with no current task: it must be free again.
+    int depth;
+    fs_lock_owner(&depth);
+    KASSERT(depth == 0);
 
     task_enter_user(task_head);
 }

@@ -10,6 +10,8 @@
 #include "isr80h/syscall.h"
 #include "task/process.h"
 #include "task/task.h"
+#include "fs/file.h"
+#include "disk/disk.h"
 
 /*
  * The panic report after PANIC's first line: what the CPU was doing, where it was called from
@@ -25,6 +27,8 @@
 // Linker script: the image ends at __bss_start, the boot stack's lowest byte is above __bss_end.
 extern char __bss_start[];
 extern char __bss_end[];
+// The task list (task.c), read for the tasks: line.
+extern struct task *task_head;
 
 // One report line, built before it goes to the consoles in one write. text[len] is always 0.
 struct panic_line
@@ -320,6 +324,94 @@ static void panic_task(void)
     line_end(&line);
 }
 
+// One item (" <text>") of a line that lists many. Once an item and a closing " ..." no longer
+// both fit, the line ends with " ..." and takes no more items.
+static void panic_line_item(struct panic_line *line, int *full, const struct panic_line *item)
+{
+    if (*full)
+    {
+        return;
+    }
+    if (line->len + item->len + sizeof(" ...") - 1 > sizeof(line->text) - 2)
+    {
+        line_str(line, " ...");
+        *full = 1;
+        return;
+    }
+    line_str(line, item->text);
+}
+
+// The wait queue a blocked task is on, by name: the filesystem lock's or the disk's.
+static const char *panic_queue_name(const struct wait_queue *queue)
+{
+    if (queue == &fs_lock_waiters)
+    {
+        return "[fs]";
+    }
+    if (queue == &ata_queue)
+    {
+        return "[ata]";
+    }
+    return queue ? "[?]" : "";
+}
+
+// "tasks:", the filesystem lock (fs_lock=free, or fs_lock=<task id>/<depth>, boot for the kernel
+// while it boots), then <task id>:<pid>:<state>[queue] for each task in list order. A task the
+// kernel didn't allocate ends the list with "?". The lock comes first, so a cut never hides it.
+static void panic_tasks(void)
+{
+    struct panic_line line = {.len = 0};
+    int full = 0;
+    line_str(&line, "tasks: fs_lock=");
+    int depth;
+    const struct task *owner = fs_lock_owner(&depth);
+    if (!depth)
+    {
+        line_str(&line, "free");
+    }
+    else
+    {
+        if (!owner)
+        {
+            line_str(&line, "boot");
+        }
+        else if (panic_heap_object(owner, sizeof(*owner)))
+        {
+            line_dec(&line, owner->id);
+        }
+        else
+        {
+            line_word(&line, (uintptr_t)owner);
+        }
+        line_str(&line, "/");
+        line_dec(&line, depth);
+    }
+
+    // One task per process: a longer list is broken, and the bound stops one that goes round.
+    const struct task *task = task_head;
+    for (int count = 0; task && count <= RORTHOX_MAX_PROCESSES; count++)
+    {
+        struct panic_line item = {.len = 0};
+        if (count == RORTHOX_MAX_PROCESSES || !panic_heap_object(task, sizeof(*task)) || !task->process ||
+            !panic_heap_object(task->process, sizeof(*task->process)))
+        {
+            line_str(&item, " ?");
+            panic_line_item(&line, &full, &item);
+            break;
+        }
+        line_str(&item, " ");
+        line_dec(&item, task->id);
+        line_str(&item, ":");
+        line_dec(&item, task->process->id);
+        line_str(&item, ":");
+        line_str(&item, panic_task_state(task->state));
+        line_str(&item, panic_queue_name(task->waiting_on));
+        panic_line_item(&line, &full, &item);
+        task = task->next;
+    }
+    line_end(&line);
+}
+
 static void panic_syscall(void)
 {
     struct panic_line line = {.len = 0};
@@ -354,8 +446,7 @@ static void panic_syscall(void)
     line_end(&line);
 }
 
-// One " <prefix><irq>:<count>" item of the irqs: line. Once an item and a closing " ..." no
-// longer both fit, the line ends with " ..." and takes no more items.
+// One " <prefix><irq>:<count>" item of the irqs: line (panic_line_item cuts the line).
 static void panic_irq_item(struct panic_line *line, int *full, const char *prefix, uint32_t irq, uint32_t count)
 {
     struct panic_line item = {.len = 0};
@@ -364,17 +455,7 @@ static void panic_irq_item(struct panic_line *line, int *full, const char *prefi
     line_dec(&item, irq);
     line_str(&item, ":");
     line_dec(&item, count);
-    if (*full)
-    {
-        return;
-    }
-    if (line->len + item.len + sizeof(" ...") - 1 > sizeof(line->text) - 2)
-    {
-        line_str(line, " ...");
-        *full = 1;
-        return;
-    }
-    line_str(line, item.text);
+    panic_line_item(line, full, &item);
 }
 
 // "irqs:" and the lines that have had interrupts, as <irq>:<count>, then the spurious IRQ7 and
@@ -542,6 +623,7 @@ void panic_report(uintptr_t panic_ebp)
     line_end(&line);
 
     panic_task();
+    panic_tasks();
     panic_syscall();
     panic_irqs();
     panic_backtrace(first, count, ebp);

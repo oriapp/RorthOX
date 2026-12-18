@@ -1,6 +1,7 @@
 """kernel-stacks.sh, debugger side: every task enters the kernel on a stack of its own.
 
-kernel_stacks.py <socket> <map> <results> task_process=<offset> process_id=<offset> task_state=<offset>   (offsets in hex)
+kernel_stacks.py <socket> <map> <results> task_process=<offset> process_id=<offset> task_state=<offset>
+                 task_kernel_esp=<offset>   (offsets in hex)
 
 Three tasks (process ids 0, 1 and 2: programs/stktest) sleep in a loop. At every syscall entry
 (isr80h_handler) the debugger reads the TSS esp0 and the CPU frame the entry left there, and it
@@ -12,6 +13,9 @@ checks, once every task has been seen four times:
   - an entry of another task never changes the frame at the first process's top (the three tasks'
     frames differ, so a shared stack would show);
   - the lowest word of every slot holds the same non-zero guard word.
+Then it waits for a stop at which a task is blocked on the disk wait (the last process reads its file on a
+throttled drive: the wait queue of the ATA channel holds it) and checks that the stack pointer saved for it
+lies inside its own slot, where it resumes.
 Then, while the task of process 1 sleeps, it writes 0 over the lowest word of its slot and lets the guest
 run: the next switch to that task must reach PANIC before the task enters the kernel again (the shell
 script looks at the panic report on the debug log).
@@ -26,6 +30,7 @@ from rsp import Results, Rsp, RspError, kernel_stack_top, read_config, read_map
 STOPS = 4           # entries seen of each task before judging
 MIN_SLOT = 0x4000   # a slot must hold the deepest kernel path (about 7 KiB) several times
 SLEEPING = 1        # enum task_state
+BLOCKED = 3
 
 
 def main():
@@ -99,6 +104,29 @@ def main():
                 words.add(r.read32(t - slot))
         res.add("guard_words", len(words) == 1 and 0 not in words, "lowest words of the slots %s" %
                 sorted(hex(w) for w in words))
+
+        # A task blocked in the disk wait: kernel_esp is where it resumes, on its own slot. task_schedule is
+        # entered right after the blocking task has saved it; the waiter is the head of the ATA channel's wait
+        # queue.
+        blocked = None
+        queue, schedule = symbols.get("ata_queue"), symbols.get("task_schedule")   # a kernel whose disk wait doesn't block has no queue
+        if queue and schedule:
+            r.add_breakpoint(schedule)
+            limit = time.monotonic() + 30
+            while blocked is None and time.monotonic() < limit:
+                if r.cont(30) == schedule:
+                    head = r.read32(queue + opt["wait_queue_head"])
+                    if head and r.read32(head + opt["task_state"]) == BLOCKED:
+                        blocked = head
+            r.remove_breakpoint(schedule)
+        if blocked is None:
+            res.add("blocked_esp_in_own_slot", False, "no task was seen blocked on the disk wait")
+        else:
+            pid = r.read32(r.read32(blocked + opt["task_process"]) + opt["process_id"]) & 0xFFFF
+            esp = r.read32(blocked + opt["task_kernel_esp"])
+            top = (t0, t1, t2)[pid] if pid < 3 else 0
+            res.add("blocked_esp_in_own_slot", top and top - slot <= esp < top,
+                    "process %d blocked with saved esp %#x, its slot is [%#x, %#x)" % (pid, esp, top - slot, top))
 
         # Break the guard of process 1 while its task sleeps; its next switch must panic.
         if slot < MIN_SLOT:

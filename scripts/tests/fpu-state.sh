@@ -17,8 +17,8 @@
 #   disk  the default boot. The shell starts fputest.elf (A), which starts "fresh" children (clean
 #         registers while A's own x87, then x87 and SSE, state is loaded; A's is the same afterwards)
 #         and B. A and B each load their own x87 values, control word, XMM0-7 and MXCSR and spin
-#         without a syscall until the kernel has come back to them from an interrupt, 150 times
-#         with x87 only and 150 with both, then sleep 10 times and make 50 syscalls with both
+#         without a syscall until the kernel has come back to them from an interrupt, 300 times
+#         with x87 only and 300 with both, then sleep 10 times and make 50 syscalls with both
 #         loaded; after each, their arithmetic on the registers must give the results it gave
 #         before. At least half of the spins must have taken 2 or more ticks (another task ran).
 #         Samples in ring 3 with A's or B's spin marker in EDI must show that program's control

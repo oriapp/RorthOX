@@ -146,8 +146,8 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
 
     // From ring 3 the task's registers are saved and its addressing is put back before the
     // iret, also when no callback is set (iret to ring 3 drops kernel data selectors). From
-    // ring 0 it is the idle loop in task_next or a disk wait (disk.c): the frame holds no task
-    // state and the kernel addressing stays.
+    // ring 0 it is the idle loop in task_next or, with no task, a disk wait (disk.c): the frame
+    // holds no task state and the kernel addressing stays.
     // Interrupt gates clear IF. Checked before kernel_page(), which needs the kernel page directory.
     KASSERT(irqs_disabled());
     // kernel_page() loads the kernel data segments first: ring 3 may have left any selector in

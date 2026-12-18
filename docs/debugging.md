@@ -163,7 +163,8 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name, its argument registers in hex and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
 | `rx-kbd` | Caps, Num and Scroll Lock, the keyboard LED update in flight (what it waits for, the LED byte, resends, ticks since the last byte) and the process that gets the keys |
 | `rx-irqs` | interrupts per PIC line since boot (the counters syscall 34 returns), then the spurious IRQ 7 and IRQ 15 counts |
-| `rx-ata` | the disk driver: whether its waits poll (boot) or halt until IRQ 14, the command in flight, the last status it read (bits named), IRQ 14's count, and how many commands timed out or failed |
+| `rx-ata` | the disk driver: whether its waits poll (boot) or block until IRQ 14, the command in flight, the last status it read (bits named), IRQ 14's count, and how many commands timed out or failed |
+| `rx-locks` | the filesystem lock: the task holding it and its depth (or free, or the booting kernel), the tasks waiting for it in the order they get it, and the task waiting for the disk |
 
 The shell waits for a key in syscall 33 (one call per key), so a trace of every syscall stays quiet
 while it waits; a program that polls with syscall 2 fills it.
@@ -188,6 +189,7 @@ serial port and the screen show the same report):
 ```
 [PANIC]: stack smashing detected at ./kernel/arch/i686/stack_protector.c:68
 ...
+tasks: fs_lock=free 0:0:wait-key 1:1:runnable
 syscall: 31 debug_fault(0x00000001)
 irqs: 0:153 1:9
 backtrace:
@@ -200,6 +202,9 @@ backtrace:
 `scripts/symbolize.sh` names the frames: #0 is `PANIC`, #1 `__stack_chk_fail` and #2 the
 function whose canary changed. That function wrote past one of its local arrays or through a
 pointer to one of its locals, or something else wrote into its frame while it ran. The
+`tasks:` line shows who holds the filesystem lock (`fs_lock=<task id>/<depth>`, or `free`) and every
+task as `<task id>:<pid>:<state>`, with `[fs]` or `[ata]` after a task blocked on the filesystem lock or
+the disk. The
 `syscall:` line names the call the kernel was in, if any, and `irqs:` the interrupts each PIC line
 has had since boot (only lines with any, spurious IRQ 7 and 15 as `spurious7:` and `spurious15:`; a
 line that would be too long ends with ` ...`). `programs/ssptest`, which tests copy

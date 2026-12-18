@@ -36,7 +36,10 @@ SYSCALL_DEFINE2(file_open, struct user_ptr, path_address, int, mode)
     return process_open_file(task->process, path, mode);
 }
 
-// IF=0 and kernel CR3 keep the checked user span stable through the transfer.
+// The checked user span stays valid through the transfer even when the call blocks on the disk:
+// only this process's own syscalls change its mappings, and it is in this one. The access check
+// and the transfer each take the filesystem lock; only this process can change its handle
+// between them.
 static int isr80h_file_transfer(int write, int handle, struct user_ptr address, unsigned int count)
 {
     struct task *task = task_current();

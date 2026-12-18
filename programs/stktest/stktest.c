@@ -8,31 +8,64 @@
  * Each level calls sleep from a different stack depth, so the CPU frame its entry leaves on the
  * kernel stack (eip cs eflags esp ss) is different for each of the three.
  *
+ * The last task also reads stktest.elf again and again between its sleeps (the test throttles the
+ * drive, so that its disk waits last: the task blocks inside the kernel while the others run).
+ *
  * The last task must not exit (that is a kernel panic): nothing here ever returns.
  */
 #include "rorthox.h"
 #include "stdlib.h"
+#include "string.h"
+#include "config.h"
 #include "tap.h"
 
 #define LAST_LEVEL 2
 #define NAP_MS 50
 
+#define READ_BYTES 4096
+
 static volatile int napping = 1; // never cleared: the compiler must not see the loop as endless
 
-// Calls sleep from a user stack that is <depth> frames deeper. The volatile pad and the use of the
-// result after the call keep the compiler from turning the recursion into a loop.
-static int nap(int depth)
+// Reads the program's own file to its end in 4 KiB calls.
+static void read_self(void)
+{
+    // The path goes behind the buffer: the kernel reads RORTHOX_MAX_PATH bytes from the pointer.
+    char *buf = malloc(READ_BYTES + RORTHOX_MAX_PATH);
+    int fd = -1;
+    if (buf)
+    {
+        strcpy(buf + READ_BYTES, "0:/stktest.elf");
+        fd = rorthox_open(buf + READ_BYTES, RORTHOX_FILE_READ);
+    }
+    while (fd >= 0 && rorthox_read(fd, buf, READ_BYTES) > 0)
+    {
+    }
+    if (fd >= 0)
+    {
+        rorthox_close(fd);
+    }
+    free(buf);
+}
+
+// Calls sleep from a user stack that is <depth> frames deeper, and reads the program file after each
+// sleep if <reader>. The volatile pad and the use of the result after the call keep the compiler from
+// turning the recursion into a loop.
+static int nap(int depth, bool reader)
 {
     volatile int pad[4];
 
     pad[0] = depth;
     if (depth > 0)
     {
-        return nap(depth - 1) + pad[0];
+        return nap(depth - 1, reader) + pad[0];
     }
     while (napping)
     {
         sleep(NAP_MS);
+        if (reader)
+        {
+            read_self();
+        }
     }
     return 0;
 }
@@ -51,5 +84,5 @@ int main(int argc, char **argv)
     {
         tap_ready("stktest");
     }
-    return nap(level * 2);
+    return nap(level * 2, level == LAST_LEVEL);
 }

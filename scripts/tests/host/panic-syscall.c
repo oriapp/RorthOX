@@ -79,6 +79,14 @@ struct syscall_snapshot current_syscall_args = {.nr = -1};
 /* The interrupt counters (kernel/idt/pic.c) for the report's irqs: line. */
 uint32_t irq_count[RORTHOX_IRQ_LINES];
 uint32_t spurious_irq7, spurious_irq15;
+/* The tasks: line reads the task list, the filesystem lock and the two wait queues. */
+struct task *task_head;
+struct wait_queue fs_lock_waiters, ata_queue;
+struct task *fs_lock_owner(int *depth)
+{
+    *depth = 0;
+    return 0;
+}
 
 #define LONG_NAME "a_syscall_with_a_very_long_name"
 #define NO_ARGS 2

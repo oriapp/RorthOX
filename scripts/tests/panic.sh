@@ -40,6 +40,7 @@ nmi_eip=$(sed -n 's/^eip=//p' "$OUT/halt-after-nmi.txt")
     echo "panics=$(log_count '\[PANIC\]')"
     echo "located=$(log_count ' at [^ ]+\.c:[0-9]+')"   # PANIC got a file and a line (none pinned)
     echo "irqs lines=$(log_count '^irqs:')"   # the report has its interrupt counters (none yet: interrupts are off until the first task)
+    echo "tasks lines=$(log_count '^tasks: fs_lock=')"   # the task list, the filesystem lock first
     [ -n "$nmi_eip" ] && [ -n "$pause" ] && (( 16#$nmi_eip >= pause && 16#$nmi_eip < pause + 8 )) && echo "in PAUSE after nmi"
     # The report's backtrace, named by symbolize.sh: PANIC was called from kernel_main, so it is a frame.
     symbolized "$OUT/debugcon.log" "$OUT/frames.txt" && awk '$2 == "kernel_main" { found = 1 } END { exit !found }' "$OUT/frames.txt" && echo "kernel_main in the backtrace"
@@ -49,6 +50,7 @@ check "panic reported on debugcon"         "$OUT/debugcon.log" "[PANIC]: Failed 
 check "panic reported only once"           "$OUT/state.txt"    "panics=1" line
 check "panic names a source file and line" "$OUT/state.txt"    "located=1" line
 check "report has the interrupt counters line"  "$OUT/state.txt"    "irqs lines=1" line
+check "report has the tasks line, the filesystem lock first" "$OUT/state.txt" "tasks lines=1" line
 check "screen: reason shown"               "$OUT/screen.txt"   "Reason: Failed to load shell.elf" line
 check "CPU halted"                         "$OUT/halt.txt"     "halted" line
 check "interrupts off"                     "$OUT/halt.txt"     "interrupts off" line

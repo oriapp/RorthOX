@@ -6,7 +6,8 @@
 
 struct interrupt_frame;
 // IRQ callbacks run with IF=0 and kernel addressing. frame->cs & 3 tells where the IRQ came
-// from: 3 = a user task, 0 = the idle loop in task_next or a disk wait (frame ends after flags).
+// from: 3 = a user task, 0 = the idle loop in task_next or, with no task, a disk wait (frame ends
+// after flags).
 // From ring 0 a callback must return: it never frees a task or process and never switches
 // tasks (no task_next), or the idle loop keeps a stale task list and its stack never unwinds.
 // No callback does disk I/O (the disk wait panics inside one).
@@ -86,11 +87,12 @@ extern uint32_t spurious_irq15;
 void enable_interrupts(void);
 void disable_interrupts(void);
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback);
-// 1 while an IRQ callback runs. A callback from ring 3 that switches tasks (the timer) never
-// comes back to clear it: task_next does (irq_callback_abandon) when it drops that stack, and
-// the next entry from ring 3 does, since no callback can be running then.
+// 1 while an IRQ callback runs. A callback from ring 3 that switches tasks (the timer, IRQ 14) never
+// comes back to clear it: it calls irq_callback_abandon before it drops that stack, and the next
+// entry from ring 3 clears it too, since no callback can be running then.
 int irq_callback_running(void);
-// For task_next only: the stack it drops holds the frames of any callback still counted.
+// For the timer's task switch (pit.c) and the IRQ 14 switch to a waiting task (disk.c) only: the
+// stack it drops holds the frames of any callback still counted.
 void irq_callback_abandon(void);
 // Called from the stubs in idt.asm only.
 void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr2);

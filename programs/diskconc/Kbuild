@@ -1,0 +1,4 @@
+prog-y := diskconc
+diskconc-y := diskconc.o
+image := test
+ccflags-y := -I$(srctree)/kernel

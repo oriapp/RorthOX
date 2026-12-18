@@ -9,11 +9,74 @@
 #include "include/kernel/tty.h"
 #include "include/kernel/err.h"
 #include "include/kernel/init.h"
+#include "include/kernel/assert.h"
+#include "task/task.h"
+#include "idt/idt.h"
 
 // Filesystem functionality
 
 const struct filesystem *filesystems[RORTHOX_MAX_FILESYSTEMS]; // An array of fs pointers
 struct file_descriptor *file_descriptors[RORTHOX_MAX_FILE_DESCRIPTORS];
+
+// The filesystem lock (file.h). depth 0: free, owner unused.
+static struct
+{
+    struct task *owner;
+    int depth;
+} fs_lock_state;
+struct wait_queue fs_lock_waiters = WAIT_QUEUE_INIT;
+
+void fs_lock(void)
+{
+    KASSERT(irqs_disabled());
+    // An IRQ callback may run in the idle loop while current_task is a task that is blocked, so
+    // task_current() is only the caller's own task outside callbacks.
+    KASSERT(!irq_callback_running());
+    struct task *task = task_current();
+    if (fs_lock_state.depth == 0)
+    {
+        fs_lock_state.owner = task;
+        fs_lock_state.depth = 1;
+        return;
+    }
+    if (fs_lock_state.owner == task)
+    {
+        fs_lock_state.depth++;
+        return;
+    }
+    if (!task)
+    {
+        PANIC("Filesystem lock wanted with no current task\n", __FILE__, __LINE__);
+    }
+    // fs_unlock makes the first waiter the owner before it wakes it.
+    wait_queue_block(&fs_lock_waiters, 0);
+    KASSERT(fs_lock_state.owner == task && fs_lock_state.depth == 1);
+}
+
+void fs_unlock(void)
+{
+    KASSERT(irqs_disabled());
+    KASSERT(fs_lock_state.depth > 0 && fs_lock_state.owner == task_current());
+    if (--fs_lock_state.depth)
+    {
+        return;
+    }
+    // Hand over, not free for all: a task that calls again at once queues behind the waiters.
+    struct task *next = wake_up_one(&fs_lock_waiters);
+    fs_lock_state.owner = next;
+    fs_lock_state.depth = next ? 1 : 0;
+}
+
+int fs_lock_held_by(const struct task *task)
+{
+    return task && fs_lock_state.depth > 0 && fs_lock_state.owner == task;
+}
+
+struct task *fs_lock_owner(int *depth)
+{
+    *depth = fs_lock_state.depth;
+    return fs_lock_state.depth ? fs_lock_state.owner : 0;
+}
 
 static const struct filesystem **fs_get_free_filesystem(void)
 {
@@ -115,6 +178,7 @@ const struct filesystem *fs_resolve(struct disk *disk)
 {
     const struct filesystem *fs = 0;
     int i;
+    fs_lock();
     for (i = 0; i < RORTHOX_MAX_FILESYSTEMS; i++)
     {
         if (filesystems[i] != 0 && filesystems[i]->resolve(disk) == 0)
@@ -123,6 +187,7 @@ const struct filesystem *fs_resolve(struct disk *disk)
             break;
         }
     }
+    fs_unlock();
 
     return fs;
 }
@@ -249,7 +314,10 @@ out:
 
 int fopen_status(const char *filename, const char *mode_str)
 {
-    return file_open_status_policy(filename, file_get_mode_by_string(mode_str), FILE_OPEN_LEGACY);
+    fs_lock();
+    int res = file_open_status_policy(filename, file_get_mode_by_string(mode_str), FILE_OPEN_LEGACY);
+    fs_unlock();
+    return res;
 }
 
 int file_validate_path(const char *filename)
@@ -309,6 +377,7 @@ int file_validate_path(const char *filename)
 
 int file_open(const char *filename, FILE_MODE mode)
 {
+    // Locked in file_open_policy
     return file_open_policy(filename, mode, FILE_OPEN_LEGACY);
 }
 
@@ -319,6 +388,7 @@ int file_open_policy(const char *filename, FILE_MODE mode, FILE_OPEN_POLICY poli
     {
         return -EINVARG;
     }
+    fs_lock();
     int fd = file_open_status_policy(filename, mode, policy);
     if (fd > 0)
     {
@@ -327,9 +397,10 @@ int file_open_policy(const char *filename, FILE_MODE mode, FILE_OPEN_POLICY poli
         if (res < 0)
         {
             fclose(fd);
-            return res;
+            fd = res;
         }
     }
+    fs_unlock();
     return fd;
 }
 
@@ -344,7 +415,10 @@ int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent 
     {
         return -EIO;
     }
-    return disk->filesystem->readdir ? disk->filesystem->readdir(disk, path->first, cursor, out) : -EUNIMP;
+    fs_lock();
+    int res = disk->filesystem->readdir ? disk->filesystem->readdir(disk, path->first, cursor, out) : -EUNIMP;
+    fs_unlock();
+    return res;
 }
 
 enum file_path_operation
@@ -355,7 +429,8 @@ enum file_path_operation
 };
 
 // Parses an extended path, runs one operation of its volume's filesystem on it (-EUNIMP when the
-// filesystem has none, -EIO when there is no such disk or filesystem) and frees the path.
+// filesystem has none, -EIO when there is no such disk or filesystem) and frees the path. The
+// lock for file_unlink, file_mkdir and file_rmdir.
 static int file_path_operation(const char *filename, enum file_path_operation operation)
 {
     struct path_root *root = pathparser_parse_extended(filename, 0);
@@ -365,6 +440,7 @@ static int file_path_operation(const char *filename, enum file_path_operation op
     }
     int res = -EIO;
     struct disk *disk = disk_get(root->drive_no);
+    fs_lock();
     if (disk && disk->filesystem)
     {
         int (*function)(struct disk *disk, struct path_part *path) = 0;
@@ -382,6 +458,7 @@ static int file_path_operation(const char *filename, enum file_path_operation op
         }
         res = function ? function(disk, root->first) : -EUNIMP;
     }
+    fs_unlock();
     pathparser_free_extended(root);
     return res;
 }
@@ -422,7 +499,9 @@ int file_rename(const char *oldpath, const char *newpath)
         res = -EIO;
         if (disk && disk->filesystem)
         {
+            fs_lock();
             res = disk->filesystem->rename ? disk->filesystem->rename(disk, source->first, destination->first) : -EUNIMP;
+            fs_unlock();
         }
     }
     pathparser_free_extended(destination);
@@ -432,44 +511,66 @@ int file_rename(const char *oldpath, const char *newpath)
 
 int file_read(int fd, void *buffer, uint32_t count)
 {
+    int res;
+    fs_lock();
     struct file_descriptor *desc = file_get_descriptor(fd);
     if (!desc || !desc->filesystem->read_bytes)
     {
-        return -EBADF;
+        res = -EBADF;
     }
-    if (count > 0x7FFFFFFF || (count && !buffer))
+    else if (count > 0x7FFFFFFF || (count && !buffer))
     {
-        return -EINVARG;
+        res = -EINVARG;
     }
-    return desc->filesystem->read_bytes(desc->disk, desc->private, buffer, count);
+    else
+    {
+        res = desc->filesystem->read_bytes(desc->disk, desc->private, buffer, count);
+    }
+    fs_unlock();
+    return res;
 }
 
 int file_write(int fd, const void *buffer, uint32_t count)
 {
+    int res;
+    fs_lock();
     struct file_descriptor *desc = file_get_descriptor(fd);
     if (!desc || !desc->filesystem->write_bytes)
     {
-        return -EBADF;
+        res = -EBADF;
     }
-    if (count > 0x7FFFFFFF || (count && !buffer))
+    else if (count > 0x7FFFFFFF || (count && !buffer))
     {
-        return -EINVARG;
+        res = -EINVARG;
     }
-    return desc->filesystem->write_bytes(desc->disk, desc->private, buffer, count);
+    else
+    {
+        res = desc->filesystem->write_bytes(desc->disk, desc->private, buffer, count);
+    }
+    fs_unlock();
+    return res;
 }
 
 int file_seek(int fd, int offset, FILE_SEEK_MODE whence)
 {
+    int res;
+    fs_lock();
     struct file_descriptor *desc = file_get_descriptor(fd);
     if (!desc || !desc->filesystem->seek_signed)
     {
-        return -EBADF;
+        res = -EBADF;
     }
-    return desc->filesystem->seek_signed(desc->private, offset, whence);
+    else
+    {
+        res = desc->filesystem->seek_signed(desc->private, offset, whence);
+    }
+    fs_unlock();
+    return res;
 }
 
 int fopen(const char *filename, const char *mode_str)
 {
+    // Locked in fopen_status
     int res = fopen_status(filename, mode_str);
     // fopen shouldnt return negative values
     if (res < 0)
@@ -481,6 +582,7 @@ int fopen(const char *filename, const char *mode_str)
 int fstat(int fd, struct file_stat *stat)
 {
     int res = 0;
+    fs_lock();
     struct file_descriptor *desc = file_get_descriptor(fd);
     if (!desc)
     {
@@ -491,12 +593,14 @@ int fstat(int fd, struct file_stat *stat)
     res = desc->filesystem->stat(desc->disk, desc->private, stat);
 
 out:
+    fs_unlock();
     return res;
 }
 
 int fclose(int fd)
 {
     int res = 0;
+    fs_lock();
     struct file_descriptor *desc = file_get_descriptor(fd);
     if (!desc)
     {
@@ -511,12 +615,14 @@ int fclose(int fd)
     }
 
 out:
+    fs_unlock();
     return res;
 }
 
 int fseek(int fd, int offset, FILE_SEEK_MODE whence)
 {
     int res = 0;
+    fs_lock();
     struct file_descriptor *desc = file_get_descriptor(fd);
     if (!desc)
     {
@@ -527,12 +633,14 @@ int fseek(int fd, int offset, FILE_SEEK_MODE whence)
     res = desc->filesystem->seek(desc->private, offset, whence);
     
 out:
+    fs_unlock();
     return res;
 }
 
 int fread(void *ptr, uint32_t size, uint32_t nmemb, int fd)
 {
     int res = 0;
+    fs_lock();
     if (size == 0 || nmemb == 0 || fd < 1)
     {
         res = -EINVARG;
@@ -548,6 +656,7 @@ int fread(void *ptr, uint32_t size, uint32_t nmemb, int fd)
 
     res = desc->filesystem->read(desc->disk, desc->private, size, nmemb, (char*) ptr);
 out:
+    fs_unlock();
     return res;
 }
 

@@ -23,7 +23,13 @@
 // argument unreadable.
 //
 // Handlers run with IF=0, kernel CR3, on the calling task's kernel stack, after task_current_save_state().
-// They may not block; a syscall that waits ends in a continuation (see sys_sleep).
+// A handler may block inside the kernel (task_block): today on the filesystem lock and in a disk
+// wait. Other tasks run meanwhile, and the handler goes on where it stopped, on its own kernel
+// stack with its frame and locals as they were, but anything another task can change may have
+// changed. A process's own mappings, handles and allocations change only through its own
+// syscalls or its end, so a handler may rely on them across a block. A syscall that waits for
+// an event (sleep, a key) ends in a continuation instead (see sys_sleep): it gives up its kernel
+// stack and resumes in ring 3.
 //
 // Results: a handler that returns gives its value to the caller through arch_syscall_set_return()
 // (isr80h_handler).

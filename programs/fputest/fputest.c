@@ -93,7 +93,10 @@ static const struct pattern pattern_i __attribute__((aligned(16))) =
 static const int32_t three = 3;
 static const int32_t zero_divisor = 0;
 
-#define WINDOWS 150
+// Each program spins alone for a while (the other one waits for a child it started, which takes the disk
+// and sleeps), and a window with no other task running doesn't count as switched away: with this many,
+// well over half of them have a partner.
+#define WINDOWS 300
 #define SLEEPS 10
 #define RETURNS 50
 

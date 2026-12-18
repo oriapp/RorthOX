@@ -116,6 +116,24 @@ int file_rename(const char *oldpath, const char *newpath);
 void fs_insert_filesystem(const struct filesystem *filesystem);
 const struct filesystem *fs_resolve(struct disk *disk);
 
+// The filesystem lock: one task at a time in the VFS, the filesystems and the disk driver. Every
+// public function above that reaches a filesystem or the disk takes it; a caller that needs
+// several calls to be one step (a program load) holds it around them. It is recursive for its
+// owner, the task_current() that took it (NULL while the kernel boots). A task that finds it
+// taken blocks on fs_lock_waiters, and fs_unlock hands it to the first waiter, so waiters get it
+// in the order they came. While holding it a task blocks only in a disk wait (deadline), and it
+// never returns to ring 3, exits or is freed with it (task.c checks). IF=0, never from an IRQ
+// callback; contention with no current task panics.
+struct task;
+struct wait_queue;
+void fs_lock(void);
+void fs_unlock(void);
+// 1 when task holds the lock (never for NULL).
+int fs_lock_held_by(const struct task *task);
+// The owner (NULL when free, or held while the kernel boots) and the depth, 0 when free.
+struct task *fs_lock_owner(int *depth);
+extern struct wait_queue fs_lock_waiters;
+
 #ifdef __cplusplus
 }
 #endif

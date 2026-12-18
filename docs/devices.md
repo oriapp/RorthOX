@@ -114,11 +114,12 @@ FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses 
   (100,000,000 for FLUSH CACHE) and give up with `-EIO`.
 - **From the first program on** (`disk_enable_interrupts`, the last step of `kernel_main`): the drive's
   interrupts are switched on (Device Control 0x08) and IRQ 14 is unmasked. A wait that finds the drive not
-  ready halts the CPU with interrupts on until IRQ 14, the next timer tick or a key, then reads the status
-  again, so the clock keeps running and keys get through during disk I/O. The drive raises IRQ 14 for each
+  ready blocks its task until IRQ 14 or the next timer tick, then reads the status again; other tasks run
+  meanwhile, and when none can the CPU halts. IRQ 14 from a running program switches to the waiting task at
+  once. The drive raises IRQ 14 for each
   sector of a read, after each sector of a write but the first, and at the end of a flush. For the waits it
   raises nothing for (before a command, the first sector of a write, the end of a read), the driver reads the
-  status 1,000 times before each halt, so a drive that answers within about a millisecond doesn't cost a
+  status 1,000 times before each block, so a drive that answers within about a millisecond doesn't cost a
   tick. A lost interrupt costs one tick per wait: if IRQ 14 never arrives, a 4 MiB load takes over a minute.
 - **Deadlines:** 30 seconds for the waits before a command, the first one after it and a flush (a drive
   in standby may need that long to spin up), 10 seconds between sectors and at the end of a command. Then
@@ -126,8 +127,9 @@ FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses 
 - **Log:** each failed command writes one kernel log line from `ata`: a warning when a wait ran out, an
   error when the drive reported ERR or DF, with the command, LBA, sector count, status and error registers,
   the ticks and status reads the wait took, and the count so far. `rx-ata` in gdb shows whether the waits
-  poll or halt, the command in flight, the last status, IRQ 14's count and the failure counts
-  ([debugging](debugging.md)).
+  poll or block, the command in flight, the last status, IRQ 14's count and the failure counts, and `rx-locks`
+  the task waiting for the disk ([debugging](debugging.md)).
+- One command at a time: every caller holds the filesystem lock ([design](design.md#interrupts-and-locks)).
 - In QEMU the polled reads at boot leave one IRQ 14 request waiting in the slave PIC. It is taken right after
   the shell starts, finds no wait and only reads the status.
 
@@ -154,9 +156,9 @@ FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses 
 - The interrupt counters are global: any program that may call syscall 34 sees how often every device
   interrupted, the keyboard's IRQ 1 included, and so can time another program's key presses (like Linux's
   `/proc/interrupts`). A program that pledges `klog` away gives up the call.
-- Nothing else runs while a syscall waits for the disk: the CPU halts until the drive is done. A drive that
-  stops answering holds the whole system for up to 30 seconds per wait (10 between sectors) before the call
-  gives up. The drive is not reset after a timeout, so on a real drive every later command waits again.
+- A drive that stops answering holds the program that waits for it, and every other program's file call behind
+  the filesystem lock, for up to 30 seconds per wait (10 between sectors) before the call gives up. The drive is
+  not reset after a timeout, so on a real drive every later command waits again.
 - The disk was only tried in QEMU, which answers the waits without an interrupt at once and never spins
-  down. The interrupt points, the 1,000 status reads before a halt and the deadlines follow the ATA
+  down. The interrupt points, the 1,000 status reads before a block and the deadlines follow the ATA
   standard but never met a real drive.

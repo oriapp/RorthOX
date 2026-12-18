@@ -9,6 +9,7 @@
 #include "include/kernel/assert.h"
 #include "include/kernel/time/pit.h"
 #include "idt/idt.h"
+#include "task/task.h"
 
 // Primary ATA channel, legacy ports
 #define ATA_DATA 0x1F0
@@ -73,9 +74,9 @@
 
 struct disk disk;
 
-// The driver's state, for rx-ata in gdb and the log lines. One command at a time: kernel code runs
-// with interrupts off outside the halt in a wait, and no IRQ handler touches the drive's task file.
-// 1 once disk_enable_interrupts has run: waits halt until IRQ 14 or the next tick and end at a
+// The driver's state, for rx-ata in gdb and the log lines. One command at a time: every caller
+// holds the filesystem lock (fs/file.h), and no IRQ handler touches the drive's task file.
+// 1 once disk_enable_interrupts has run: waits block until IRQ 14 or the next tick and end at a
 // deadline in ticks. 0 while the kernel boots: waits count status reads.
 static int ata_irq_mode;
 // The command being run (0 when none) and the last status a wait read.
@@ -84,9 +85,12 @@ static unsigned char ata_last_status;
 // Commands that ran out of time, and commands the drive ended with ERR or DF. Both wrap.
 static unsigned int ata_timeouts;
 static unsigned int ata_errors;
+// The task that waits for the drive in IRQ mode. At most one: the filesystem lock is held around
+// every command.
+struct wait_queue ata_queue = WAIT_QUEUE_INIT;
 
 // One wait for the drive. The status register decides every wait: in IRQ mode an interrupt
-// (expected, stale or spurious) only ends a halt, and the status is read again after it.
+// (expected, stale or spurious) only wakes the waiter, and it reads the status again.
 struct ata_wait
 {
     int limit;      // polling: status reads before giving up
@@ -134,8 +138,8 @@ static void ata_wait_start(struct ata_wait *w, int limit, uint32_t ticks, int sp
     w->spun = 0;
     if (ata_irq_mode)
     {
-        // An IRQ handler that waited for the drive would halt with its own IRQ and every
-        // lower-priority one still in service in the PIC.
+        // An IRQ handler that waited for the drive would block or halt with its own IRQ and
+        // every lower-priority one still in service in the PIC.
         if (irq_callback_running())
         {
             PANIC("disk wait inside an IRQ handler", __FILE__, __LINE__);
@@ -179,8 +183,8 @@ static int ata_wait_more(struct ata_wait *w, unsigned char status)
         return -EIO;
     }
 
-    // Ticks only come in during a halt, so the status read after the halt that passed the
-    // deadline is the last one.
+    // Ticks only come in while the task is blocked (or halted), so the status read after the
+    // block that passed the deadline is the last one.
     if (pit_get_ticks() - w->start > w->ticks)
     {
         ata_wait_note(w, status, 1);
@@ -192,13 +196,29 @@ static int ata_wait_more(struct ata_wait *w, unsigned char status)
     }
     w->spun = 0;
 
-    // Halt until IRQ 14, the next tick or any other interrupt, then read the status again.
-    // The status read and this decision ran with IF=0, and sti;hlt are back to back in
-    // IRQ_ON_AND_PAUSE: an INTRQ raised since that read waits in the PIC and ends the halt at
-    // once (on a real 8259A, a request the read took back first comes as a spurious IRQ 15,
-    // which ends it too). A lost or missing INTRQ costs at most a tick, never the result.
+    // Let other tasks run until IRQ 14 or the next tick, then read the status again. The status
+    // read and this decision ran with IF=0: an INTRQ raised since that read waits in the PIC and
+    // is taken as soon as another task (or the idle halt) turns interrupts on, and wakes this
+    // task (on a real 8259A, a request the read took back first comes as a spurious IRQ 15, and
+    // the tick wakes it). A lost or missing INTRQ costs at most a tick, never the result.
     KASSERT(irqs_disabled());
-    IRQ_ON_AND_PAUSE();
+    struct task *task = task_current();
+    if (task)
+    {
+        KASSERT(fs_lock_held_by(task) && !ata_queue.head);
+        uint32_t deadline = pit_get_ticks() + 1;
+        wait_queue_block(&ata_queue, &deadline);
+    }
+    else
+    {
+        // No task to block (none runs disk I/O like that today): halt until IRQ 14 or the next
+        // tick instead. sti;hlt are back to back in IRQ_ON_AND_PAUSE, so the INTRQ above still
+        // ends the halt. Still one command at a time: the lock is held with no task, and no
+        // task waits for the drive.
+        int depth;
+        KASSERT(!fs_lock_owner(&depth) && depth > 0 && !ata_queue.head);
+        IRQ_ON_AND_PAUSE();
+    }
     return 0;
 }
 
@@ -671,15 +691,26 @@ int disk_search_and_init(void)
 }
 device_initcall(disk_search_and_init);
 
-// IRQ 14 is only a wakeup: the halt in the wait (or in the idle loop) has ended already, and the
-// waiter reads the status itself. Reading it here as well clears the drive's pending interrupt
-// (ATA-6 6.3), so its next INTRQ is a new edge for the PIC even when nobody waits. In QEMU the
-// boot's polled reads leave one request in the slave PIC: it comes here right after the first
-// program starts, and finds no wait.
+// IRQ 14 is only a wakeup: the waiter reads the status itself. Reading it here as well clears
+// the drive's pending interrupt (ATA-6 6.3), so its next INTRQ is a new edge for the PIC even
+// when nobody waits. In QEMU the boot's polled reads leave one request in the slave PIC: it comes
+// here right after the first program starts, and finds no wait.
+// From ring 0 (the idle loop, or a halting wait with no task) it only wakes the waiter; the idle
+// loop picks it. From ring 3 it switches to the waiter at once instead of at the next tick: the
+// waiter holds the filesystem lock, so every other program's file call waits for it.
+// interrupt_handler has saved the program's registers, and it runs again in ring 3 later.
 static void ata_interrupt(struct interrupt_frame *frame)
 {
-    (void)frame;
     (void)insb(ATA_STATUS);
+    struct task *woken = wake_up_one(&ata_queue);
+    if (woken && (frame->cs & 3) == 3)
+    {
+        // task_resume doesn't come back here: send the EOI (slave, then master) and count this
+        // callback out first, as the timer does before task_next.
+        pic_send_eoi(ATA_IRQ_VECTOR);
+        irq_callback_abandon();
+        task_resume(woken);
+    }
 }
 
 void disk_enable_interrupts(void)

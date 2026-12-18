@@ -13,6 +13,7 @@
     "scripts/tests/debug-launch.sh": 10.0,
     "scripts/tests/debugger-step.sh": 0.1,
     "scripts/tests/descriptor-tables.sh": 3.8,
+    "scripts/tests/disk-concurrency.sh": 46.0,
     "scripts/tests/disk-read.sh": 6.0,
     "scripts/tests/early-fault.sh": 3.0,
     "scripts/tests/elf-limit.sh": 4.5,

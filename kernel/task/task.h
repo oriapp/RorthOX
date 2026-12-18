@@ -200,6 +200,8 @@ void task_kernel_stack_init(const struct task *task);
 void task_kernel_stack_check(const struct task *task);
 // kstack.c: the same for the slot the CPU's stack is in now (nothing if it is in none, at boot).
 void task_kernel_stack_check_running(void);
+// kstack.c: PANICs unless the CPU's stack is in the task's own slot, above its band (task_block).
+void task_kernel_stack_check_own(const struct task *task);
 
 // Switches to the next runnable task and does not return. If every task waits, halts with
 // interrupts on until a PIT tick or a key wakes one. IF=0, kernel CR3, on the kernel stack of
@@ -242,7 +244,7 @@ void task_kernel_resume(uint32_t esp) __attribute__((noreturn));
 void task_sleep_until(uint32_t deadline) __attribute__((noreturn));
 // Wakes every sleeping task whose deadline is due at now (wrap-safe), and every blocked task
 // with a due deadline (taken off its queue, WAIT_TIMED_OUT). IF=0, from the PIT tick, which comes
-// from ring 3, the idle loop or a disk wait. A task waiting for a key stays: only its key wakes it.
+// from ring 3, the idle loop or, with no task, a disk wait. A task waiting for a key stays: only its key wakes it.
 void task_wake_sleepers(uint32_t now);
 int task_switch(struct task *task);
 // Every direct return to ring 3 (program start, the first task, task_resume): checks the task,

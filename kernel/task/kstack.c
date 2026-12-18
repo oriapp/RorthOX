@@ -54,3 +54,14 @@ void task_kernel_stack_check_running(void)
         task_kernel_stack_check_slot(RORTHOX_KERNEL_TSS_STACK_TOP - slot * TASK_KERNEL_STACK_SIZE, (int)slot);
     }
 }
+
+void task_kernel_stack_check_own(const struct task *task)
+{
+    uint32_t esp;
+    asm volatile("mov %%esp, %0" : "=r"(esp));
+    uint32_t top = task_kernel_stack_top(task);
+    if (esp < top - TASK_KERNEL_STACK_SIZE + TASK_KERNEL_STACK_BAND || esp >= top)
+    {
+        PANIC("Task blocks off its own kernel stack", __FILE__, __LINE__);
+    }
+}

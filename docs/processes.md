@@ -111,6 +111,12 @@ valid, including values with the high bit set: this call does not return errors.
   that gets the keyboard is woken; one that lost it to a program started after it waits until it has it again. When every
   task sleeps or waits for a key, the kernel halts the CPU until a tick or a key wakes one. `rorthox_getkeyblock` (and
   so readline and the shell's prompt) waits this way.
+- **Two kinds of wait.** A sleep and a key wait give up the task's kernel stack: the syscall is over, the result is
+  already in the program's saved registers, and the task comes back straight in ring 3 (a continuation). A wait
+  inside a syscall keeps it: a task that waits for the disk (until IRQ 14 or the next tick) or for the filesystem
+  lock another program holds is *blocked* inside the kernel, and comes back in the middle of its syscall, on its
+  own kernel stack, when it is woken. Either way the other tasks run meanwhile, and the kernel halts the CPU only
+  when no task can run. File calls from different programs take turns: one at a time, in the order they asked.
 - **Kernel stacks:** each process has its own 64 KiB kernel stack, slot `id` of the region 0x500000-0x5FFFFF (top
   0x600000 - id x 0x10000), so a syscall or interrupt from one program never lands on another's kernel stack. The
   lowest 4 KiB of each stack hold a canary (the build keeps every kernel function's frame under 3 KiB, so none can
@@ -176,7 +182,7 @@ valid, including values with the high bit set: this call does not return errors.
   (if it's the one that gets the keyboard) and wait there; they don't wake it. A program started from the shell keeps
   the keyboard while it sleeps, and the longest sleep is 2,147,483,647 ms (about 24.9 days), so a program that
   sleeps that long holds the keyboard until a reboot.
-- **Idle only when every task sleeps or waits for a key.** The shell and every program that reads keys through
+- **Idle only when no task can run.** The shell and every program that reads keys through
   `rorthox_getkeyblock` or readline wait in `getkey_wait`, so the CPU halts at the prompt. A program that polls
   `getkey` in a loop keeps it busy, even while the shell waits. Sleeping doesn't change which program gets
   the keys either.

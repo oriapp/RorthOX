@@ -375,7 +375,9 @@ int process_open_file_policy(struct process *process, const char *path, int mode
             continue;
         }
 
-        // IF=0: reserve before an open that may create or truncate, publish only on success.
+        // Reserve before an open that may create or truncate, publish only on success. The open
+        // may block on the disk; only this process's own syscalls change its table meanwhile, and
+        // it is in this one.
         process->files[i] = -1;
         int fd = file_open_policy(path, mode, policy);
         if (fd < 0)
@@ -434,6 +436,9 @@ int process_terminate(struct process *process)
         return -EINVARG;
     }
 
+    // The only step that may block (on the filesystem lock or the disk): the task is still
+    // current and the process still holds its slot. Nothing after task_free blocks, so no new
+    // process can take this slot's kernel stack while this code still runs on it.
     process_close_files(process);
     process_terminate_allocation(process);
 
@@ -706,6 +711,10 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
 int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises)
 {
     int res = 0;
+    // The whole load holds the filesystem lock: the slot is taken only when the process is
+    // published at the end, so a second load that ran while this one waits for the disk would
+    // pick the same free slot.
+    fs_lock();
     int process_slot = process_get_free_slot();
     if (process_slot < 0)
     {
@@ -715,6 +724,7 @@ int process_load_with_arguments(const char *filename, struct process **process, 
 
     res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument, promises);
 out:
+    fs_unlock();
     return res;
 }
 

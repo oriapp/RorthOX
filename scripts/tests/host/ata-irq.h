@@ -10,6 +10,8 @@
  *     drives) one tick of drive time passes. A halt that finds no step to finish costs a tick.
  *     A stale request (stale > 0) ends a halt at once with nothing changed: the kernel must read the
  *     status again and not take the wake for "ready".
+ *   - wait_queue_block() (a disk wait blocking its task until IRQ 14 or the next tick) is one halt,
+ *     for the one task there is (task_current()), which holds the filesystem lock.
  *   - idt_register_interrupt_callback() and pic_unmask() record what the enable step opens: IRQ 14
  *     (slave input 6) after its callback was registered, at the vector of IRQ 14, and nothing else.
  *   - irq_callback_running() says whether the test pretends an IRQ callback is in service; PANIC()
@@ -25,6 +27,7 @@
 #include "idt/idt.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/time/pit.h"
+#include "task/task.h"
 
 // Status reads that fit in one timer tick of drive time (10 ms at about 1 us per read).
 #define IRQ_TICK_READS 10000L
@@ -94,6 +97,74 @@ void IRQ_ON_AND_PAUSE(void)
     {
         irq.ticks++;
     }
+}
+
+// A disk wait in IRQ mode blocks its task until IRQ 14 or the next tick (a deadline of now + 1)
+// while other tasks run; here that is one halt. The driver blocks only as the current task, holding
+// the filesystem lock, with nobody else waiting for the drive.
+static struct task *irq_task(void)
+{
+    static char task[1];
+    return (struct task *)task;
+}
+
+struct task *task_current(void)
+{
+    if (!irq.active)
+    {
+        irq_mode_misused("task_current");
+    }
+    return irq_task();
+}
+
+int fs_lock_held_by(const struct task *task)
+{
+    return task == irq_task();
+}
+
+// Only the wait with no task asks for the lock's owner, and here there is always a task.
+struct task *fs_lock_owner(int *depth)
+{
+    printf("    the disk wait looked for a lock held with no task\n");
+    fflush(0);
+    _exit(4);
+}
+
+int wait_queue_block(struct wait_queue *queue, const uint32_t *deadline)
+{
+    if (!irq.active)
+    {
+        irq_mode_misused("wait_queue_block");
+    }
+    if (!deadline || *deadline != irq.ticks + 1 || queue->head)
+    {
+        printf("    the disk wait blocked without a deadline of the next tick, or behind another waiter\n");
+        fflush(0);
+        _exit(4);
+    }
+    IRQ_ON_AND_PAUSE();
+    return WAIT_WOKEN;
+}
+
+// IRQ 14's callback (ata_interrupt) is registered but never called here: nobody is woken.
+struct task *wake_up_one(struct wait_queue *queue)
+{
+    return 0;
+}
+
+void pic_send_eoi(int interrupt)
+{
+    irq_mode_misused("pic_send_eoi");
+}
+
+void irq_callback_abandon(void)
+{
+    irq_mode_misused("irq_callback_abandon");
+}
+
+void task_resume(struct task *next)
+{
+    irq_mode_misused("task_resume");
 }
 
 int irqs_disabled(void)

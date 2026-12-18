@@ -1,3 +1,4 @@
 prog-y := stktest
 stktest-y := stktest.o
 image := test
+ccflags-y := -I$(srctree)/kernel

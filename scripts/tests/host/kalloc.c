@@ -381,6 +381,9 @@ __attribute__((weak)) void syscall_record_restore(const void *record)
 __attribute__((weak)) void task_kernel_stack_check_running(void)
 {
 }
+__attribute__((weak)) void task_kernel_stack_check_own(const void *task)
+{
+}
 __attribute__((weak)) void task_block_switch(uint32_t *save)
 {
     abort();
@@ -413,4 +416,42 @@ __attribute__((weak)) void keyboard_wake_waiter(struct process *process)
 struct task;
 __attribute__((weak)) void arch_task_set_return(struct task *task, intptr_t value)
 {
+}
+// The filesystem lock (kernel/fs/file.c) for the checks that link task.c or process.c without
+// file.c, and what file.c needs of task.c for the checks that link it without task.c: no other
+// task, so the lock is never contended and nobody waits.
+__attribute__((weak)) void fs_lock(void)
+{
+}
+__attribute__((weak)) void fs_unlock(void)
+{
+}
+__attribute__((weak)) int fs_lock_held_by(const struct task *task)
+{
+    return 0;
+}
+__attribute__((weak)) struct task *fs_lock_owner(int *depth)
+{
+    *depth = 0;
+    return 0;
+}
+__attribute__((weak)) struct task *task_current(void)
+{
+    return 0;
+}
+struct wait_queue;
+__attribute__((weak)) int wait_queue_block(struct wait_queue *queue, const uint32_t *deadline)
+{
+    abort();
+}
+__attribute__((weak)) struct task *wake_up_one(struct wait_queue *queue)
+{
+    return 0;
+}
+// The lock's asserts (kernel/fs/file.c) for the checks that don't catch a PANIC themselves: a
+// broken rule ends the check.
+__attribute__((weak)) void PANIC(const char *msg, const char *file, int line)
+{
+    fprintf(stderr, "PANIC: %s at %s:%d\n", msg, file, line);
+    abort();
 }

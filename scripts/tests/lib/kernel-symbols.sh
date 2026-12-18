@@ -11,8 +11,9 @@
 #   the process slots), SYM_ISR80H_HANDLER
 #   TASK_WAIT_KEY      the value of TASK_WAIT_KEY (the state of a task that waits for a key, syscall 33)
 #   TASK_REGISTERS_OFFSET, TASK_STATE_OFFSET, TASK_WAKE_OFFSET, TASK_NEXT_OFFSET,
-#   TASK_PROCESS_OFFSET, TASK_DIRECTORY_OFFSET, TASK_PREV_OFFSET, TASK_ID_OFFSET   offsets in struct task
+#   TASK_PROCESS_OFFSET, TASK_DIRECTORY_OFFSET, TASK_PREV_OFFSET, TASK_ID_OFFSET, TASK_KERNEL_ESP_OFFSET   offsets in struct task
 #   PROCESS_FILENAME_OFFSET, PROCESS_ID_OFFSET, PROCESS_TASK_OFFSET  offsets in struct process
+#   WAIT_QUEUE_HEAD_OFFSET  offset of head (the first waiter) in struct wait_queue
 #   FRAME_CS_OFFSET    offset of cs in struct interrupt_frame
 #   MAX_PROCESSES      the number of process slots
 # Statics are not in build/kernel.map, so the kernel objects are linked once more as an ELF.
@@ -104,7 +105,7 @@ kernel_symbols() {
     TASK_REGISTERS_OFFSET='' TASK_STATE_OFFSET='' TASK_WAKE_OFFSET='' TASK_NEXT_OFFSET=''
     TASK_PROCESS_OFFSET='' TASK_DIRECTORY_OFFSET='' PROCESS_FILENAME_OFFSET=''
     TASK_PREV_OFFSET='' TASK_ID_OFFSET='' PROCESS_ID_OFFSET='' PROCESS_TASK_OFFSET='' FRAME_CS_OFFSET=''
-    MAX_PROCESSES='' TASK_WAIT_KEY=''
+    MAX_PROCESSES='' TASK_WAIT_KEY='' TASK_KERNEL_ESP_OFFSET='' WAIT_QUEUE_HEAD_OFFSET=''
     kernel_link_symbols "$out" current_task task_head task_tail current_process isr80h_handler IRQ_ON_AND_PAUSE task_next ||
         rc=$?
     [ "$rc" -ne 2 ] || return 1
@@ -123,8 +124,10 @@ char task_directory_offset[offsetof(struct task, page_directory) + 1];
 char process_filename_offset[offsetof(struct process, filename) + 1];
 char task_prev_offset[offsetof(struct task, prev) + 1];
 char task_id_offset[offsetof(struct task, id) + 1];
+char task_kernel_esp_offset[offsetof(struct task, kernel_esp) + 1];
 char process_id_offset[offsetof(struct process, id) + 1];
 char process_task_offset[offsetof(struct process, task) + 1];
+char wait_queue_head_offset[offsetof(struct wait_queue, head) + 1];
 char frame_cs_offset[offsetof(struct interrupt_frame, cs) + 1];
 char max_processes[RORTHOX_MAX_PROCESSES + 1];
 char task_wait_key[TASK_WAIT_KEY + 1];
@@ -141,8 +144,10 @@ EOF
         PROCESS_FILENAME_OFFSET=$(off process_filename_offset)
         TASK_PREV_OFFSET=$(off task_prev_offset)
         TASK_ID_OFFSET=$(off task_id_offset)
+        TASK_KERNEL_ESP_OFFSET=$(off task_kernel_esp_offset)
         PROCESS_ID_OFFSET=$(off process_id_offset)
         PROCESS_TASK_OFFSET=$(off process_task_offset)
+        WAIT_QUEUE_HEAD_OFFSET=$(off wait_queue_head_offset)
         FRAME_CS_OFFSET=$(off frame_cs_offset)
         MAX_PROCESSES=$(off max_processes)
         TASK_WAIT_KEY=$(off task_wait_key)
@@ -164,7 +169,8 @@ EOF
         [ -n "$SYM_TASK_TAIL" ] && [ -n "$SYM_CURRENT_PROCESS" ] && [ -n "$SYM_PROCESSES" ] &&
         [ -n "$SYM_ISR80H_HANDLER" ] && [ -n "$TASK_PREV_OFFSET" ] && [ -n "$TASK_ID_OFFSET" ] &&
         [ -n "$PROCESS_ID_OFFSET" ] && [ -n "$PROCESS_TASK_OFFSET" ] && [ -n "$FRAME_CS_OFFSET" ] &&
-        [ -n "$MAX_PROCESSES" ] && [ -n "$TASK_WAIT_KEY" ] && [ -n "$SYM_TASK_NEXT" ] && return 0
+        [ -n "$MAX_PROCESSES" ] && [ -n "$TASK_WAIT_KEY" ] && [ -n "$SYM_TASK_NEXT" ] && [ -n "$TASK_KERNEL_ESP_OFFSET" ] &&
+        [ -n "$WAIT_QUEUE_HEAD_OFFSET" ] && return 0
     echo "  ERROR: kernel symbols or struct offsets missing, or the relinked kernel does not match (see above)" >&2
     return 1
 }

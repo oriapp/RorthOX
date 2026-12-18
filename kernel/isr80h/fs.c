@@ -24,7 +24,8 @@ SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct
         return PTR_ERR(root);
     }
     struct rorthox_dirent out;
-    // IF=0 and kernel CR3: validate the whole output before any directory traversal, even at EOF.
+    // Validate the whole output before any directory traversal, even at EOF. The traversal may
+    // block on the disk; only this process's own syscalls change its mappings meanwhile.
     res = task_validate_user_span(task, address, sizeof(out), 1);
     if (res == 0)
     {

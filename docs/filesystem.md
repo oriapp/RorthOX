@@ -120,8 +120,9 @@ large/deep directories can delay scheduling and keyboard input.
 
 ## Writing files
 
-Every disk write runs inside the syscall: while the drive works the CPU halts until IRQ 14 or the next tick, but no
-other task runs until the call returns ([how the disk waits](devices.md#disk)).
+Every disk write runs inside the syscall: while the drive works the task waits for IRQ 14 or the next tick and the
+other tasks run, but their file calls wait until this one is done, because one call at a time holds the filesystem
+lock ([how the disk waits](devices.md#disk)).
 Before a write changes anything, the kernel checks that both FAT copies are the same (once per boot), that the
 file's cluster chain is intact and exactly as long as its size needs, and that there are enough free clusters. If
 any check fails, the call returns an error and nothing has been written. A handle checks the chain once and keeps
@@ -286,10 +287,11 @@ counted a directory's entries without following its cluster chain.
   write until the image is repaired), a file with more clusters than its size (it reads, but append and write
   return `-EIO`), or bytes overwritten in place only partly. Nothing marks the volume dirty, so run `fsck.fat -n`
   after a crash. The order has been checked against a disk model and in QEMU, not with power cuts on a real drive.
-- **Disk writes stop the other tasks.** While a syscall waits for the drive the CPU halts with interrupts on, so
-  timer ticks and keys still arrive, but no other task runs until the call returns, and a long write (zero-filling a
-  new 2 KiB cluster on the default image, several flushes) holds them all that time. A drive that stops answering
-  holds the system for up to 30 seconds per wait. After a timeout or a drive error the driver returns `-EIO` and doesn't
+- **One file call at a time.** The filesystem lock lets one call (or one program load) into the filesystem at a
+  time; the others wait in the order they came. Programs that don't touch files keep running, but a long call (a big
+  program load, zero-filling new 2 KiB clusters, several flushes) makes every other program's file call wait that
+  long. A drive that stops answering holds its call, and so every file call, for up to 30 seconds per wait. After a
+  timeout or a drive error the driver returns `-EIO` and doesn't
   reset the drive; if it happened during a file write or flush, file writes stay off until the next boot.
 - **Directory work with interrupts off.** Syscall 24 looks its path up with interrupts off, scanning each directory
   on the path whole (the long-name lookup checks that no second record answers to the name). A directory holds at
@@ -305,7 +307,8 @@ counted a directory's entries without following its cluster chain.
   reservation each walk it again (the same bounds as a listing: about 16 MiB on a valid image, 128 x 2 MiB on a
   crafted one, plus FAT-chain work). A creation then writes and flushes up to 21 long-name records and the short
   entry, and growing a directory adds at most two zero-filled clusters, each with its FAT entries written to both
-  copies and flushed: one call can keep the other tasks waiting for as long as dozens of synchronous disk writes.
+  copies and flushed: one call can keep the other tasks' file calls waiting for as long as dozens of synchronous
+  disk writes.
   Truncating an existing file frees its old chain in the same call. Syscall 20 makes the same lookup, then writes
   up to 21 directory slots and every FAT entry of the file's chain in both copies, with four flushes. Syscall 22
   makes the same lookups and scans as a 25 creation, then zero-fills one cluster and writes its FAT entry in both

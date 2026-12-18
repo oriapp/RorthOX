@@ -128,7 +128,9 @@ written for a task that isn't the one that entered. A waiting task's result goes
 saved registers through `arch_task_set_return()` before it can run again (0 for a sleep, the
 key for a key wait). The rule is written in
 `kernel/isr80h/syscall.h` with the handler context: a handler runs with interrupts off, on
-the kernel page directory and the calling task's kernel stack, and never blocks. Linux does the same: the
+the kernel page directory and the calling task's kernel stack, and may block inside the kernel
+(on the filesystem lock or the disk): it then goes on where it stopped, on its own stack, and
+the frame is still its own. Linux does the same: the
 return value goes into `pt_regs->ax`.
 
 ## Errors in pointers
@@ -193,15 +195,31 @@ buffer, without the lockless parts.
 ## Interrupts and locks
 
 The kernel runs with interrupts off. They are on only in ring 3 and in the
-`sti; hlt; cli` windows (the idle loop and the disk wait). With one CPU
-and no preemption inside the kernel, turning interrupts off is all the
-locking there is, so there are no spinlocks. An interrupt callback never
-blocks, never frees a task and never does disk I/O (a disk wait inside one
-panics). A callback that comes in during a disk wait runs on top of the
-syscall that waits, so it must not touch what that syscall may be changing;
-today the timer only counts and wakes sleeping tasks, the keyboard queues a
-key, wakes the task that waits for it and moves the LED update on, and IRQ 14
-only reads the drive's status. Save-and-restore helpers
+`sti; hlt; cli` window of the idle loop. With one CPU and no preemption
+inside the kernel, code that never blocks needs no lock: turning interrupts
+off makes each heap, task list, keyboard queue, console or paging change
+atomic, so there are no spinlocks. An interrupt callback never blocks, never
+frees a task and never does disk I/O (a disk wait inside one panics). A
+callback that comes in during the idle loop runs on top of whatever task's
+kernel stack the loop runs on (a blocked one, too), so it must not touch
+what that task may be changing; today the timer only counts and wakes
+sleeping and timed-out tasks, the keyboard queues a key, wakes the task that
+waits for it and moves the LED update on, and IRQ 14 reads the drive's
+status and wakes the task waiting for the disk (from ring 3 it also switches
+to it).
+
+Code that blocks takes the one lock the kernel has, the filesystem lock
+(`fs_lock`/`fs_unlock` in `kernel/fs/file.c`). A disk wait blocks its task
+(`task_block`) until IRQ 14 or the next tick, and other tasks run meanwhile,
+so every public function in `file.c` that reaches a filesystem or the disk
+takes the lock, and a program load holds it from the slot search to the
+publish. It is recursive for its owner, a task that finds it taken waits on
+a FIFO wait queue, and the release hands it to the first waiter, so a task
+that calls again at once can't overtake them. While holding it a task blocks
+only in a disk wait, which has a deadline, so there is no deadlock; it never
+returns to ring 3, exits or is freed with it (asserted). Like Linux's mutex,
+but the owner is the task, and contention while the kernel boots (no task
+yet) panics. Save-and-restore helpers
 for the interrupt flag (`irq_save`, `irq_restore`) are added with their first
 caller, because code without a caller is removed.
 

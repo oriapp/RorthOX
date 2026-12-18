@@ -19,3 +19,6 @@ leakNoVarFunctionCall:*programs/pagetest/pagetest.c
 
 # taptest writes to address 0 on purpose to show that a user page fault ends only the program.
 nullPointer:*programs/taptest/taptest.c
+
+# diskconc's "short fault" program writes to address 0 on purpose, to end by a fault with a file open.
+nullPointer:*programs/diskconc/diskconc.c

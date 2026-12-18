@@ -31,18 +31,20 @@ static void pit_tick(struct interrupt_frame *frame)
 {
     if ((frame->cs & 3) != 3)
     {
-        // The idle loop in task_next, or a disk wait halted inside a syscall: count, wake
-        // whoever is due and go back to it. Neither switches tasks here (the idle loop picks
+        // The idle loop in task_next, or a disk wait that halts (with no task to block): count,
+        // wake whoever is due and go back to it. Neither switches tasks here (the idle loop picks
         // the next task itself), and interrupt_handler sends the EOI.
         jiffies++;
         task_wake_sleepers(jiffies);
         return;
     }
 
-    // task_next does not return here, so acknowledge before switching tasks.
+    // task_next does not return here, so acknowledge and count this callback out before
+    // switching tasks: the next task may resume inside the kernel, where the count must be 0.
     pic_send_eoi(RORTHOX_PIC_MASTER_VECTOR_BASE);
     jiffies++;
     task_wake_sleepers(jiffies);
+    irq_callback_abandon();
     task_next();
 }
 

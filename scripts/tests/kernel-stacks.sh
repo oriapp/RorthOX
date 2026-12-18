@@ -13,7 +13,9 @@
 #   - each entry's frame sits right below that task's own top and the kernel stack pointer is in its
 #     own slot;
 #   - an entry of another task never moves the frame of the first one (a shared stack would);
-#   - the lowest words of every slot are guard words.
+#   - the lowest words of every slot are guard words;
+#   - the last process reads its file again and again on a throttled drive, so it is often blocked in the
+#     disk wait: while it is, the stack pointer saved for it lies inside its own slot.
 # Then, while the second process's task sleeps, the debugger overwrites its guard: its next switch
 # must panic before the task runs again, and the panic report (the one fact checked on the debug log)
 # names a stack overflow.
@@ -55,10 +57,13 @@ echo "kernel-stacks: boot (stktest.elf as shell.elf)"
 debugger_status="not run"
 R="$OUT/results.txt"
 : > "$R"
+Q_DRIVE_OPTS="throttling.bps-read=262144"
 QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/stacks.bin" "$OUT"
+unset Q_DRIVE_OPTS
 if wait_log '^# ready stktest$' "$BOOT_TIMEOUT"; then
     if timeout 300 python3 -B scripts/tests/lib/kernel_stacks.py "$SOCK" build/kernel.map "$R" \
-        task_process="$TASK_PROCESS_OFFSET" process_id="$PROCESS_ID_OFFSET" task_state="$TASK_STATE_OFFSET" \
+        task_process="$TASK_PROCESS_OFFSET" process_id="$PROCESS_ID_OFFSET" task_state="$TASK_STATE_OFFSET" task_kernel_esp="$TASK_KERNEL_ESP_OFFSET" \
+        wait_queue_head="$WAIT_QUEUE_HEAD_OFFSET" \
         > "$OUT/debugger.log" 2>&1; then debugger_status=0; else debugger_status=$?; fi
     sed 's/^/  /' "$OUT/debugger.log"
     # With the guard broken the sleeping task's next switch panics.
@@ -87,6 +92,7 @@ check "the kernel stack pointer is in the task's own slot" "$R" "PASS kernel_esp
 check "the three tasks enter with different frames"        "$R" "PASS frames_differ" line
 check "other tasks' entries leave the first one's frame"   "$R" "PASS first_frame_kept" line
 check "the bottom of every slot holds guard words"         "$R" "PASS guard_words" line
+check "a task blocked on the disk has its saved esp in its own slot" "$R" "PASS blocked_esp_in_own_slot" line
 check "the guard of a sleeping task was overwritten"       "$R" "PASS guard_broken" line
 check "the panic comes before that task runs again"        "$R" "PASS panic_before_it_runs" line
 check "the broken guard ends in exactly one kernel panic"  "$OUT/panic-count.txt" "panics=1" line

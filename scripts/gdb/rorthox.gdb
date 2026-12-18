@@ -18,6 +18,7 @@
 #   rx-kbd                      lock keys, the keyboard LED update in flight, who gets the keys
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
+#   rx-locks                    the filesystem lock: owner, depth and waiters; the task waiting for the disk
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -360,7 +361,7 @@ class RxAta(gdb.Command):
     def invoke(self, arg, from_tty):
         rx_need_target()
         mode = int(gdb.parse_and_eval("ata_irq_mode"))
-        print("waits: %s" % ("halt until IRQ 14 or the next tick" if mode else "poll (boot)"))
+        print("waits: %s" % ("block until IRQ 14 or the next tick" if mode else "poll (boot)"))
         command = int(gdb.parse_and_eval("ata_command")) & 0xFF
         if command:
             print("command: 0x%02x %s" % (command, self.COMMANDS.get(command, "?")))
@@ -375,6 +376,48 @@ class RxAta(gdb.Command):
             int(gdb.parse_and_eval("ata_errors")) & 0xFFFFFFFF))
 
 
+class RxLocks(gdb.Command):
+    """The filesystem lock (kernel/fs/file.c): who holds it and how deep, and the tasks waiting
+    for it in the order they get it; then the task waiting for the disk."""
+
+    def __init__(self):
+        super().__init__("rx-locks", gdb.COMMAND_USER)
+
+    @staticmethod
+    def task_name(task):
+        t = task.dereference()
+        process = t["process"]
+        if int(process) == 0:
+            return "task %d (no process)" % int(t["id"])
+        return "task %d pid %d %s" % (int(t["id"]), int(process["id"]), rx_text(process["filename"]))
+
+    def queue(self, name):
+        task = gdb.parse_and_eval(name)["head"]
+        count = 0
+        # A task waits on one queue at a time; the bound stops a damaged one going round.
+        while int(task) != 0 and count < 256:
+            print("  %d. %s" % (count + 1, self.task_name(task)))
+            task = task.dereference()["wait_next"]
+            count += 1
+        if count == 0:
+            print("  none")
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        lock = gdb.parse_and_eval("fs_lock_state")
+        depth = int(lock["depth"])
+        if depth == 0:
+            print("fs_lock: free")
+        elif int(lock["owner"]) == 0:
+            print("fs_lock: held by the booting kernel, depth %d" % depth)
+        else:
+            print("fs_lock: held by %s, depth %d" % (self.task_name(lock["owner"]), depth))
+        print("waiting for fs_lock:")
+        self.queue("fs_lock_waiters")
+        print("waiting for the disk:")
+        self.queue("ata_queue")
+
+
 RxTasks()
 RxCurrent()
 RxPagewalk()
@@ -383,5 +426,6 @@ RxSyscalls()
 RxKbd()
 RxIrqs()
 RxAta()
+RxLocks()
 rx_setup()
 end
