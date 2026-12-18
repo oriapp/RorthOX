@@ -3,6 +3,23 @@
 What changed in RorthOX, newest first. Each section is one batch of work; the short hash is the last code commit of it.
 There are no tagged releases. `git log` has the rest.
 
+## Devices: keyboard, clock, interrupt-driven disk, blocking kernel (2026-12-18, dcc79fc)
+
+- The keypad works with Num Lock off (arrows, Home, End and the rest) and with it on (digits). Lock keys toggle once per
+  press instead of once per make code.
+- Caps, Num and Scroll Lock drive the keyboard LEDs (command 0xED, with the ACK and RESEND handling).
+- New syscalls: 32 `get_time` reads the CMOS clock (with a bounded read that copes with an update in progress),
+  33 `getkey_wait` sleeps until a key arrives, and 34 `irq_counts` returns the per-IRQ counters (the kernel also counts
+  and ignores spurious IRQ 7 and 15). The shell now sleeps in `getkey_wait`, so the CPU halts at the prompt.
+- The disk uses IRQ 14. A wait that finds the drive busy blocks its task with a deadline, other tasks run, and a timeout
+  is logged.
+- Every task has its own kernel stack, with a canary band at the bottom. A smashed guard ends in a panic that names the
+  stack overflow.
+- A task can block inside the kernel and resume later, on a FIFO wait queue. `fs_lock` serialises filesystem access, so one
+  task's disk wait no longer stops the others.
+- `rx-irqs` in the gdb script and an `irqs:` line in the panic report; fuzz targets for the PS/2 and RTC code.
+- 148 tests. The kernel is 121,672 bytes in the test profile and 101,160 in release (of 130,560 reserved).
+
 ## Syscall fuzzing, static analysis and the stack protector (2026-12-18, d6b3be8)
 
 - The kernel builds with `-fstack-protector-strong` in every profile. A smashed canary ends in the panic report.

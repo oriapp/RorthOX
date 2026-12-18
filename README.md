@@ -22,7 +22,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Memory:** a 100 MiB kernel heap, one page directory per process, an 8 MiB allocation budget per process, and user pages that can reach only their own memory ([memory](docs/memory.md)).
 - **Disk and FAT16:** ATA PIO reads and writes, long names, subdirectories, and creating, writing, removing and renaming files and directories in a fixed, flushed order ([filesystem](docs/filesystem.md)).
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 12 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
-- **Syscalls:** 34 calls (30 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
+- **Syscalls:** 35 calls, numbered 0 to 34 (31 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
 - **Console and keyboard:** VGA text, a kernel `printf`, a PS/2 keyboard with lock keys and a keypad that works with Num Lock on or off, and a shell with line editing ([processes](docs/processes.md#what-works), [devices](docs/devices.md#keyboard)).
 - **Program lookup:** bare names are searched in the directories of `PROGRAM_SEARCH_PATHS` ([processes](docs/processes.md#program-lookup)).
 
@@ -71,9 +71,9 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (109,416 bytes in the test profile, 88,904 in release) |
+| `bin/kernel.bin` | the kernel (121,672 bytes in the test profile, 101,160 in release) |
 | `bin/os.bin` | the disk image with `shell.elf`, `blank.elf`, `dmesg.elf` and `strace.elf` on it (the release image has no `strace.elf`) (16,879,616 bytes) |
-| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,232,640 bytes) |
+| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,244,928 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
 
