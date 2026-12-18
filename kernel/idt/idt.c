@@ -44,6 +44,18 @@ void syscall_record_end(void)
     current_syscall_args.nr = -1;
 }
 
+void syscall_record_save(struct syscall_record *record)
+{
+    record->nr = current_syscall;
+    record->args = current_syscall_args;
+}
+
+void syscall_record_restore(const struct syscall_record *record)
+{
+    current_syscall = record->nr;
+    current_syscall_args = record->args;
+}
+
 static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct interrupt_frame *frame, uint32_t cr2, const char *msg)
 {
     exception_fatal = 1;
@@ -226,6 +238,11 @@ int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION i
 int irq_callback_running(void)
 {
     return irq_callbacks_in_service != 0;
+}
+
+void irq_callback_abandon(void)
+{
+    irq_callbacks_in_service = 0;
 }
 
 // The arguments live in this callee's frame, not in isr80h_handler's: a local array there would

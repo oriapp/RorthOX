@@ -58,6 +58,16 @@ struct syscall_snapshot
 };
 extern struct syscall_snapshot current_syscall_args;
 
+// The panic report's record of the running syscall (current_syscall and its argument copy). A task
+// that blocks inside a syscall keeps its own (task_block): the tasks that run meanwhile replace it.
+struct syscall_record
+{
+    int nr;
+    struct syscall_snapshot args;
+};
+void syscall_record_save(struct syscall_record *record);
+void syscall_record_restore(const struct syscall_record *record);
+
 // The per-arch interface (kernel/arch/<arch>/syscall.c). The first two read or write the interrupt
 // frame only, never user memory or task->registers.
 struct interrupt_frame;

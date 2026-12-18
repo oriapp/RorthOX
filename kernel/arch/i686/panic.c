@@ -287,6 +287,8 @@ static const char *panic_task_state(enum task_state state)
         return "sleeping";
     case TASK_WAIT_KEY:
         return "wait-key";
+    case TASK_BLOCKED:
+        return "blocked";
     }
     return "state?";
 }

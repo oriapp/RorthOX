@@ -70,6 +70,19 @@ def rx_setup():
         gdb.execute("target remote " + target)
 
 
+def rx_queue_name(address):
+    """A wait queue by its symbol (e.g. a lock's queue), else its address; none for 0."""
+    if address == 0:
+        return "no queue"
+    try:
+        where = gdb.execute("info symbol 0x%x" % address, to_string=True).strip()
+    except gdb.error:
+        where = ""
+    if " in section " in where:
+        return "%s (0x%08x)" % (where.split(" in section ")[0], address)
+    return "queue 0x%08x" % address
+
+
 class RxTasks(gdb.Command):
     """The task list: id, process id, state, saved eip and program path. * marks the current task."""
 
@@ -88,6 +101,11 @@ class RxTasks(gdb.Command):
                 state = "sleeping until tick %d" % int(t["wake_tick"])
             elif int(t["state"]) == int(gdb.parse_and_eval("TASK_WAIT_KEY")):
                 state = "waiting for a key"
+            elif int(t["state"]) == int(gdb.parse_and_eval("TASK_BLOCKED")):
+                state = "blocked on %s, %s, kernel esp 0x%08x" % (
+                    rx_queue_name(int(t["waiting_on"])),
+                    "until tick %d" % int(t["wake_tick"]) if int(t["wait_timed"]) else "no deadline",
+                    int(t["kernel_esp"]))
             else:
                 state = "runnable"
             process = t["process"]
@@ -115,7 +133,7 @@ class RxCurrent(gdb.Command):
         rx_need_target()
         task = gdb.parse_and_eval("current_task")
         if int(task) == 0:
-            print("current task: none (the kernel is still booting)")
+            print("current task: none (booting, or the task that ran has just ended)")
         else:
             process = task["process"]
             path = rx_text(process["filename"]) if int(process) != 0 else "(no process)"

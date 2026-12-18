@@ -211,8 +211,8 @@ Each of these fits better later, when something needs it:
 
 - **A device model** (block device ops, a console list): logging and the interrupt-driven
   disk will show what they need. Building them now would be guessing.
-- **Linked lists with `container_of`, wait queues**: the task list and the FAT descriptor list are the only lists with
-  removals. They arrive with the first wait queue.
+- **Linked lists with `container_of`**: the task list and the FAT descriptor list are the only lists with
+  removals, and a wait queue (task.h) is a plain FIFO through `task->wait_next`, because a task waits on at most one.
 - **Splitting the VFS into volume and per-file operations**: the old and the byte-level
   calls return different results, so it is done together with relative paths.
 - **Renaming `kernel/isr80h` or moving code under `arch/`**: do it once, together.

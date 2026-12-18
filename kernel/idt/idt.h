@@ -87,8 +87,11 @@ void enable_interrupts(void);
 void disable_interrupts(void);
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback);
 // 1 while an IRQ callback runs. A callback from ring 3 that switches tasks (the timer) never
-// comes back to clear it: the next entry from ring 3 does, since no callback can be running then.
+// comes back to clear it: task_next does (irq_callback_abandon) when it drops that stack, and
+// the next entry from ring 3 does, since no callback can be running then.
 int irq_callback_running(void);
+// For task_next only: the stack it drops holds the frames of any callback still counted.
+void irq_callback_abandon(void);
 // Called from the stubs in idt.asm only.
 void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr2);
 void *isr80h_handler(int command, struct interrupt_frame *frame);

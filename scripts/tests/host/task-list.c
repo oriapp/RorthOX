@@ -7,8 +7,8 @@
  *   - head->prev and tail->next are NULL, and every pair of neighbours points at each other
  *     both ways (next and prev);
  *   - the list holds exactly the tasks not removed yet, in creation order;
- *   - removing the current task makes its successor current (the head if it was the tail,
- *     nothing if the list is empty), and removing another task leaves the current one alone;
+ *   - removing the current task leaves no current task (its kernel stack works for nobody until
+ *     the next task runs), and removing another task leaves the current one alone;
  *   - nothing writes to a task after it was freed.
  * It also checks the first two task ids (0 and 1) and their scheduling fields, and that
  * task_get_next() works with no current task. Each case runs in its own process, so a crash
@@ -248,15 +248,7 @@ static int removal_case(int n, int current, const int *order)
         }
         if (victim == want_current)
         {
-            if (at + 1 < len)
-            {
-                want_current = list[at + 1];
-            }
-            else
-            {
-                // The tail: the head is next, or nothing if it was the last task.
-                want_current = len > 1 ? list[0] : NULL;
-            }
+            want_current = NULL;
         }
         for (int i = at; i + 1 < len; i++)
         {
@@ -268,6 +260,12 @@ static int removal_case(int n, int current, const int *order)
         if (check_list(list, len, want_current, tasks, n))
         {
             say("%s: after removing %c: %s\n", what, 'A' + order[step], message);
+            return 1;
+        }
+        // With no current task the scheduler starts at the head.
+        if (!want_current && task_get_next() != (len ? list[0] : NULL))
+        {
+            say("%s: after removing %c: task_get_next() is not the head\n", what, 'A' + order[step]);
             return 1;
         }
     }
@@ -294,6 +292,34 @@ static int ids_case(void)
     {
         say("task ids: second task burstTime %d remainingTime %d, expected 1000 and 1000\n", second->burstTime,
                second->remainingTime);
+        return 1;
+    }
+    return 0;
+}
+
+// A published task is not current until it runs: task_publish leaves current_task alone for the
+// first task, and the switch in task_run_first_ever_task makes it current.
+static int first_task_case(void)
+{
+    kalloc_init();
+    task_head = task_tail = current_task = NULL;
+    struct task *first = new_task();
+    new_task();
+    if (current_task != NULL)
+    {
+        say("a published task became the current task before it ran\n");
+        return 1;
+    }
+    dispatch_armed = 1;
+    if (!setjmp(dispatch_jump))
+    {
+        task_run_first_ever_task();
+        say("task_run_first_ever_task returned\n");
+        return 1;
+    }
+    if (dispatched != &first->registers || current_task != first)
+    {
+        say("task_run_first_ever_task did not run the head as the current task\n");
         return 1;
     }
     return 0;
@@ -680,6 +706,8 @@ int main(void)
     shown += run(NULL, 0, 0, NULL, ids_case, "task ids");
     cases++;
     shown += run(NULL, 0, 0, NULL, next_without_current_case, "task_get_next");
+    cases++;
+    shown += run(NULL, 0, 0, NULL, first_task_case, "first task");
     failed = shown;
 
     for (int n = 1; n <= 4; n++)

@@ -21,8 +21,9 @@
  *            turn): no allocation is left once the page directory is gone
  *   discard  a launch whose argument copy runs out of memory, with one revocation of the copies
  *            made so far failing (each allocation and each revocation in turn): nothing is left
- * After every end the heap, the task list, the current task, the slots, the open files and the
- * keyboard process are as before the child was loaded, the page directory was destroyed before
+ * After every end the heap, the task list, the slots, the open files and the keyboard process are
+ * as before the child was loaded, the current task is the caller after an exit and none right
+ * after process_terminate (the child was the running task), the page directory was destroyed before
  * any memory it maps was freed, nothing was freed twice or written after kfree, and one message
  * was printed. Every case runs in its own process.
  * Prints "process-exit host check: <failed> of <cases> cases failed".
@@ -220,11 +221,14 @@ static int unchanged(const char *what, struct process *child, const struct host_
     return 0;
 }
 
-// After an end: back to the baseline, the page directory gone before the memory it mapped.
-static int ended(const char *what)
+// After an end: back to the baseline, the page directory gone before the memory it mapped. current
+// is the current task to expect: NULL right after process_terminate of the running child (its
+// stack works for nobody until the next task runs), the caller after an exit switched to it.
+static int ended(const char *what, struct task *current)
 {
-    struct host_snapshot after;
-    if (!host_snapshot_take(&after, message, sizeof(message)) || host_snapshot_compare(&baseline, &after, message, sizeof(message)))
+    struct host_snapshot after, want = baseline;
+    want.current_task = current;
+    if (!host_snapshot_take(&after, message, sizeof(message)) || host_snapshot_compare(&want, &after, message, sizeof(message)))
     {
         printf("%s: %s\n", what, message);
         return 1;
@@ -272,7 +276,7 @@ static int refused_case(int elf)
         printf("%s: with the type put back process_terminate returned %d\n", what, res);
         return 1;
     }
-    return ended(what);
+    return ended(what, NULL);
 }
 
 static int fault_case(int elf)
@@ -293,7 +297,7 @@ static int fault_case(int elf)
     {
         return 1;
     }
-    return ended(what);
+    return ended(what, NULL);
 }
 
 static int exit_case(int elf, int status)
@@ -322,7 +326,7 @@ static int exit_case(int elf, int status)
     {
         return 1;
     }
-    return ended(what);
+    return ended(what, next);
 }
 
 static int stop_case(int elf)
@@ -382,14 +386,14 @@ static int revoke_case(int elf, int n)
     int res = process_terminate(child);
     if (!host_unmap_failed)
     {
-        return res == 0 && !ended(what) ? NOT_REACHED : 1;
+        return res == 0 && !ended(what, NULL) ? NOT_REACHED : 1;
     }
     if (res != 0)
     {
         printf("%s: process_terminate returned %d\n", what, res);
         return 1;
     }
-    return ended(what);
+    return ended(what, NULL);
 }
 
 static int discard_case(int elf, int combo)

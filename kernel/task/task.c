@@ -12,13 +12,14 @@
 #include "idt/idt.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
+#include "isr80h/syscall.h"
 
-// The current task that is running
+// The task the running kernel stack works for (task.h), NULL when there is none.
 struct task *current_task = 0;
 
 // The task whose x87/SSE state is in the CPU, or NULL when no live task's is (after boot and
-// once the owner is destroyed). Kept apart from current_task: task_list_remove moves
-// current_task to a successor whose state was never loaded.
+// once the owner is destroyed). Kept apart from current_task, which says only whose kernel
+// stack runs: NULL after an exit, while the dead task's state may still be in the CPU.
 static struct task *fpu_owner = 0;
 
 // Heap blocks start at RORTHOX_HEAP_ADDRESS and are RORTHOX_HEAP_BLOCK_SIZE apart, so each
@@ -85,11 +86,11 @@ out:
 
 void task_publish(struct task *task)
 {
+    // Not current yet: it becomes current when it first runs (task_switch).
     if (task_head == 0)
     {
         task_head = task;
         task_tail = task;
-        current_task = task;
         return;
     }
 
@@ -145,11 +146,19 @@ static void task_list_remove(struct task *task)
 
     if (task == current_task)
     {
-        current_task = task->next ? task->next : task_head;
+        // Its kernel stack still runs (the rest of the exit, then task_next), but for nobody.
+        current_task = 0;
     }
 
     task->prev = 0;
     task->next = 0;
+}
+
+// A task that is freed or discarded must resume in ring 3 and wait on no queue: one that is
+// blocked still has frames on its kernel stack and may be on a queue.
+static void task_check_idle(const struct task *task)
+{
+    KASSERT(task->kernel_esp == 0 && !task->waiting_on);
 }
 
 // The caller must have left this task's CR3 before destroying its owned tables.
@@ -159,6 +168,7 @@ void task_discard(struct task *task)
     {
         return;
     }
+    task_check_idle(task);
 
     // Its state isn't needed any more, but the pointer must not outlive the storage: the
     // next task_new can get the same block back.
@@ -185,12 +195,23 @@ int task_free(struct task *task)
 
     // Its slot's band is not looked at again: the next process with this id fills it anew.
     task_kernel_stack_check(task);
+    task_check_idle(task);
     task_list_remove(task); // remove from the list
     task_discard(task);
     return 0;
 }
 
 void task_next(void)
+{
+    KASSERT(irqs_disabled());
+    KASSERT(!current_task || current_task->kernel_esp == 0);
+    // A ring-3 PIT tick comes here from inside its callback, which never counts itself out. The
+    // next task may resume inside the kernel, where the count must be 0 again.
+    irq_callback_abandon();
+    task_schedule();
+}
+
+void task_schedule(void)
 {
     KASSERT(irqs_disabled());
     if (!task_head)
@@ -214,7 +235,155 @@ void task_next(void)
         }
     }
 
-    task_enter_user(next_task);
+    // This stack may be a dead task's slot (after an exit or a fault) or a blocked task's, below
+    // its saved context: check its band before leaving it, nobody else will.
+    task_kernel_stack_check_running();
+    task_resume(next_task);
+}
+
+void task_resume(struct task *next)
+{
+    KASSERT(irqs_disabled());
+    KASSERT(next && next->state == TASK_RUNNABLE);
+    uint32_t esp = next->kernel_esp;
+    if (!esp)
+    {
+        task_enter_user(next);
+    }
+
+    // Saved by task_block_switch on next's own slot, above its band. If this code runs on that
+    // slot too (the idle loop after next blocked), it runs below the saved context.
+    uint32_t top = task_kernel_stack_top(next);
+    // task_kernel_resume pops five words (edi, esi, ebx, ebp, the return address).
+    KASSERT(esp >= top - TASK_KERNEL_STACK_SIZE + TASK_KERNEL_STACK_BAND && esp <= top - 5 * sizeof(uint32_t));
+    task_switch(next);
+    next->kernel_esp = 0;
+    kernel_page();
+    task_kernel_resume(esp);
+}
+
+// The current task, if it may block now. wait_queue_block checks before it links the task in.
+static struct task *task_blocking(void)
+{
+    struct task *task = current_task;
+    if (!task)
+    {
+        PANIC("No current task to block\n", __FILE__, __LINE__);
+    }
+    KASSERT(irqs_disabled());
+    // A callback runs on a stack that must unwind to its EOI, and must never wait.
+    KASSERT(!irq_callback_running());
+    KASSERT(task->state == TASK_RUNNABLE && task->kernel_esp == 0);
+    KASSERT(task == task_head || task->prev);
+    return task;
+}
+
+int task_block(const uint32_t *deadline)
+{
+    struct task *task = task_blocking();
+    task_kernel_stack_check(task);
+
+    struct syscall_record record;
+    syscall_record_save(&record);
+    task->wait_timed = deadline != 0;
+    if (deadline)
+    {
+        task->wake_tick = *deadline;
+    }
+    task->wait_result = WAIT_WOKEN;
+    task->state = TASK_BLOCKED;
+    task_block_switch(&task->kernel_esp);
+
+    // task_resume brought it back: runnable, current, kernel CR3 and segments, IF=0.
+    KASSERT(current_task == task && task->state == TASK_RUNNABLE && task->kernel_esp == 0);
+    syscall_record_restore(&record);
+    return task->wait_result;
+}
+
+void wait_queue_init(struct wait_queue *queue)
+{
+    queue->head = 0;
+    queue->tail = 0;
+}
+
+int wait_queue_block(struct wait_queue *queue, const uint32_t *deadline)
+{
+    struct task *task = task_blocking();
+    KASSERT(queue && !task->waiting_on);
+    task->wait_next = 0;
+    if (queue->tail)
+    {
+        queue->tail->wait_next = task;
+    }
+    else
+    {
+        queue->head = task;
+    }
+    queue->tail = task;
+    task->waiting_on = queue;
+
+    int res = task_block(deadline);
+    KASSERT(!task->waiting_on);
+    return res;
+}
+
+static void wait_queue_remove(struct wait_queue *queue, struct task *task)
+{
+    struct task *prev = 0;
+    struct task *t = queue->head;
+    while (t && t != task)
+    {
+        prev = t;
+        t = t->wait_next;
+    }
+    KASSERT(t);
+    if (prev)
+    {
+        prev->wait_next = task->wait_next;
+    }
+    else
+    {
+        queue->head = task->wait_next;
+    }
+    if (queue->tail == task)
+    {
+        queue->tail = prev;
+    }
+    task->wait_next = 0;
+    task->waiting_on = 0;
+}
+
+// A blocked task becomes runnable; it resumes in task_block with result.
+static void task_unblock(struct task *task, int result)
+{
+    KASSERT(task->state == TASK_BLOCKED);
+    if (task->waiting_on)
+    {
+        wait_queue_remove(task->waiting_on, task);
+    }
+    task->wait_timed = 0;
+    task->wait_result = result;
+    task->state = TASK_RUNNABLE;
+}
+
+struct task *wake_up_one(struct wait_queue *queue)
+{
+    struct task *task = queue->head;
+    if (task)
+    {
+        task_unblock(task, WAIT_WOKEN);
+    }
+    return task;
+}
+
+int wake_up_all(struct wait_queue *queue)
+{
+    int woken = 0;
+    while (wake_up_one(queue))
+    {
+        woken++;
+    }
+    return woken;
 }
 
 void task_sleep_until(uint32_t deadline)
@@ -236,9 +405,14 @@ void task_wake_sleepers(uint32_t now)
     {
         // Due when now is at or past the deadline, also across the 2^32 wrap: delays stay
         // below 2^31 ticks (pit.c), so a deadline still ahead is less than 2^31 away.
-        if (task->state == TASK_SLEEPING && (uint32_t)(now - task->wake_tick) < 0x80000000U)
+        int due = (uint32_t)(now - task->wake_tick) < 0x80000000U;
+        if (task->state == TASK_SLEEPING && due)
         {
             task->state = TASK_RUNNABLE;
+        }
+        else if (task->state == TASK_BLOCKED && task->wait_timed && due)
+        {
+            task_unblock(task, WAIT_TIMED_OUT);
         }
     }
 }
@@ -282,10 +456,16 @@ int task_switch(struct task *task)
     return 0;
 }
 
+// A task about to run in ring 3: runnable, not stopped inside the kernel.
+static void task_check_user(const struct task *task)
+{
+    KASSERT(task && task->state == TASK_RUNNABLE && task->kernel_esp == 0);
+}
+
 void task_enter_user(struct task *task)
 {
     KASSERT(irqs_disabled());
-    KASSERT(task && task->state == TASK_RUNNABLE);
+    task_check_user(task);
     task_switch(task);
     task_return(&task->registers);
 }
@@ -540,7 +720,7 @@ int task_page(void)
 {
     // Only on a way back to ring 3, so a task is current.
     struct task *task = current_task;
-    KASSERT(task);
+    task_check_user(task);
     user_registers();
     task_switch(task);
     return 0;
@@ -561,9 +741,9 @@ int task_page_task(struct task *task)
 */
 void task_run_first_ever_task(void)
 {
-    if (!current_task)
+    if (!task_head)
     {
-        PANIC("task_run_first_ever_task(): No current task exists!\n", __FILE__, __LINE__);
+        PANIC("task_run_first_ever_task(): No task exists!\n", __FILE__, __LINE__);
     }
 
     task_enter_user(task_head);

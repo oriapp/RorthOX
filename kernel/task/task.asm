@@ -7,6 +7,10 @@ section .asm
 global restore_general_purpose_registers
 global task_return
 global user_registers
+global task_block_switch
+global task_kernel_resume
+
+extern task_schedule
 
 ; void task_return(struct aregisters *regs)
 task_return:
@@ -77,6 +81,33 @@ user_registers:
     mov es, ax
     mov fs, ax
     mov gs, ax
+    ret
+
+; void task_block_switch(uint32_t *save)
+; The blocking half of task_block (task.c), IF=0. Pushes the registers cdecl says a callee keeps,
+; stores the ESP that points at them in *save, then runs other tasks on this stack. task_schedule
+; never comes back here: the task goes on when task_kernel_resume loads that ESP and returns to
+; task_block for this call. EFLAGS is not saved: IF=0 and DF=0 on both sides.
+task_block_switch:
+    push ebp
+    push ebx
+    push esi
+    push edi
+    mov eax, [esp+20]           ; save (4 pushes + the return address above it)
+    mov [eax], esp
+    call task_schedule
+    ud2                         ; task_schedule does not return
+
+; void task_kernel_resume(uint32_t esp)
+; esp is a value task_block_switch saved. Its stack still holds edi, esi, ebx, ebp and the return
+; address into task_block, so this returns from that task_block_switch call. Whatever ran on the
+; old stack is dropped. Called by task_resume with IF=0, kernel CR3 and kernel segments.
+task_kernel_resume:
+    mov esp, [esp+4]
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
     ret
 
 ;   https://wiki.osdev.org/Getting_to_Ring_3

@@ -113,9 +113,10 @@ valid, including values with the high bit set: this call does not return errors.
   so readline and the shell's prompt) waits this way.
 - **Kernel stacks:** each process has its own 64 KiB kernel stack, slot `id` of the region 0x500000-0x5FFFFF (top
   0x600000 - id x 0x10000), so a syscall or interrupt from one program never lands on another's kernel stack. The
-  lowest 64 bytes of each stack hold a canary that is checked at every task switch and every return to ring 3; a
-  stack that overflowed stops the machine with a `Kernel stack overflow` panic naming the slot. There's no guard
-  page, so an overflow is found afterwards, not prevented.
+  lowest 4 KiB of each stack hold a canary (the build keeps every kernel function's frame under 3 KiB, so none can
+  step over it) that is checked at every task switch and every return to ring 3, and for the stack the kernel leaves
+  when it picks the next task; a stack that overflowed stops the machine with a `Kernel stack overflow` panic naming
+  the slot. There's no guard page, so an overflow is found afterwards, not prevented.
 - **Syscalls:** 34 calls (30 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or

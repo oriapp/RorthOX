@@ -362,6 +362,34 @@ __attribute__((weak)) void protocol_line(int kind, const char *value, const char
 // kernel/task/task.c asserts that interrupts are off in task_next, as they are in the kernel.
 int irqs_disabled(void) { return 1; }
 
+// What else kernel/task/task.c calls outside its own file (idt.c, kstack.c, task.asm). No check
+// here blocks a task; one that does (wait-queue) brings its own switch. Weak, so the real ones or
+// a check's own win.
+__attribute__((weak)) int irq_callback_running(void)
+{
+    return 0;
+}
+__attribute__((weak)) void irq_callback_abandon(void)
+{
+}
+__attribute__((weak)) void syscall_record_save(void *record)
+{
+}
+__attribute__((weak)) void syscall_record_restore(const void *record)
+{
+}
+__attribute__((weak)) void task_kernel_stack_check_running(void)
+{
+}
+__attribute__((weak)) void task_block_switch(uint32_t *save)
+{
+    abort();
+}
+__attribute__((weak)) void task_kernel_resume(uint32_t esp)
+{
+    abort();
+}
+
 // process.c, streamer.c and fat16.c write kernel log lines; the host checks don't need them. Weak, so a
 // check that links the real kernel/klog/klog.c gets that one.
 __attribute__((weak)) void klog(int level, const char *subsys, const char *fmt, ...) {}

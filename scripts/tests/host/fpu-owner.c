@@ -7,8 +7,8 @@
  * from it, "I:A" clean image into it). A program "runs" by writing its own signature into the CPU
  * state. Each case runs in its own process, and checks the ledger, the CPU state, every task's
  * saved area and task_fpu_owner():
- *   first      the first task (task_run_first_ever_task) gets the clean state restored, even though
- *              task_publish already made it the current task, and nothing is saved
+ *   first      the first task (task_run_first_ever_task) gets the clean state restored and nothing
+ *              is saved
  *   same       a return to the same task (task_page, task_switch, task_next with nothing else
  *              runnable) saves and restores nothing
  *   switch     A -> B -> A: A's state is saved and B's (clean) restored, then B's saved and A's back

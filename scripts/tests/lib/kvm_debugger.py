@@ -17,6 +17,7 @@ for a key in syscall 33 and makes no syscall meanwhile). All checks run in one d
   steps     from the timer's stub (a tick in ring 3) through task_next to the iretd in task_return
             (ring 0, IF clear), every step advances by one instruction of the kernel's disassembly
             (a step that ends before its instruction ran, see rsp.py, is tried again; at most 5).
+            The call to the stack canary scan is run over with a breakpoint after it, not stepped into.
   stepoff   from here QEMU's single steps let interrupts in (Qqemu.sstep=1: TCG then behaves like
             KVM without KVM_GUESTDBG_BLOCKIRQ; by default it masks them during a step).
             120 stops at the program's "mov eax, SYSCALL_GETKEY" (ring 3, IF set); in each, a key
@@ -219,6 +220,18 @@ def main():
                 wrong.append("at %#x %s" % (eip, dis.get(eip, ("", "?"))[1]))
                 break
             want = step_targets(r, dis, eip)
+            if dis[eip][1].startswith("call") and dis[eip][2].endswith("<task_kernel_stack_check_slot>"):
+                # The canary band scan is thousands of instructions long; run it to the instruction
+                # after the call and count the call as one step.
+                after = dis[eip][0]
+                r.add_breakpoint(after)
+                stop = r.cont(10)
+                r.remove_breakpoint(after)
+                steps += 1
+                if stop != after:
+                    wrong.append("call at %#x ended at %#x" % (eip, stop))
+                eip = stop
+                continue
             r.step()
             steps += 1
             now = r.reg("eip")
