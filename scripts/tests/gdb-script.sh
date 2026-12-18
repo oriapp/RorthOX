@@ -6,7 +6,8 @@
 #   - rx-log 5 prints the kernel log ring's newest 5 lines: the debug build sends every level to
 #     debugcon too, so they are the last 5 kernel log lines there;
 #   - rx-pagewalk finds the same physical page for the program's first page as QEMU's own walk
-#     (monitor gva2gpa) under the same CR3.
+#     (monitor gva2gpa) under the same CR3;
+#   - rx-kbd shows Num Lock on (the boot state), no LED update in flight, and the shell getting the keys.
 # gdb reaches the gdbstub's Unix socket through scripts/tests/lib/unix_pipe.py (gdb itself connects only
 # to TCP ports), so tests running side by side don't share port 1234.
 #
@@ -45,7 +46,7 @@ fail() {
     exit 1
 }
 
-echo "gdb-script: rx-tasks, rx-log and rx-pagewalk with the shell waiting"
+echo "gdb-script: rx-tasks, rx-log, rx-pagewalk and rx-kbd with the shell waiting"
 QEMU_FLAGS="-gdb unix:$GDB_DIR/gdb,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
 wait_shell 60 || fail "shell did not start"
 if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
@@ -53,6 +54,7 @@ if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
     timeout 120 gdb-multiarch -nx -batch -x scripts/gdb/rorthox.gdb \
     -ex 'echo @tasks\n' -ex 'rx-tasks' -ex 'echo @log\n' -ex 'rx-log 5' \
     -ex 'echo @walk\n' -ex 'rx-pagewalk 0x400000' -ex 'echo @qemu\n' -ex 'monitor gva2gpa 0x400000' \
+    -ex 'echo @kbd\n' -ex 'rx-kbd' \
     -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
 sed 's/^/  /' "$OUT/gdb.log"
 echo "exit=$status" > "$OUT/gdb-status.txt"
@@ -61,6 +63,7 @@ section tasks > "$OUT/tasks.txt"
 section log > "$OUT/rx-log.txt"
 section walk > "$OUT/walk.txt"
 section qemu > "$OUT/qemu-walk.txt"
+section kbd > "$OUT/kbd.txt"
 klog_lines "$Q_LOG" | tail -n 5 > "$OUT/klog-tail.txt"
 qemu_stop || :
 
@@ -76,4 +79,7 @@ walk=$(sed -n 's/^0x00400000 -> \(0x[0-9a-f]*\).*/\1/p' "$OUT/walk.txt")
 gpa=$(sed -n 's/^gpa: \(0x[0-9a-f]*\).*/\1/p' "$OUT/qemu-walk.txt" | tr -d '\r')
 check_that "rx-pagewalk and QEMU find the same page" \
     test -n "$walk" -a -n "$gpa" -a "$((walk))" = "$((${gpa:-0}))"
+check_that "rx-kbd: Num Lock on, no LED update in flight, the shell gets the keys" \
+    bash -c 'grep -qE "caps off .*num on .*scroll off" "$1" && grep -qE "wanted 0x02 .*idle" "$1" &&
+        grep -qE "pid [0-9]+ .*0:/shell\.elf" "$1"' _ "$OUT/kbd.txt"
 finish gdb-script

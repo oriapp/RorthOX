@@ -67,17 +67,23 @@ static void expect(int ok, const char *what, int code, int got, int want)
 
 unsigned char insb(unsigned short port)
 {
+    if (port == 0x64)
+        return 0; /* controller status: input buffer empty, the LED bytes go out at once */
     expect(port == 0x60, "input port", input, port, 0x60);
     reads++;
     return input;
 }
-// Every port write: init enables the first PS/2 port (0x64 <- 0xAE) and nothing else is sent,
-// no LED command (0xED) and no other keyboard command.
+// Every port write: init enables the first PS/2 port (0x64 <- 0xAE) first; after that only the
+// LED command 0xED and LED bytes (0-7) go to the keyboard (0x60). keyboard-leds checks their order.
 static int outb_calls, outb_bad;
 void outb(unsigned short port, unsigned char val)
 {
-    if (outb_calls++ || port != 0x64 || val != 0xae)
+    if (outb_calls++ == 0 ? port != 0x64 || val != 0xae : port != 0x60 || (val != 0xed && val > 7))
         outb_bad++;
+}
+uint32_t pit_get_ticks(void)
+{
+    return 0;
 }
 int idt_register_interrupt_callback(int vector, INTERRUPT_CALLBACK_FUNCTION callback)
 {
@@ -112,7 +118,9 @@ int task_page() { page_switches++; return 0; }
 static void send(int code)
 {
     int want = 0;
-    if (model_pause)
+    if (code == 0xfa || code == 0xfe)
+        ; /* ACK and RESEND of the LED command: no key, and an E0 or E1 before them still waits */
+    else if (model_pause)
         model_pause--; /* E1 drops the two bytes after it */
     else if (model_extended)
     {
@@ -427,8 +435,8 @@ int main(void)
     }
     printf("interrupt: fake shifts, Print Screen, Ctrl+Pause and cut-off Pause sequences checked\n");
 
-    expect(outb_calls == 1 && !outb_bad, "only the port enable command was written", 0, outb_calls, 1);
-    printf("ports: init wrote 0xAE to 0x64, nothing else was written\n");
+    expect(outb_calls >= 2 && !outb_bad, "port enable command, then only LED commands", 0, outb_calls, 2);
+    printf("ports: init wrote 0xAE to 0x64 first, then only LED commands and LED bytes to 0x60\n");
     printf("keyboard-scancode host check: %d of %d checks failed\n", failed, checks);
     if (!failed) printf("keyboard-scancode host check: passed\n");
     fflush(0);

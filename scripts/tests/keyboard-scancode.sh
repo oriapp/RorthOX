@@ -4,7 +4,8 @@
 # Caps Lock toggles once over typematic makes and Scroll Lock gives no key. With Num Lock off the
 # keypad gives the navigation keys (11 makes, 5 gives nothing).
 # Whole sequences only a real keyboard sends (fake shifts, Shift/Alt Print Screen, Ctrl+Pause, a
-# cut-off Pause) give exactly their keys, and init writes nothing but the port enable command.
+# cut-off Pause) give exactly their keys. ACK and RESEND (0xFA, 0xFE) give no key in any state,
+# and init writes the port enable command first, then only LED commands (keyboard-leds checks those).
 # Env: HOST_CC=cc. No QEMU boot in this host bounds/mapping check.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -30,7 +31,7 @@ check "navigation keys ran" "$h" \
     "interrupt: E0 navigation keys give their key values, breaks give nothing" line
 check "real-keyboard sequences ran" "$h" \
     "interrupt: fake shifts, Print Screen, Ctrl+Pause and cut-off Pause sequences checked" line
-check "no port write but the enable command" "$h" \
-    "ports: init wrote 0xAE to 0x64, nothing else was written" line
+check "port enable first, then only LED commands" "$h" \
+    "ports: init wrote 0xAE to 0x64 first, then only LED commands and LED bytes to 0x60" line
 check "every mapping and state check passed" "$h" "keyboard-scancode host check: passed" line
 host_end

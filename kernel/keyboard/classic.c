@@ -4,6 +4,8 @@
 #include "kernel.h"
 #include "idt/idt.h"
 #include "task/task.h"
+#include "status.h"
+#include "include/kernel/time/pit.h"
 #include <stdint.h>
 #include <stddef.h>
 #include "string/string.h"
@@ -83,10 +85,10 @@ static kybd_modifier_key_states modifier_keys;
 static int extended;
 static int pause_bytes_left;
 
-// Num Lock is on at boot, whatever the firmware left behind. The LED isn't updated (no 0xED command).
+// Num Lock is on at boot, whatever the firmware left behind; init sets the LEDs to match.
 static int numlock;
 static int numlock_down;
-// Caps Lock's state lives in classic_keyboard; Scroll Lock only has a state.
+// Caps Lock's state lives in classic_keyboard. Scroll Lock only has a state and its LED.
 static int capslock_down;
 static int scrolllock;
 static int scrolllock_down;
@@ -117,6 +119,125 @@ struct keyboard classic_keyboard = {
     .init = classic_keyboard_init,
 };
 
+// The LEDs follow the lock keys: command 0xED, then the LED byte. The keyboard answers each byte
+// with ACK or RESEND, and the answers come in through IRQ1 like keys, so an update moves on in
+// the IRQ callback. One update at a time; a lock key during an update only changes `wanted`, and
+// the end of the update sends it. Everything here runs with IF=0 (IRQ1 callback, and init before
+// the first iret), so nothing else touches this state halfway.
+enum ps2_led_phase
+{
+    PS2_LED_IDLE,
+    PS2_LED_WAIT_COMMAND_ACK, // 0xED is out
+    PS2_LED_WAIT_DATA_ACK,    // the LED byte is out
+};
+static struct
+{
+    enum ps2_led_phase phase;
+    uint8_t wanted;  // the lock states as LED bits
+    uint8_t sent;    // the LED byte of the update in flight
+    uint8_t resends; // RESENDs answered in this update
+    // The keyboard may be out of step (an update restarted without an answer, or a byte that
+    // couldn't be written): run one more full update when this one ends
+    uint8_t resync;
+    uint32_t tick; // when the last byte went out
+} keyboard_leds;
+
+// Writes a byte to the controller (0x64) or the keyboard (0x60) once the controller has taken the
+// last one. A controller that never takes it gives -EIO after PS2_WRITE_POLLS status reads.
+static int ps2_write(uint16_t port, uint8_t byte)
+{
+    for (int i = 0; i < PS2_WRITE_POLLS; i++)
+    {
+        if (!(insb(PS2_PORT) & PS2_STATUS_INPUT_FULL))
+        {
+            outb(port, byte);
+            return 0;
+        }
+    }
+    return -EIO;
+}
+
+static void led_send(uint8_t byte, enum ps2_led_phase phase)
+{
+    if (ps2_write(KEYBOARD_INPUT_PORT, byte) < 0)
+    {
+        // Give up until the next lock key. The keyboard may still wait for an LED byte.
+        keyboard_leds.phase = PS2_LED_IDLE;
+        keyboard_leds.resync = 1;
+        return;
+    }
+    keyboard_leds.phase = phase;
+    keyboard_leds.tick = pit_get_ticks();
+}
+
+static void led_start(void)
+{
+    keyboard_leds.resends = 0;
+    led_send(PS2_KEYBOARD_SET_LEDS, PS2_LED_WAIT_COMMAND_ACK);
+}
+
+// The update ended, with an ACK for the LED byte or by giving up
+static void led_finish(int acked)
+{
+    keyboard_leds.phase = PS2_LED_IDLE;
+    if (keyboard_leds.resync || (acked && keyboard_leds.sent != keyboard_leds.wanted))
+    {
+        keyboard_leds.resync = 0;
+        led_start();
+    }
+}
+
+// After a lock key changed: start an update, unless one is in flight (its end sends the new state)
+static void led_request(void)
+{
+    int caps = keyboard_get_capslock(&classic_keyboard) == KEYBOARD_CAPS_LOCK_ON;
+    keyboard_leds.wanted = (scrolllock ? PS2_LED_SCROLL_LOCK : 0) | (numlock ? PS2_LED_NUM_LOCK : 0) |
+                           (caps ? PS2_LED_CAPS_LOCK : 0);
+    if (keyboard_leds.phase == PS2_LED_IDLE)
+    {
+        led_start();
+    }
+    else if (pit_get_ticks() - keyboard_leds.tick >= PS2_LED_TIMEOUT_TICKS)
+    {
+        // No answer: start again. A real keyboard still waiting for the LED byte takes the new
+        // 0xED as a new command, but QEMU takes it as the LED byte and then sees our LED byte as
+        // a command (ACK for 0, else RESEND), so run one more full update at the end.
+        keyboard_leds.resync = 1;
+        led_start();
+    }
+}
+
+// ACK or RESEND from the keyboard. With nothing in flight it is a late answer and is dropped.
+static void led_answer(uint8_t answer)
+{
+    if (keyboard_leds.phase == PS2_LED_IDLE)
+    {
+        return;
+    }
+    if (answer == PS2_KEYBOARD_ACK)
+    {
+        if (keyboard_leds.phase == PS2_LED_WAIT_COMMAND_ACK)
+        {
+            keyboard_leds.sent = keyboard_leds.wanted;
+            led_send(keyboard_leds.sent, PS2_LED_WAIT_DATA_ACK);
+        }
+        else
+        {
+            led_finish(1);
+        }
+        return;
+    }
+    if (keyboard_leds.resends >= PS2_LED_RESENDS)
+    {
+        led_finish(0);
+        return;
+    }
+    // RESEND for either byte starts again at 0xED: for a bad LED byte the keyboard wants the
+    // command and the byte again (IBM), and it also brings QEMU back in step after a restart.
+    keyboard_leds.resends++;
+    led_send(PS2_KEYBOARD_SET_LEDS, PS2_LED_WAIT_COMMAND_ACK);
+}
+
 int classic_keyboard_init(void)
 {
     idt_register_interrupt_callback(ISR_KEYBOARD_INTERRUPT, classic_keyboard_handle_interrupt);
@@ -131,9 +252,14 @@ int classic_keyboard_init(void)
     capslock_down = 0;
     scrolllock = 0;
     scrolllock_down = 0;
+    keyboard_leds.phase = PS2_LED_IDLE;
+    keyboard_leds.resync = 0;
 
-    outb(PS2_PORT, PS2_COMMAND_ENABLE_FIRST_PORT); // enable port 64
-    // command 0xAE
+    // Enable the first PS/2 port (keyboard). If the controller never takes the command, carry on:
+    // the keyboard may already be enabled.
+    ps2_write(PS2_PORT, PS2_COMMAND_ENABLE_FIRST_PORT);
+    // Num Lock on. The ACK waits in the controller until IF=1 after the first iret.
+    led_request();
     return 0;
 }
 
@@ -199,6 +325,14 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
     // One byte per interrupt: a second read here would take the next key's byte and lose it
     uint8_t scancode = insb(KEYBOARD_INPUT_PORT);
 
+    // Answers to the LED command, in any state: never part of an E0 or E1 sequence, and in set 1
+    // they would be breaks (of 7A and 7E), which give no key
+    if (scancode == PS2_KEYBOARD_ACK || scancode == PS2_KEYBOARD_RESEND)
+    {
+        led_answer(scancode);
+        return;
+    }
+
     if (pause_bytes_left > 0)
     {
         pause_bytes_left--;
@@ -229,6 +363,7 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         if (!numlock_down)
         {
             numlock = !numlock;
+            led_request();
         }
         numlock_down = 1;
         break;
@@ -239,6 +374,7 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         if (!capslock_down)
         {
             keyboard_toggle_capslock();
+            led_request();
         }
         capslock_down = 1;
         break;
@@ -249,6 +385,7 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         if (!scrolllock_down)
         {
             scrolllock = !scrolllock;
+            led_request();
         }
         scrolllock_down = 1;
         break;

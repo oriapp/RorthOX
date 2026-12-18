@@ -15,6 +15,7 @@
 #                               under the current CR3, flags decoded
 #   rx-log [n]                  the newest n lines of the kernel log ring (default 10)
 #   rx-syscalls [<number>|off]  print each syscall (or only <number>) as it is called; off stops it
+#   rx-kbd                      lock keys, the keyboard LED update in flight, who gets the keys
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -274,10 +275,42 @@ class RxSyscalls(gdb.Command):
               ("syscall %d" % only if only is not None else "every syscall"))
 
 
+class RxKbd(gdb.Command):
+    """The keyboard: Caps, Num and Scroll Lock, the LED update in flight, and the process that
+    gets the keys."""
+
+    PHASES = {0: "idle", 1: "waiting for the ACK of 0xED", 2: "waiting for the ACK of the LED byte"}
+
+    def __init__(self):
+        super().__init__("rx-kbd", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        leds = gdb.parse_and_eval("keyboard_leds")
+        wanted = int(leds["wanted"])
+        print("locks: caps %s  num %s  scroll %s" % tuple(
+            "on" if wanted & bit else "off" for bit in (4, 2, 1)))
+        phase = int(leds["phase"])
+        line = "leds: wanted 0x%02x  %s" % (wanted, self.PHASES.get(phase, "phase %d?" % phase))
+        if phase != 0:
+            ticks = int(gdb.parse_and_eval("jiffies")) - int(leds["tick"])
+            line += " (LED byte 0x%02x, %d resends, sent %d ticks ago)" % (
+                int(leds["sent"]), int(leds["resends"]), ticks & 0xFFFFFFFF)
+        if int(leds["resync"]):
+            line += ", one more update to come"
+        print(line)
+        process = gdb.parse_and_eval("current_process")
+        if int(process) == 0:
+            print("keys go to: no process")
+        else:
+            print("keys go to: pid %d  %s" % (int(process["id"]), rx_text(process["filename"])))
+
+
 RxTasks()
 RxCurrent()
 RxPagewalk()
 RxLog()
 RxSyscalls()
+RxKbd()
 rx_setup()
 end
