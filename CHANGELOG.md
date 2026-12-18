@@ -1,0 +1,185 @@
+# Changelog
+
+What changed in RorthOX, newest first. Each section is one batch of work; the short hash is the last code commit of it.
+There are no tagged releases. `git log` has the rest.
+
+## Syscall fuzzing, static analysis and the stack protector (2026-12-18, d6b3be8)
+
+- The kernel builds with `-fstack-protector-strong` in every profile. A smashed canary ends in the panic report.
+  `stack_guard_init` runs before `kernel_main`; the test and debug profiles get a syscall (31, `debug_fault`) that
+  smashes a canary on purpose.
+- The release profile builds at `-O2`; test and debug stay at `-O0`. The level is a Kconfig choice.
+- `-Wextra` and a stricter warning list apply to the kernel and the programs, with every finding fixed. One flag list
+  serves both.
+- `make analyze` runs cppcheck and clang-tidy over the compile commands. A test runs the same check.
+- `make fuzz` runs a libFuzzer harness (one per call, chosen with `FUZZ_TARGET`) for the FAT16 driver, the ELF loader and the path parsers. Every crash they
+  found stays as a regression case that `make test` replays.
+- A guest program (`sysfuzz`) calls every syscall with arguments taken from the syscall table's types; a test checks
+  that the kernel survives.
+- The style of changed C lines is checked (`.clang-format`, `.editorconfig`, `scripts/check-format.sh`).
+- The README is now an overview. Details moved to `docs/` (boot, memory, processes, filesystem, testing, development).
+- 137 tests.
+
+## Build system (2026-12-17, f283caf)
+
+- The kernel area grew to 255 sectors (130,560 bytes). Old images still read.
+- Kbuild files list the kernel objects and programs; Kconfig selects the test, debug and release profiles
+  (`make PROFILE=release all`, output in `out/release/`). Device and filesystem setup runs through initcalls.
+- The syscall table carries argument types and a category per call. `include/rorthox/abi.lock` locks numbers, names and
+  types, and `status.h` and the error names are written from one table.
+- New syscalls: 29 `trace` (with `strace.elf`, debug and test profiles) and 30 `pledge`, which narrows the categories a
+  program may call. 64-bit arguments are passed as two words.
+- Tests no longer depend on the clock for screen waits, and a failed test runner says why.
+
+## Syscall ABI (2026-12-17, c62d44f)
+
+- Syscall arguments travel in registers (`ebx`, `ecx`, `edx`, `esi`, `edi`, `ebp`); handlers take a `struct syscall_args`.
+- An unknown or removed syscall number returns `-ENOSYS`.
+- `exit` takes a status that the kernel keeps.
+- A program's output through the debug syscall can no longer pass for a kernel protocol line.
+- Dead code removed (`cas`, unused IDT helpers, commented-out blocks).
+
+## Debugging and observability (2026-12-16, 1b69f26)
+
+- Three build profiles: debug, test and release. Runtime asserts, and the IDT is set up before the heap.
+- COM1 serial console, a kernel log with levels and a 16 KiB ring, and a `loglevel=` boot argument.
+- A panic report with registers, the decoded fault, the task and a backtrace; `symbolize` turns it into function names.
+- Freed heap blocks are poisoned and block canaries are checked.
+- `make debug` starts gdb with `rx-*` commands; `make replay-record` and `make replay` record and replay a run.
+- Syscall 28 (`klog_read`) and `dmesg.elf` read the log from a program.
+
+## Design cleanup (2026-12-02, 841a573)
+
+- One table for the syscall numbers; handlers are typed and dispatch from one table. The stdlib stubs, the prototypes and
+  `docs/syscalls.md` are built from it.
+- User pointers travel as a struct. A syscall's result goes back through the saved frame.
+- `ERR_PTR`, `PTR_ERR` and `IS_ERR` replace the older error macros. `gdt_init` and `tss_init` are called from
+  `kernel_main`; filesystem tables are `const`.
+- `docs/design.md` describes the choices.
+
+## Test quality (2026-12-02, a83cf47)
+
+- Tests report through a debug-port protocol (`# ready shell`, `# end <path>`, TAP lines) instead of reading the
+  screen. Test programs have a `tap.h`; `scripts/qemu-lib.sh` has the shared helpers.
+- Checks of wording, README text, line numbers and exact sizes are gone from the tests.
+- Syscalls 26 (debug write) and 27 (debug exit) exist for the tests.
+
+## Filesystem (2026-12-01, e303cf8)
+
+- New image layout: 2 KiB clusters and 512 root entries. Old images still read.
+- A FAT sector cache, read and write cursors, VFAT long names (ASCII), alias generation, directory growth.
+- Syscalls 20 `unlink`, 21 `rename`, 22 `mkdir`, 23 `rmdir`, 24 `readdir`, 25 `open_long`.
+- The FAT16 driver builds with `-Os` to keep the kernel inside the boot area.
+- Tests: a host model of the image, `fsck.fat` on results, and a seeded random file-operation test.
+
+## Robustness (2026-11-15, 6cf5d85)
+
+- The shell frees its command lists and refuses more than 32 words.
+- `paging_set` maps a whole range or nothing; page 0 is unmapped in every page directory, so a kernel NULL access faults.
+- A program file above 8 MiB is refused; each program gets an 8 MiB allocation budget.
+- Each task has its own x87 and SSE state; the kernel C is built without floating-point instructions.
+- Bounded RTC formatting. The test runner's cancellation and timeout work while a test is still starting.
+
+## CI (2026-11-14, a4e03e9)
+
+- CI builds once and runs the tests in four shards inside one pinned build image, with KVM where the runner has it and
+  TCG otherwise.
+- Test selection from the changed paths, JUnit and job summaries, and failing tests named in the annotations.
+- A nightly workflow: full runs on TCG and KVM, a flake hunt, and KVM/TCG parity.
+- `make test` runs as many tests at once as there are CPUs.
+
+## Process memory isolation (2026-11-06, 753caa8)
+
+- Pages handed to a program are fully cleared first.
+- Kernel and task page directories map everything supervisor-only; a program gets user pages only for its own image,
+  stack and live allocations.
+- Supervisor write protection (CR0.WP) is on, on both boot paths.
+- Syscall 19 returns the delivered timer ticks.
+
+## Writing files (2026-11-03, c18dc21)
+
+- ATA sector writes with cache flush, and FAT16 file creation, truncation and writing in a fixed, flushed order.
+- File syscalls 13 to 18: open, read, write, seek, stat, close, with per-process handles.
+- `shell.elf` and `blank.elf` are read-only in the image.
+
+## Sleeping (2026-10-17, 470785d)
+
+- Syscall 12 puts only the calling program to sleep. When every task sleeps, the kernel halts the CPU until the next tick.
+
+## Keyboard (2026-10-17, 2c44761)
+
+- Num Lock, the arrow, Home, End, Delete and similar keys, and line editing in the shell.
+- Syscall 11 moves the cursor.
+
+## Program lookup (2026-10-17, 0868106)
+
+- A bare program name is searched in `0:/` then `0:/bin/` (`PROGRAM_SEARCH_PATHS` in `config.mk`).
+
+## Review fixes (2026-10-17, c27dce9)
+
+- Every syscall argument is read through a checked copy.
+- The IRQ and exception gates and the TSS descriptor are DPL 0, so ring 3 can't enter them with `int`.
+- The keyboard queue drops new keys when it is full. The panic screen lost its placeholders.
+- New tests: the panic report for a kernel page fault, a long string cut at a page edge, a freed stack pointer in
+  every syscall.
+
+## README (2026-10-16, fa08be4)
+
+- The README, with screenshots.
+
+## GRUB boot (2026-10-16, 504234f)
+
+- A second boot path: a separate Multiboot entry and `make iso` build a GRUB ISO. A test boots it; CI builds and tests it.
+
+## Small fixes and the GPL banner (2026-10-16, 3c8b78b)
+
+- Each scancode is read once (a lost-key bug). The timer lives in the PIT driver.
+- Shift gives its symbols and the keypad works. The boot banner shows the GPL copyright.
+- The unused `libc/` tree and the old prototypes were removed.
+
+## Checked arguments (2026-10-16, fe91a8f)
+
+- Raw programs outside the load window are refused, the argument destination of syscall 8 is validated, and command
+  argument lists are bounded and copied.
+
+## Formatting, TSS and panic fixes (2026-10-15, ce2a7c4)
+
+- Bounded formatting and hex output, the TSS layout and limits, 256 interrupt vectors, and a panic screen that shows
+  the reason and source location.
+
+## Terminal, ELF and stdlib fixes (2026-10-15, 1632153)
+
+- ELF segments are backed by owned memory; backspace works across rows; the full 25-row screen scrolls.
+- Bad scancodes are rejected; `printc` takes colours as integers; `strtok` restarts for a new string; `readline`
+  ignores backspace at the start of a line.
+
+## FAT16 and disk fixes (2026-10-11, 37fe267)
+
+- ATA status is checked and stream reads loop; invalid FAT chain entries are refused; reads advance and stop at the end
+  of the file; lookup and seek bounds are fixed; failed subdirectory loads are unwound.
+
+## Fault handling (2026-10-11, 8873497)
+
+- `.bss` is cleared before C runs; the IDT load keeps `ebx`; saved task flags are restored.
+- A fault in a user program ends only that program.
+
+## Leaks and unwinding (2026-10-11, 1c76a9b)
+
+- Failed program loads, ELF loads and file opens release what they took; terminated processes are freed; the task list
+  removal works.
+
+## Boundary checks (2026-10-10, 79a5b8a)
+
+- Program names that don't fit the load path are refused, `print` stops when its string copy fails, and boot stops
+  when the paging allocation fails.
+
+## First cleanup (2026-10-10, a0e30be)
+
+- A pinned i686-elf toolchain from `configure.sh`; the disk image is built with mtools; LF line endings.
+- GPL-2.0 added. The project is named RorthOX throughout; build values moved into `config.mk`.
+- Both PICs are remapped with the right end-of-interrupt, `PANIC` halts for good, and heap requests and frees are checked.
+- The kernel loads up to 199 sectors. A headless QEMU smoke test and `make test` were added, and CI builds and tests.
+
+## Before 2026-10
+
+First version, 2022-2023.

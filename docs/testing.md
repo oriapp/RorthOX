@@ -4,9 +4,9 @@
 make test
 ```
 
-This builds everything (and the GRUB ISO, when its packages are installed) and runs 132 tests (`scripts/smoke.sh` plus
+This builds everything (and the GRUB ISO, when its packages are installed) and runs 137 tests (`scripts/smoke.sh` plus
 every `scripts/tests/*.sh`), as many at once as there are CPUs (about 2 minutes with 16); it keeps going after a
-failure and prints a summary (`132 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
+failure and prints a summary (`137 passed, 0 failed, 0 skipped`). `make smoke` runs only the smoke test.
 
 Tests read results from the debug log, not from the screen. A program writes each line whole with syscall 26:
 `# ready <who>` when it waits for keys (the shell prints `# ready shell` after its prompt), `ok <n> <name>` or

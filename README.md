@@ -22,7 +22,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Memory:** a 100 MiB kernel heap, one page directory per process, an 8 MiB allocation budget per process, and user pages that can reach only their own memory ([memory](docs/memory.md)).
 - **Disk and FAT16:** ATA PIO reads and writes, long names, subdirectories, and creating, writing, removing and renaming files and directories in a fixed, flushed order ([filesystem](docs/filesystem.md)).
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 12 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
-- **Syscalls:** 29 calls through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
+- **Syscalls:** 32 calls (28 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
 - **Console and keyboard:** VGA text, a kernel `printf`, a PS/2 keyboard and a shell with line editing ([processes](docs/processes.md#what-works)).
 - **Program lookup:** bare names are searched in the directories of `PROGRAM_SEARCH_PATHS` ([processes](docs/processes.md#program-lookup)).
 
@@ -38,6 +38,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 | [docs/build.md](docs/build.md) | build sources, warnings, Kconfig, the syscall table, initcalls, programs |
 | [docs/development.md](docs/development.md) | formatting changed C lines and editor settings |
 | [docs/debugging.md](docs/debugging.md) | build profiles, kernel log, tracer, gdb, replay |
+| [CHANGELOG.md](CHANGELOG.md) | what changed, batch by batch |
 | [docs/syscalls.md](docs/syscalls.md), [docs/errors.md](docs/errors.md), [docs/design.md](docs/design.md) | the syscall reference, error codes, design notes |
 
 ## Build profiles
@@ -69,9 +70,9 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (105,320 bytes in the test profile) |
+| `bin/kernel.bin` | the kernel (109,416 bytes in the test profile, 88,904 in release) |
 | `bin/os.bin` | the disk image with `shell.elf`, `blank.elf`, `dmesg.elf` and `strace.elf` on it (the release image has no `strace.elf`) (16,879,616 bytes) |
-| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,228,544 bytes) |
+| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,232,640 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
 
