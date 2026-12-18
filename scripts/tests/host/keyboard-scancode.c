@@ -34,10 +34,16 @@ static const int extended_keys[256] = {
 };
 /* Keypad 7 8 9 4 5 6 1 2 3 0 . with Num Lock off: the navigation keys; 5 gives nothing. */
 static const int keypad_nav[256] = {
-    [0x47] = RORTHOX_KEY_HOME, [0x48] = RORTHOX_KEY_UP, [0x49] = RORTHOX_KEY_PAGE_UP,
-    [0x4b] = RORTHOX_KEY_LEFT, [0x4d] = RORTHOX_KEY_RIGHT,
-    [0x4f] = RORTHOX_KEY_END, [0x50] = RORTHOX_KEY_DOWN, [0x51] = RORTHOX_KEY_PAGE_DOWN,
-    [0x52] = RORTHOX_KEY_INSERT, [0x53] = RORTHOX_KEY_DELETE,
+    [0x47] = RORTHOX_KEY_HOME,
+    [0x48] = RORTHOX_KEY_UP,
+    [0x49] = RORTHOX_KEY_PAGE_UP,
+    [0x4b] = RORTHOX_KEY_LEFT,
+    [0x4d] = RORTHOX_KEY_RIGHT,
+    [0x4f] = RORTHOX_KEY_END,
+    [0x50] = RORTHOX_KEY_DOWN,
+    [0x51] = RORTHOX_KEY_PAGE_DOWN,
+    [0x52] = RORTHOX_KEY_INSERT,
+    [0x53] = RORTHOX_KEY_DELETE,
 };
 /* Keypad 7 8 9 4 5 6 1 2 3 0 . (unprefixed 47-53 except 4A and 4E): these follow Num Lock. */
 static int is_keypad_key(int code)
@@ -122,10 +128,12 @@ static void send(int code)
     {
         if (code == 0x3a)
         {
-            if (!model_caps_down) model_caps = !model_caps; /* a held key repeats its make */
+            if (!model_caps_down)
+                model_caps = !model_caps; /* a held key repeats its make */
             model_caps_down = 1;
         }
-        if (code == 0xba) model_caps_down = 0;
+        if (code == 0xba)
+            model_caps_down = 0;
         if (code == 0x2a) model_left = 1;
         if (code == 0xaa) model_left = 0;
         if (code == 0x36) model_right = 1;
@@ -229,18 +237,27 @@ int main(void)
     send(0xba);
     send(0x1e);
     expect(value == 'A' && keyboard_get_capslock(device) == KEYBOARD_CAPS_LOCK_ON, "held Caps Lock is on", 0x1e, value, 'A');
-    send(0x3a); send(0x3a); send(0xba);
+    send(0x3a);
+    send(0x3a);
+    send(0xba);
     send(0x1e);
     expect(value == 'a' && keyboard_get_capslock(device) == KEYBOARD_CAPS_LOCK_OFF, "second press turns it off", 0x1e, value, 'a');
     /* A break alone changes nothing. */
-    send(0xba); send(0xba); send(0x1e);
+    send(0xba);
+    send(0xba);
+    send(0x1e);
     expect(value == 'a', "Caps Lock break does not toggle", 0xba, value, 'a');
     /* Scroll Lock gives no key and changes none of the others, held or not. */
     for (int num = 0; num < 2; num++)
     {
         reset(1, num);
         log_clear();
-        send(0x46); send(0x46); send(0x46); send(0xc6); send(0x46); send(0xc6);
+        send(0x46);
+        send(0x46);
+        send(0x46);
+        send(0xc6);
+        send(0x46);
+        send(0xc6);
         expect(log_count == 0 && keyboard_get_capslock(device) == KEYBOARD_CAPS_LOCK_ON,
                "Scroll Lock gives no key and keeps Caps Lock", 0x46, log_count, 0);
         send(0x1e);
@@ -252,18 +269,31 @@ int main(void)
 
     /* Num Lock off: each keypad make is its navigation key, its break nothing, 5 nothing; Num
      * Lock on gives the digit. Shift, Caps Lock and a held make don't change it. */
-    static const struct { int code; int key; int digit; } keypad[] = {
-        {0x47, RORTHOX_KEY_HOME, '7'}, {0x48, RORTHOX_KEY_UP, '8'}, {0x49, RORTHOX_KEY_PAGE_UP, '9'},
-        {0x4b, RORTHOX_KEY_LEFT, '4'}, {0x4c, 0, '5'}, {0x4d, RORTHOX_KEY_RIGHT, '6'},
-        {0x4f, RORTHOX_KEY_END, '1'}, {0x50, RORTHOX_KEY_DOWN, '2'}, {0x51, RORTHOX_KEY_PAGE_DOWN, '3'},
-        {0x52, RORTHOX_KEY_INSERT, '0'}, {0x53, RORTHOX_KEY_DELETE, '.'},
+    static const struct
+    {
+        int code;
+        int key;
+        int digit;
+    } keypad[] = {
+        {0x47, RORTHOX_KEY_HOME, '7'},
+        {0x48, RORTHOX_KEY_UP, '8'},
+        {0x49, RORTHOX_KEY_PAGE_UP, '9'},
+        {0x4b, RORTHOX_KEY_LEFT, '4'},
+        {0x4c, 0, '5'},
+        {0x4d, RORTHOX_KEY_RIGHT, '6'},
+        {0x4f, RORTHOX_KEY_END, '1'},
+        {0x50, RORTHOX_KEY_DOWN, '2'},
+        {0x51, RORTHOX_KEY_PAGE_DOWN, '3'},
+        {0x52, RORTHOX_KEY_INSERT, '0'},
+        {0x53, RORTHOX_KEY_DELETE, '.'},
     };
     for (int shifts = 0; shifts < 2; shifts++)
         for (int caps = 0; caps < 2; caps++)
             for (unsigned k = 0; k < sizeof(keypad) / sizeof(keypad[0]); k++)
             {
                 reset(caps, 0);
-                if (shifts) send(0x2a);
+                if (shifts)
+                    send(0x2a);
                 log_clear();
                 send(keypad[k].code);
                 send(keypad[k].code); /* typematic repeat */
@@ -271,23 +301,31 @@ int main(void)
                 int want_count = keypad[k].key ? 2 : 0;
                 expect(log_count == want_count && (!want_count || (log_keys[0] == keypad[k].key && log_keys[1] == keypad[k].key)),
                        "Num Lock off keypad key", keypad[k].code, log_count ? log_keys[0] : 0, keypad[k].key);
-                if (shifts) send(0xaa);
+                if (shifts)
+                    send(0xaa);
                 reset(caps, 1);
-                if (shifts) send(0x2a);
+                if (shifts)
+                    send(0x2a);
                 log_clear();
                 send(keypad[k].code);
                 send(keypad[k].code | 0x80);
                 expect(log_count == 1 && log_keys[0] == keypad[k].digit, "Num Lock on keypad key", keypad[k].code,
                        log_count ? log_keys[0] : 0, keypad[k].digit);
-                if (shifts) send(0xaa);
+                if (shifts)
+                    send(0xaa);
             }
     /* The other keypad keys are the same in both states. */
     for (int num = 0; num < 2; num++)
     {
         reset(0, num);
         log_clear();
-        send(0x4a); send(0x4e); send(0x37);
-        send(0xe0); send(0x35); send(0xe0); send(0x1c);
+        send(0x4a);
+        send(0x4e);
+        send(0x37);
+        send(0xe0);
+        send(0x35);
+        send(0xe0);
+        send(0x1c);
         const int same[] = {'-', '+', '*', '/', 0x0d};
         int ok = log_count == 5;
         for (int i = 0; ok && i < 5; i++)

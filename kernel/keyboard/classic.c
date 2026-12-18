@@ -106,12 +106,7 @@ static const kybd_extended_scancode extended_scancodes[] = {
 
 // The keypad digits and the decimal point with Num Lock off (no prefix). Keypad 5 (4C) gives nothing.
 static const kybd_extended_scancode numlock_off_scancodes[] = {
-  {0x47, RORTHOX_KEY_HOME}, {0x48, RORTHOX_KEY_UP}, {0x49, RORTHOX_KEY_PAGE_UP},
-  {0x4B, RORTHOX_KEY_LEFT}, {0x4D, RORTHOX_KEY_RIGHT},
-  {0x4F, RORTHOX_KEY_END}, {0x50, RORTHOX_KEY_DOWN}, {0x51, RORTHOX_KEY_PAGE_DOWN},
-  {0x52, RORTHOX_KEY_INSERT}, {0x53, RORTHOX_KEY_DELETE},
-  {0x00, 0}
-};
+    {0x47, RORTHOX_KEY_HOME}, {0x48, RORTHOX_KEY_UP}, {0x49, RORTHOX_KEY_PAGE_UP}, {0x4B, RORTHOX_KEY_LEFT}, {0x4D, RORTHOX_KEY_RIGHT}, {0x4F, RORTHOX_KEY_END}, {0x50, RORTHOX_KEY_DOWN}, {0x51, RORTHOX_KEY_PAGE_DOWN}, {0x52, RORTHOX_KEY_INSERT}, {0x53, RORTHOX_KEY_DELETE}, {0x00, 0}};
 
 int classic_keyboard_init(void);
 void classic_keyboard_handle_interrupt(struct interrupt_frame *frame);

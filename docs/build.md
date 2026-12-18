@@ -287,7 +287,7 @@ uses `-O2` for both kernel and programs. Set
 `CC_OPTIMIZE_FOR_PERFORMANCE=y` or `CC_OPTIMIZE_FOR_SIZE=y` in menuconfig,
 or run `python3 scripts/kconfig.py setconfig CC_OPTIMIZE_FOR_PERFORMANCE=y --build build`
 for a local test build. Switching back to `CC_OPTIMIZE_NONE=y` rebuilds affected
-objects. `RORTHOX_OPT_LEVEL` in the generated config and boot log records the
+objects. `RORTHOX_OPT_LEVEL` in the build config and boot log records the
 selection. FAT16 remains compiled with its per-object `-Os` override.
 
 Run `make menuconfig` to edit the test or debug profile's `.config`, or edit
