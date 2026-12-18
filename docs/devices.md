@@ -7,7 +7,8 @@ How the drivers behave as seen from a program. The code is in `kernel/keyboard` 
 A PS/2 keyboard in scancode set 1 (`kernel/keyboard/classic.c`), one byte read per IRQ 1. Programs get keys with
 syscall 2 (`getkey`): a byte 1-255 for a character, one of the `KEY_*` codes 0x100-0x109 for a navigation key
 (`KEY_UP` 0x100, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_HOME`, `KEY_END`, `KEY_INSERT`, `KEY_DELETE`, `KEY_PAGE_UP`,
-`KEY_PAGE_DOWN` 0x109, in `config.mk`), or 0 when no key is waiting. Only make codes give keys; releases give nothing.
+`KEY_PAGE_DOWN` 0x109, in `config.mk`), or 0 when no key is waiting. Syscall 33 (`getkey_wait`) gives the same keys
+but waits for one instead of returning 0. Only make codes give keys; releases give nothing.
 
 - **Shift and Caps Lock:** either Shift gives the symbols (`!@#...`) and upper case. Caps Lock gives upper case
   letters only, and Shift with Caps Lock on gives lower case letters.

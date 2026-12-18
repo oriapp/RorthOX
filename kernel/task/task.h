@@ -46,7 +46,11 @@ enum task_state
     TASK_RUNNABLE = 0,
     // Waits for wake_tick (syscall 12). The scheduler skips it until the PIT tick wakes it.
     TASK_SLEEPING,
+    // Waits for a key (syscall 33). The scheduler skips it until keyboard_push gives it one.
+    TASK_WAIT_KEY,
 };
+// Tests and gdb read the state by number.
+_Static_assert(TASK_RUNNABLE == 0 && TASK_SLEEPING == 1 && TASK_WAIT_KEY == 2, "task states keep their numbers");
 
 struct task
 {
@@ -91,7 +95,7 @@ struct task
    struct task *prev;
 
     /*
-    *   Runnable or sleeping, and the PIT tick a sleeping task wakes at
+    *   Runnable, sleeping or waiting for a key, and the PIT tick a sleeping task wakes at
     */
     enum task_state state;
     uint32_t wake_tick;
@@ -121,16 +125,18 @@ struct task *task_get_next(void);
 // Unlink and destroy a published task.
 int task_free(struct task *task);
 
-// Switches to the next runnable task and does not return. If every task sleeps, halts with
-// interrupts on until a PIT tick wakes one. IF=0, kernel CR3, on the TSS entry stack.
+// Switches to the next runnable task and does not return. If every task waits, halts with
+// interrupts on until a PIT tick or a key wakes one. IF=0, kernel CR3, on the TSS entry stack.
 // No master PIC interrupt may still be in service: a caller coming from an IRQ sends its EOI
 // first. The 8259 holds back that IRQ and every lower-priority one while it is in service
 // (IRQ0 blocks both the tick and the keyboard), so the idle halt could wait forever.
 void task_next(void) __attribute__((noreturn));
 // Marks the current task sleeping until the PIT counter reaches deadline, then task_next().
-// Does not return: the caller's kernel stack is dropped. Set the task's saved eax first.
+// Does not return: the caller's kernel stack is dropped. Set the task's result first
+// (arch_task_set_return).
 void task_sleep_until(uint32_t deadline) __attribute__((noreturn));
 // Wakes every sleeping task whose deadline is due at now (wrap-safe). IF=0, from the PIT tick.
+// A task waiting for a key stays: only its key wakes it.
 void task_wake_sleepers(uint32_t now);
 int task_switch(struct task *task);
 int task_page(void);

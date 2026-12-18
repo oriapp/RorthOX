@@ -4,8 +4,10 @@
 #include "task/process.h"
 #include "task/task.h"
 #include "classic.h"
+#include "isr80h/syscall.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/init.h"
+#include "include/kernel/assert.h"
 
 static struct keyboard *keyboard_list_head = 0;
 static struct keyboard *keyboard_list_last = 0;
@@ -94,6 +96,30 @@ void keyboard_push(uint16_t c)
     int real_index = keyboard_get_tail_index(process);
     process->keyboard.buffer[real_index] = c;
     process->keyboard.tail++;
+    keyboard_wake_waiter(process);
+}
+
+void keyboard_wake_waiter(struct process *process)
+{
+    // Changes another task's state, from IRQ1 and from process_switch: both run with IF=0.
+    KASSERT(irqs_disabled());
+
+    // Only a task in TASK_WAIT_KEY gave up the CPU in syscall 33 and resumes from its saved
+    // registers. A running task's registers are rewritten at its next interrupt, and a process
+    // that is exiting has no task any more (process_terminate clears it before the unlink).
+    if (!process || !process->task || process->task->state != TASK_WAIT_KEY)
+    {
+        return;
+    }
+
+    uint16_t key = keyboard_pop_process(process);
+    if (!key)
+    {
+        return;
+    }
+
+    arch_task_set_return(process->task, key);
+    process->task->state = TASK_RUNNABLE;
 }
 
 uint16_t keyboard_pop(void)
@@ -103,7 +129,16 @@ uint16_t keyboard_pop(void)
         return 0;
     }
 
-    struct process *process = task_current()->process;
+    return keyboard_pop_process(task_current()->process);
+}
+
+uint16_t keyboard_pop_process(struct process *process)
+{
+    if (!process)
+    {
+        return 0;
+    }
+
     int real_index = keyboard_buffer_index(process->keyboard.head);
     uint16_t c = process->keyboard.buffer[real_index];
     if (c == 0x00)

@@ -123,8 +123,10 @@ A handler that returns gives its value to the caller through the saved frame:
 `eax` on i686) before switching back to the
 program's page directory, and `isr80h_wrapper` restores eax from the frame on the way
 out. No global holds the result in between. A handler that doesn't return (`exit`, a
-sleep that waits, a program start) leaves through the scheduler, so the frame is never
-written for a task that isn't the one that entered. The rule is written in
+sleep or key wait that waits, a program start) leaves through the scheduler, so the frame is never
+written for a task that isn't the one that entered. A waiting task's result goes into its
+saved registers through `arch_task_set_return()` before it can run again (0 for a sleep, the
+key for a key wait). The rule is written in
 `kernel/isr80h/syscall.h` with the handler context: a handler runs with interrupts off, on
 the kernel page directory and the TSS stack, and never blocks. Linux does the same: the
 return value goes into `pt_regs->ax`.

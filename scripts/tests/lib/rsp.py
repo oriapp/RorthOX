@@ -39,6 +39,10 @@ class RspError(Exception):
     pass
 
 
+class RspTimeout(RspError):
+    """cont() ran out of time: no breakpoint was hit (the guest is stopped where it was)."""
+
+
 class Rsp:
     def __init__(self, path, timeout=30.0):
         deadline = time.monotonic() + timeout
@@ -329,7 +333,7 @@ class Rsp:
                 self._read_packet(5)
             except (TimeoutError, RspError):
                 pass
-            raise RspError("no breakpoint hit within %d s" % timeout)
+            raise RspTimeout("no breakpoint hit within %d s" % timeout)
         return self.reg("eip")
 
     def monitor(self, command):

@@ -28,7 +28,8 @@
 // Results: a handler that returns gives its value to the caller through arch_syscall_set_return()
 // (isr80h_handler).
 // A handler that leaves through task_next()/task_return() instead never returns here; if its caller
-// resumes later, the handler must set task->registers.eax first (sys_sleep sets 0). Today 6 and 7
+// resumes later, the handler must set its result first with arch_task_set_return() (sys_sleep sets
+// 0; sys_getkey_wait sets 0 and keyboard_push the key). Today 6 and 7
 // don't on success, so their caller resumes with eax = the syscall number (6 or 7).
 // A handler that returns must return on the task that entered: frame belongs to that task.
 //
@@ -57,13 +58,19 @@ struct syscall_snapshot
 };
 extern struct syscall_snapshot current_syscall_args;
 
-// The per-arch interface (kernel/arch/<arch>/syscall.c). Both read or write the interrupt frame
-// only, never user memory or task->registers.
+// The per-arch interface (kernel/arch/<arch>/syscall.c). The first two read or write the interrupt
+// frame only, never user memory or task->registers.
 struct interrupt_frame;
 // The number and all SYSCALL_MAX_ARGS argument words of the syscall that made frame.
 void arch_syscall_args(const struct interrupt_frame *frame, struct syscall_args *args);
 // Puts value where the caller finds the result when it resumes from frame.
 void arch_syscall_set_return(struct interrupt_frame *frame, intptr_t value);
+// Puts value where a task that waits finds its syscall's result when it resumes from its saved
+// registers (task_return). Only for a task whose registers are saved and that resumes through
+// task_return with no register save in between: a task in a wait state, or the current task
+// inside its own syscall (frame saved, IF=0) right before it gives up the CPU. A task running in
+// ring 3 gets its registers saved again at its next interrupt, which overwrites the value.
+void arch_task_set_return(struct task *task, intptr_t value);
 
 // Every argument fills whole words (scripts/gen-syscalls.py): one word, 4 bytes on i686, or two
 // for int64_t and uint64_t, low word first, the order of Linux i386. SYSCALL_ARG_<name>_<i>(args)

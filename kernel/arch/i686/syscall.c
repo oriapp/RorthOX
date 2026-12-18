@@ -10,8 +10,8 @@ _Static_assert(SYSCALL_WORD_BYTES == 4, "syscall: the table was laid out for ano
 // register but esp: the CPU loads esp from the TSS and saves the user's ss:esp in the frame
 // (Intel SDM Vol. 3A 6.12.1). The other seven are untouched, and isr80h_wrapper's pushad put
 // them in the frame.
-// Both functions touch only the pushad words: a ring 0 frame (exceptions.py enters the wrapper
-// from ring 0) ends after flags, and the user's esp is never an argument.
+// The first two functions touch only the pushad words: a ring 0 frame (exceptions.py enters the
+// wrapper from ring 0) ends after flags, and the user's esp is never an argument.
 
 void arch_syscall_args(const struct interrupt_frame *frame, struct syscall_args *args)
 {
@@ -27,4 +27,10 @@ void arch_syscall_args(const struct interrupt_frame *frame, struct syscall_args 
 void arch_syscall_set_return(struct interrupt_frame *frame, intptr_t value)
 {
     frame->eax = (uint32_t)value;
+}
+
+// A waiting task resumes through task_return, which loads eax from its saved registers.
+void arch_task_set_return(struct task *task, intptr_t value)
+{
+    task->registers.eax = (uint32_t)value;
 }

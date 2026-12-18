@@ -95,6 +95,21 @@ uint16_t keyboard_pop()
     return next_key;
 }
 
+// getkey_wait (syscall 33) is in the same file; this check doesn't run it.
+uint16_t keyboard_pop_process(struct process *process)
+{
+    return 0;
+}
+
+void arch_task_set_return(struct task *task, intptr_t value)
+{
+}
+
+void task_next(void)
+{
+    __builtin_trap();
+}
+
 static int moves;
 static int move_delta;
 static int move_result;

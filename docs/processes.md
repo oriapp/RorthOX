@@ -14,7 +14,7 @@ Programs, task switching, sleeping, the keyboard, the console and the syscall in
 | `kernel/disk` | ATA PIO driver (read, write, flush, IDENTIFY) and byte streamer |
 | `kernel/fs` | path parser, VFS, FAT16 (reading and writing) |
 | `kernel/loader/formats` | ELF32 loader |
-| `kernel/task` | tasks, processes, switching to ring 3, sleeping tasks and the idle loop |
+| `kernel/task` | tasks, processes, switching to ring 3, sleeping and key-waiting tasks and the idle loop |
 | `kernel/isr80h` | the syscalls (file syscalls in `file.c`) |
 | `kernel/keyboard` | keyboard queue and the PS/2 driver |
 | `kernel/time/rtc` | CMOS clock reader (boot "System Time" line, syscall 32, [devices](devices.md#cmos-clock)); bounded time-string helpers return allocated strings, or NULL on failure |
@@ -37,7 +37,7 @@ OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrin
 
 | Category | Calls |
 | --- | --- |
-| `stdio` | sum, print, getkey, putchar, malloc, free, get_program_arguments, printc, sleep, read, write, seek, stat, close, get_ticks, get_time |
+| `stdio` | sum, print, getkey, putchar, malloc, free, get_program_arguments, printc, sleep, read, write, seek, stat, close, get_ticks, get_time, getkey_wait |
 | `rpath` | open (READ), open_long (READ), readdir |
 | `wpath` | no call of its own: opening a file for WRITE or APPEND |
 | `cpath` | unlink, rename, mkdir, rmdir |
@@ -105,7 +105,12 @@ valid, including values with the high bit set: this call does not return errors.
   it and the other tasks keep running, and the timer tick wakes it once its deadline has passed. It comes back with
   its registers and stack as they were and gets 0. When every task is asleep, the kernel halts the CPU (`hlt` with
   interrupts on) until a tick makes one due; keys and other interrupts that come in meanwhile go back to the halt.
-- **Syscalls:** 33 calls (29 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
+- **Waiting for a key:** `rorthox_getkey_wait` (syscall 33) returns the next key like `getkey`, but when the queue
+  is empty the program waits for one instead of getting 0, and uses no CPU meanwhile: the scheduler skips it until
+  a key for it arrives, and the keyboard interrupt hands the key over and makes it runnable again. Only the program
+  that gets the keyboard is woken; one that lost it to a program started after it waits until it has it again. When every
+  task sleeps or waits for a key, the kernel halts the CPU until a tick or a key wakes one.
+- **Syscalls:** 34 calls (30 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or
   list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
@@ -164,5 +169,10 @@ valid, including values with the high bit set: this call does not return errors.
   (if it's the one that gets the keyboard) and wait there; they don't wake it. A program started from the shell keeps
   the keyboard while it sleeps, and the longest sleep is 2,147,483,647 ms (about 24.9 days), so a program that
   sleeps that long holds the keyboard until a reboot.
-- **Idle only when every task sleeps.** The shell waits for keys by polling `getkey`, so while it runs the CPU never
-  halts, even when the program it started is asleep. Sleeping doesn't change which program gets the keys either.
+- **Idle only when every task sleeps or waits for a key.** The shell still waits for keys by polling `getkey`, so
+  while it runs the CPU never halts, even when the program it started is asleep. Sleeping doesn't change which
+  program gets the keys either.
+- **A key wait can last for good.** A program waiting in `getkey_wait` (syscall 33) that lost the keyboard to a
+  program started after it gets it back only if, when that program ends, it is the process in the lowest slot
+  (the keyboard goes to that one). Otherwise it waits forever and keeps its slot, its memory and its open files:
+  nothing can end it from outside.

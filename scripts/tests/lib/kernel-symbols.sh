@@ -4,9 +4,11 @@
 #   SYM_CURRENT_TASK   current_task
 #   SYM_TASK_HEAD      task_head, the first task in the task list
 #   SYM_PAUSE          IRQ_ON_AND_PAUSE
+#   SYM_TASK_NEXT      task_next
 #   SYM_KERNEL_CHUNK   kernel_chunk (static in kernel.c), the kernel's page directory
 #   SYM_TASK_TAIL, SYM_CURRENT_PROCESS (the keyboard owner), SYM_PROCESSES (static in process.c,
 #   the process slots), SYM_ISR80H_HANDLER
+#   TASK_WAIT_KEY      the value of TASK_WAIT_KEY (the state of a task that waits for a key, syscall 33)
 #   TASK_REGISTERS_OFFSET, TASK_STATE_OFFSET, TASK_WAKE_OFFSET, TASK_NEXT_OFFSET,
 #   TASK_PROCESS_OFFSET, TASK_DIRECTORY_OFFSET, TASK_PREV_OFFSET, TASK_ID_OFFSET   offsets in struct task
 #   PROCESS_FILENAME_OFFSET, PROCESS_ID_OFFSET, PROCESS_TASK_OFFSET  offsets in struct process
@@ -33,7 +35,7 @@ kernel_link_symbols() {
     local out="$1" elf="$1/kernel.elf" map=build/kernel.map linked=ok
     shift
     SYM_TICKS='' SYM_CURRENT_TASK='' SYM_TASK_HEAD='' SYM_PAUSE='' SYM_KERNEL_CHUNK=''
-    SYM_TASK_TAIL='' SYM_CURRENT_PROCESS='' SYM_PROCESSES='' SYM_ISR80H_HANDLER=''
+    SYM_TASK_TAIL='' SYM_CURRENT_PROCESS='' SYM_PROCESSES='' SYM_ISR80H_HANDLER='' SYM_TASK_NEXT=''
     local tool
     for tool in i686-elf-ld i686-elf-nm i686-elf-objcopy i686-elf-gcc; do
         command -v "$tool" > /dev/null ||
@@ -52,6 +54,7 @@ kernel_link_symbols() {
     SYM_CURRENT_PROCESS=$(sym current_process)
     SYM_PROCESSES=$(sym processes)
     SYM_ISR80H_HANDLER=$(sym isr80h_handler)
+    SYM_TASK_NEXT=$(sym task_next)
     echo "  jiffies $SYM_TICKS, current_task $SYM_CURRENT_TASK, task_head $SYM_TASK_HEAD, IRQ_ON_AND_PAUSE $SYM_PAUSE, kernel_chunk $SYM_KERNEL_CHUNK"
 
     # Cross-check with the real link. Map lines "0x<address> <name>" are the global symbols;
@@ -99,8 +102,9 @@ kernel_symbols() {
     TASK_REGISTERS_OFFSET='' TASK_STATE_OFFSET='' TASK_WAKE_OFFSET='' TASK_NEXT_OFFSET=''
     TASK_PROCESS_OFFSET='' TASK_DIRECTORY_OFFSET='' PROCESS_FILENAME_OFFSET=''
     TASK_PREV_OFFSET='' TASK_ID_OFFSET='' PROCESS_ID_OFFSET='' PROCESS_TASK_OFFSET='' FRAME_CS_OFFSET=''
-    MAX_PROCESSES=''
-    kernel_link_symbols "$out" current_task task_head task_tail current_process isr80h_handler IRQ_ON_AND_PAUSE || rc=$?
+    MAX_PROCESSES='' TASK_WAIT_KEY=''
+    kernel_link_symbols "$out" current_task task_head task_tail current_process isr80h_handler IRQ_ON_AND_PAUSE task_next ||
+        rc=$?
     [ "$rc" -ne 2 ] || return 1
     [ "$rc" -eq 0 ] || linked=bad
     # The offsets as the sizes of arrays, compiled with the kernel's own headers.
@@ -121,6 +125,7 @@ char process_id_offset[offsetof(struct process, id) + 1];
 char process_task_offset[offsetof(struct process, task) + 1];
 char frame_cs_offset[offsetof(struct interrupt_frame, cs) + 1];
 char max_processes[RORTHOX_MAX_PROCESSES + 1];
+char task_wait_key[TASK_WAIT_KEY + 1];
 EOF
     if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I build/config -c "$fix.c" -o "$fix.o" \
             > "$fix.log" 2>&1; then
@@ -138,6 +143,7 @@ EOF
         PROCESS_TASK_OFFSET=$(off process_task_offset)
         FRAME_CS_OFFSET=$(off frame_cs_offset)
         MAX_PROCESSES=$(off max_processes)
+        TASK_WAIT_KEY=$(off task_wait_key)
     else
         echo "  struct task offsets: the fixture does not compile, see $fix.log"
     fi
@@ -156,7 +162,7 @@ EOF
         [ -n "$SYM_TASK_TAIL" ] && [ -n "$SYM_CURRENT_PROCESS" ] && [ -n "$SYM_PROCESSES" ] &&
         [ -n "$SYM_ISR80H_HANDLER" ] && [ -n "$TASK_PREV_OFFSET" ] && [ -n "$TASK_ID_OFFSET" ] &&
         [ -n "$PROCESS_ID_OFFSET" ] && [ -n "$PROCESS_TASK_OFFSET" ] && [ -n "$FRAME_CS_OFFSET" ] &&
-        [ -n "$MAX_PROCESSES" ] && return 0
+        [ -n "$MAX_PROCESSES" ] && [ -n "$TASK_WAIT_KEY" ] && [ -n "$SYM_TASK_NEXT" ] && return 0
     echo "  ERROR: kernel symbols or struct offsets missing, or the relinked kernel does not match (see above)" >&2
     return 1
 }

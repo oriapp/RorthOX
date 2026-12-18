@@ -84,6 +84,8 @@ class RxTasks(gdb.Command):
             t = task.dereference()
             if int(t["state"]) == int(gdb.parse_and_eval("TASK_SLEEPING")):
                 state = "sleeping until tick %d" % int(t["wake_tick"])
+            elif int(t["state"]) == int(gdb.parse_and_eval("TASK_WAIT_KEY")):
+                state = "waiting for a key"
             else:
                 state = "runnable"
             process = t["process"]

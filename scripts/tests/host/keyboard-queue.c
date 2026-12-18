@@ -2,6 +2,8 @@
  * keys come out in order, and the queue keeps working after it wraps around. Entries are
  * 16-bit keys: the capacity counts keys, and RORTHOX_KEY_* values come out whole. */
 #include "keyboard/keyboard.c"
+// The real arch_task_set_return: a key for a waiting task goes into its saved registers.
+#include "arch/i686/syscall.c"
 #include "host.h"
 
 static struct process proc;
@@ -10,6 +12,13 @@ struct process *process_current() { return &proc; }
 struct task *task_current() { return &tsk; }
 struct keyboard *classic_init() { return 0; }
 void klog(int level, const char *subsys, const char *fmt, ...) {}
+// The kernel runs keyboard code with IF=0 (keyboard_wake_waiter asserts it).
+int irqs_disabled(void) { return 1; }
+void PANIC(const char *msg, const char *file, int line)
+{
+    printf("PANIC: %s at %s:%d\n", msg, file, line);
+    exit(1);
+}
 
 static int failed;
 static void expect(int ok, const char *what, int i, int got, int want)
@@ -111,6 +120,40 @@ int main(void)
     for (unsigned i = 0; i < sizeof(proc.arguments); i++)
         expect(after[i] == 0x5a, "field after the queue", i, after[i], 0x5a);
     printf("keyboard-queue: mixed keys, partial drains and refills checked\n");
+
+    /* Waking a task in syscall 33: only TASK_WAIT_KEY takes a key, into its saved eax, and
+     * becomes runnable; other states keep their eax, their state and the key. */
+    keyboard_wake_waiter(0);
+    proc.task = &tsk;
+    const int other[] = {TASK_RUNNABLE, TASK_SLEEPING};
+    for (int i = 0; i < 2; i++)
+    {
+        tsk.state = other[i];
+        tsk.registers.eax = 0x1234;
+        keyboard_push('r');
+        expect(tsk.state == other[i], "non-waiting state kept", i, tsk.state, other[i]);
+        expect(tsk.registers.eax == 0x1234, "non-waiting eax kept", i, tsk.registers.eax, 0x1234);
+        int c = keyboard_pop();
+        expect(c == 'r', "non-waiting key stays queued", i, c, 'r');
+    }
+    tsk.state = TASK_WAIT_KEY;
+    tsk.registers.eax = 0;
+    keyboard_wake_waiter(&proc);
+    expect(tsk.state == TASK_WAIT_KEY, "empty queue keeps waiting", 0, tsk.state, TASK_WAIT_KEY);
+    keyboard_push(RORTHOX_KEY_UP);
+    keyboard_push('y');
+    expect(tsk.state == TASK_RUNNABLE, "key wakes the waiter", 0, tsk.state, TASK_RUNNABLE);
+    expect(tsk.registers.eax == RORTHOX_KEY_UP, "first key in eax", 0, tsk.registers.eax, RORTHOX_KEY_UP);
+    int next = keyboard_pop();
+    expect(next == 'y', "second key stays queued", 0, next, 'y');
+    /* A key already queued when the task starts waiting (process_switch to a new owner). */
+    keyboard_push('z');
+    tsk.state = TASK_WAIT_KEY;
+    keyboard_wake_waiter(&proc);
+    expect(tsk.registers.eax == 'z' && tsk.state == TASK_RUNNABLE, "queued key wakes", 0, tsk.registers.eax, 'z');
+    expect(keyboard_pop() == 0, "empty after wake cases", 0, 0, 0);
+    proc.task = 0;
+    printf("keyboard-queue: key wake checked\n");
 
     printf(failed ? "keyboard-queue: FAIL\n" : "keyboard-queue: PASS\n");
     return failed != 0;

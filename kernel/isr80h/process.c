@@ -236,7 +236,7 @@ SYSCALL_DEFINE1(sleep, int, milliseconds)
 
     uint32_t deadline = pit_get_ticks() + pit_ms_to_ticks(milliseconds);
     // The task wakes in task_return with its saved registers, not back through this stack,
-    // so its result goes into the saved eax.
-    task->registers.eax = 0;
+    // so its result goes there.
+    arch_task_set_return(task, 0);
     task_sleep_until(deadline);
 }

@@ -18,6 +18,8 @@
  */
 #include <setjmp.h>
 #include "isr80h/process.c"
+// The real arch_task_set_return, which puts the result into the saved registers.
+#include "arch/i686/syscall.c"
 #include "host.h"
 
 unsigned int alarm(unsigned int seconds);

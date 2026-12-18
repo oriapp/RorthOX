@@ -1,0 +1,4 @@
+prog-y := keywait
+keywait-y := keywait.o
+image := test
+ccflags-y := -I$(srctree)/kernel

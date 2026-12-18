@@ -277,6 +277,20 @@ static int panic_heap_object(const void *ptr, size_t size)
     return address >= RORTHOX_HEAP_ADDRESS && address <= RORTHOX_HEAP_ADDRESS + RORTHOX_HEAP_SIZE_BYTES - size;
 }
 
+static const char *panic_task_state(enum task_state state)
+{
+    switch (state)
+    {
+    case TASK_RUNNABLE:
+        return "runnable";
+    case TASK_SLEEPING:
+        return "sleeping";
+    case TASK_WAIT_KEY:
+        return "wait-key";
+    }
+    return "state?";
+}
+
 static void panic_task(void)
 {
     struct panic_line line = {.len = 0};
@@ -296,6 +310,8 @@ static void panic_task(void)
     {
         line_str(&line, " pid=");
         line_dec(&line, task->process->id);
+        line_str(&line, " ");
+        line_str(&line, panic_task_state(task->state));
         line_str(&line, " ");
         line_printable(&line, task->process->filename, sizeof(task->process->filename));
     }

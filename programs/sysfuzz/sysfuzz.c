@@ -11,8 +11,8 @@
  * two pages and 0x7FFFFFFF. A pointer is the scratch area (also across a page and across its end) or an
  * address the program doesn't own: the null page, the kernel image, the heap table, unmapped memory, the
  * top of the address space. A ranged number gets its limits and the values next to them. Left out: exit,
- * debug_exit, pledge and debug_fault (they end or narrow the program or the machine), and rows this build
- * has no handler for. sleep waits at most 20 ms.
+ * debug_exit, pledge and debug_fault (they end or narrow the program or the machine), getkey_wait (it
+ * would wait for a key nobody types), and rows this build has no handler for. sleep waits at most 20 ms.
  *
  * Pointers the kernel may write through point only into the scratch area or at memory the program doesn't
  * own. The area is the last thing in the program's segment (its own section, a whole number of pages), so a
@@ -497,7 +497,7 @@ static bool excluded(uint32_t nr)
         return false;
     }
     return nr == SYSCALL_EXIT || nr == SYSCALL_DEBUG_EXIT || nr == SYSCALL_PLEDGE || nr == SYSCALL_DEBUG_FAULT ||
-           syscall_types[nr].result == SYSCALL_KIND_NONE;
+           nr == SYSCALL_GETKEY_WAIT || syscall_types[nr].result == SYSCALL_KIND_NONE;
 }
 
 static uint32_t number(const char *text, uint32_t otherwise)

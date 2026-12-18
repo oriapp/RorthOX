@@ -56,6 +56,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 30 | `pledge` | `all` | `-` | `rorthox_pledge` | `int (uint32_t promises)` |
 | 31 | `debug_fault` | `TEST_HOOKS` | `debug` | `rorthox_debug_fault` | `int (_In_range_(1, 1) int kind)` |
 | 32 | `get_time` | `all` | `stdio` | `rorthox_get_time` | `int (_Out_ struct rorthox_time *time)` |
+| 33 | `getkey_wait` | `all` | `stdio` | `rorthox_getkey_wait` | `int (void)` |
 
 ## Details
 
@@ -190,3 +191,7 @@ makes the kernel fault on purpose, to test how it reports one. Kind 1 overwrites
 ### 32 get_time
 
 writes the date and time of the CMOS clock into a `struct rorthox_time` (year 2000-2099, month 1-12, day 1-31, hour 0-23, minute and second 0-59; the clock's own time, no time zone). Returns 0; -EINVARG for a buffer the process can't write, -EIO when the clock can't be read (it lost power, an update never ends or two reads never agree, or it holds an invalid value), and then nothing is written
+
+### 33 getkey_wait
+
+next key from the process's keyboard queue, like getkey, but waits for one instead of returning 0, using no CPU meanwhile. A program that doesn't have the keyboard (a program started later has it) waits until it has it again and a key comes. Never returns 0 and has no errors

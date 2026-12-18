@@ -195,11 +195,11 @@ void task_next(void)
     struct task *next_task = task_get_next();
     if (!next_task)
     {
-        // Every task sleeps. Halt with interrupts on, on this kernel stack: IRQs from here
+        // Every task waits. Halt with interrupts on, on this kernel stack: IRQs from here
         // come back to this loop (interrupt_handler keeps the kernel addressing for ring 0), and
-        // only the PIT tick wakes tasks. Any return from the halt may be a key, an NMI or a
-        // tick with nothing due, so look again each time with IF=0. sti;hlt are back to back in
-        // IRQ_ON_AND_PAUSE, so an IRQ that comes after the last look still ends the halt.
+        // a tick or a key wakes tasks. Any return from the halt may be a key nobody waits for,
+        // an NMI or a tick with nothing due, so look again each time with IF=0. sti;hlt are back to
+        // back in IRQ_ON_AND_PAUSE, so an IRQ that comes after the last look still ends the halt.
         // IRQ callbacks never free a task, so the list stays the same here.
         kernel_page();
         while (!(next_task = task_get_next()))

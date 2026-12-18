@@ -48,6 +48,24 @@ SYSCALL_DEFINE0(getkey)
     return key;
 }
 
+// Like getkey, but a task with no key in its queue waits for one: it gives up the CPU in state
+// TASK_WAIT_KEY, and keyboard_push makes the next key its result and wakes it. Never returns 0.
+// A process that isn't the keyboard owner waits until it owns the keyboard again and a key comes.
+SYSCALL_DEFINE0(getkey_wait)
+{
+    struct task *task = task_current();
+    uint16_t key = keyboard_pop_process(task->process);
+    if (key)
+    {
+        return key;
+    }
+
+    // The task resumes in task_return with its saved registers, not back through this stack.
+    arch_task_set_return(task, 0);
+    task->state = TASK_WAIT_KEY;
+    task_next();
+}
+
 SYSCALL_DEFINE1(putchar, char, c)
 {
     terminal_writechar(c, VGA_COLOR_WHITE);

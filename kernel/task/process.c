@@ -17,6 +17,7 @@
 #include "include/kernel/klog.h"
 #include "include/kernel/assert.h"
 #include "include/kernel/protocol.h"
+#include "keyboard/keyboard.h"
 
 // The current process that is running
 struct process *current_process = 0;
@@ -46,6 +47,9 @@ struct process *process_get(int process_id)
 int process_switch(struct process *process)
 {
     current_process = process;
+    // The new keyboard owner may already wait for a key (syscall 33). Keys only queue for the
+    // owner, which wakes at once, so its queue should be empty; deliver anyway rather than wait.
+    keyboard_wake_waiter(process);
     return 0;
 }
 

@@ -375,3 +375,10 @@ __attribute__((weak)) void trace_process_start(struct process *process, const st
 __attribute__((weak)) void pledge_check_open(uint32_t nr, int mode) {}
 // kernel/isr80h/process.c's exit clears the running syscall's record (kernel/idt/idt.c).
 __attribute__((weak)) void syscall_record_end(void) {}
+// kernel/task/process.c's process_switch hands a waiting new keyboard owner its next key
+// (kernel/keyboard/keyboard.c).
+__attribute__((weak)) void keyboard_wake_waiter(struct process *process) {}
+// kernel/isr80h/process.c's sleep sets the waiting task's result (kernel/arch/i686/syscall.c); a
+// check that runs a sleep links the real one.
+struct task;
+__attribute__((weak)) void arch_task_set_return(struct task *task, intptr_t value) {}

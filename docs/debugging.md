@@ -156,7 +156,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 
 | Command | What it shows |
 |---|---|
-| `rx-tasks` | every task: id, process id, saved `eip`, runnable or sleeping, program path; `*` marks the current one |
+| `rx-tasks` | every task: id, process id, saved `eip`, runnable, sleeping or waiting for a key, program path; `*` marks the current one |
 | `rx-current` | the current task, the process that has the keyboard, the CPU's ring and `eip` |
 | `rx-pagewalk <address>` | the page directory and page table entries for a virtual address under the current CR3, with their flags |
 | `rx-log [n]` | the newest `n` lines (default 10) of the kernel log ring |
