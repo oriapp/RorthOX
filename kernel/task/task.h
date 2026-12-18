@@ -94,18 +94,18 @@ struct task
     */
    struct task *prev;
 
-    /*
+   /*
     *   Runnable, sleeping or waiting for a key, and the PIT tick a sleeping task wakes at
     */
-    enum task_state state;
-    uint32_t wake_tick;
+   enum task_state state;
+   uint32_t wake_tick;
 
-    /*
+   /*
     *   x87/MMX/SSE state (FXSAVE image) while the task doesn't own the FPU. Kernel-only:
     *   the kernel writes it with FXSAVE or the clean image and nothing else. Last, so the
     *   fields above keep their offsets.
     */
-    uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(FPU_STATE_ALIGN)));
+   uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(FPU_STATE_ALIGN)));
 };
 
 _Static_assert(offsetof(struct task, fpu) % FPU_STATE_ALIGN == 0, "FXSAVE needs a 16-byte aligned area");

@@ -13,7 +13,10 @@ struct task *task_current() { return &tsk; }
 struct keyboard *classic_init() { return 0; }
 void klog(int level, const char *subsys, const char *fmt, ...) {}
 // The kernel runs keyboard code with IF=0 (keyboard_wake_waiter asserts it).
-int irqs_disabled(void) { return 1; }
+int irqs_disabled(void)
+{
+    return 1;
+}
 void PANIC(const char *msg, const char *file, int line)
 {
     printf("PANIC: %s at %s:%d\n", msg, file, line);
