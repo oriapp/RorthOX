@@ -256,9 +256,11 @@ static int fat16_init_private(struct disk *disk, struct fat_private *private)
     return 0;
 }
 
+// The byte position of a sector, -EIO when it doesn't fit the streamer's int (that is, beyond 2 GiB).
 static int fat16_sector_to_absolute(struct disk *disk, int sector)
 {
-    return sector * disk->sector_size;
+    int64_t position = (int64_t)sector * disk->sector_size;
+    return sector < 0 || position > INT_MAX ? -EIO : (int)position;
 }
 
 static int fat16_cluster_limit(struct disk *disk)

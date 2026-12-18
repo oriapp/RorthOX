@@ -48,6 +48,11 @@ under TCG on one host CPU from the runner's allowed cpuset. Each iteration keeps
 the aggregate compares the TCG/KVM results and counts passes per test out of three. It reports failed iterations and
 missing results, and uploads reports and bounded failed-test evidence.
 
+A `fuzz` job fuzzes the FAT driver, the ELF loader and the path parsers for ten minutes each with libFuzzer
+(`scripts/fuzz.sh`, see [development.md](development.md)); a crash, a sanitizer report, a harness invariant (such as a block left allocated) or a hang fails the job and
+the aggregate, and the inputs are uploaded. `scripts/tests/fuzz-cases.sh` replays the seeds and the committed cases of every
+fuzz target on each run.
+
 The flake hunt also publishes a **candidate** `test-timings.json` artifact. The refresh tool takes the median of
 successful durations from the three serial TCG reports; failed, skipped, timed-out and missing measurements do not
 become timing weights. With no successful duration, an existing test retains its old weight and a new test retains the

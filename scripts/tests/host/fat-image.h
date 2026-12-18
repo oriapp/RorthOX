@@ -37,6 +37,9 @@
 // reports that many sectors as its capacity. Clears pending writes, ledger, counters and
 // failures. Exits with status 2 if the file can't be read.
 void fimg_open(const char *path);
+// The same from memory: the first <size> bytes of the image are <data>, the image is <image_bytes>
+// long (zero after the data), rounded up to whole sectors. Exits with status 2 on a bad size.
+void fimg_open_bytes(const void *data, long size, long image_bytes);
 long fimg_sectors(void);
 long fimg_file_bytes(void);  // length of the file that was opened (exports have this length)
 // The durable bytes, writable: fixtures change them before a mount (no ledger record).

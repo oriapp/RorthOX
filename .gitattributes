@@ -5,3 +5,6 @@
 *.bin binary
 *.img binary
 *.png binary
+
+# Fuzz inputs are exact bytes.
+scripts/fuzz/cases/** binary

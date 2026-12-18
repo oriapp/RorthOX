@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
         save(folder / 'results.json', 'tcg', expected)
         (folder / 'status.txt').write_text('0\n')
     (flake / 'test-timings.json').write_text('{}\n')
-    def check(label, ok, row=None, jobs=('success',) * 4):
+    def check(label, ok, row=None, jobs=('success',) * 5):
         summary.unlink(missing_ok=True)
         p = subprocess.run(['python3', '-B', 'scripts/ci-nightly.py', str(axis), str(flake), str(summary), str(work / 'staging'), *jobs],
                            cwd=root, capture_output=True, text=True)
@@ -75,7 +75,8 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
     (flake / 'test-timings.json').unlink()
     check('missing candidate', False, 'Timing candidate missing.')
     (flake / 'test-timings.json').write_text('{}\n')
-    check('job failed', False, jobs=('success', 'success', 'failure', 'success'))
-    check('job cancelled', False, jobs=('success', 'success', 'success', 'cancelled'))
+    check('job failed', False, jobs=('success', 'success', 'failure', 'success', 'success'))
+    check('job cancelled', False, jobs=('success', 'success', 'success', 'cancelled', 'success'))
+    check('fuzz failed', False, jobs=('success',) * 4 + ('failure',))
     print('PASS ci-nightly: green, exits, reports, missing inputs and job results')
 PY

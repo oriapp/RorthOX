@@ -12,6 +12,8 @@ on:
       - 'scripts/timing-refresh.py'
       - 'scripts/tests/timing-refresh.sh'
       - 'scripts/ci-nightly.py'
+      - 'scripts/fuzz.sh'
+      - 'scripts/fuzz/**'
       - 'scripts/ci-parity.py'
       - 'scripts/tcg_only.py'
       - 'Makefile'
@@ -295,8 +297,67 @@ jobs:
           path: build/ci/nightly/flake/
           if-no-files-found: warn
 
+  fuzz:
+    needs: [image-prep, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fat, elf, path]
+    steps:
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      # actions/download-artifact v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        if: needs.image-prep.outputs.mode == 'archive'
+        with:
+          name: nightly-candidate
+          path: ${{ runner.temp }}
+      - name: Verify image
+        id: image-id
+        env:
+          IMAGE_MODE: ${{ needs.image-prep.outputs.mode }}
+          IMAGE_REF: ${{ needs.image-prep.outputs.ref }}
+          IMAGE_SHA256: ${{ needs.image-prep.outputs.checksum }}
+          IMAGE_ID: ${{ needs.image-prep.outputs.id }}
+        run: |
+          if [ "$IMAGE_MODE" = archive ]; then bash ci/image-job.sh receive; else bash ci/image-job.sh fetch; fi
+      # actions/download-artifact v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: nightly-production
+          path: ${{ runner.temp }}/production
+      # One parser for ten minutes: libFuzzer exits with a nonzero status on a crash, a sanitizer report, a
+      # leak or an input that hangs, which fails this job. The corpus starts from the seeds every night.
+      - name: Fuzz one parser for ten minutes
+        env:
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
+          TARGET: ${{ matrix.target }}
+          RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
+        run: |
+          mkdir -p build/ci
+          cp "$RUNNER_TEMP/production/production.tar.gz" build/ci/production.tar.gz
+          ./ci/run.sh python3 -B scripts/ci-artifact.py extract build/ci/production.tar.gz "$MANIFEST_SHA256"
+          ./ci/run.sh ./scripts/fuzz.sh run "$TARGET" 600 2>&1 | tee "build/ci/fuzz-$TARGET.log"
+          exit "${PIPESTATUS[0]}"
+      # actions/upload-artifact v6
+      - name: Upload findings
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: |
+            build/fuzz/artifacts/${{ matrix.target }}/
+            build/ci/fuzz-${{ matrix.target }}.log
+          if-no-files-found: warn
+
   aggregate:
-    needs: [image-prep, build, axis, flake]
+    needs: [image-prep, build, axis, flake, fuzz]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -326,5 +387,6 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           AXIS_RESULT: ${{ needs.axis.result }}
           FLAKE_RESULT: ${{ needs.flake.result }}
+          FUZZ_RESULT: ${{ needs.fuzz.result }}
         run: |
-          python3 -B scripts/ci-nightly.py "$RUNNER_TEMP/axis" "$RUNNER_TEMP/flake" "$GITHUB_STEP_SUMMARY" "build/ci/nightly" "$IMAGE_RESULT" "$BUILD_RESULT" "$AXIS_RESULT" "$FLAKE_RESULT"
+          python3 -B scripts/ci-nightly.py "$RUNNER_TEMP/axis" "$RUNNER_TEMP/flake" "$GITHUB_STEP_SUMMARY" "build/ci/nightly" "$IMAGE_RESULT" "$BUILD_RESULT" "$AXIS_RESULT" "$FLAKE_RESULT" "$FUZZ_RESULT"

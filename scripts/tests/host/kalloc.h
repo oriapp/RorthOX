@@ -4,7 +4,9 @@
  * kzalloc/kmalloc/kfree hand out memory from one area below 2 GiB, so a pointer survives the
  * kernel's 32-bit casts on a 64-bit host. Freed memory is never reused: it is
  * filled with KALLOC_POISON, and kalloc_poison_errors() finds later writes to it. Every call is
- * counted, and kalloc_fail_at(n) makes the n-th allocation call return NULL.
+ * counted, and kalloc_fail_at(n) makes the n-th allocation call return NULL. Built with
+ * AddressSanitizer, everything but the live blocks is poisoned and blocks have a gap of 16 bytes
+ * between them: an access past a block, or to a freed one, is a report.
  */
 #ifndef HOST_KALLOC_H
 #define HOST_KALLOC_H
@@ -23,6 +25,10 @@ void kalloc_fail_at(int n);
 int kalloc_failed(void);
 // Allocation calls so far (kzalloc and kmalloc).
 int kalloc_calls(void);
+// 1 if an allocation was refused because the test arena (or its table of blocks) was full, since kalloc_init.
+int kalloc_exhausted(void);
+// Bytes handed out since kalloc_init (each size rounded up to 16, freed ones included).
+size_t kalloc_handed_out(void);
 // Allocations not freed yet.
 int kalloc_live(void);
 // 1 if ptr is the start of a live allocation.

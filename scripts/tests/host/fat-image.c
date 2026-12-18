@@ -108,15 +108,10 @@ void fimg_ledger_reset(void)
     }
 }
 
-void fimg_open(const char *path)
+// Frees what an earlier open held and allocates the state for an image of n bytes (zero, rounded
+// up to whole sectors). The caller fills durable and calls image_finish().
+static void image_setup(long n)
 {
-    int fd = open(path, O_RDONLY);
-    long n = fd < 0 ? -1 : lseek(fd, 0, 2);
-    if (n <= 0)
-    {
-        printf("fat-image: cannot read %s\n", path);
-        exit(2);
-    }
     if (durable)
     {
         pend_clear();
@@ -137,12 +132,10 @@ void fimg_open(const char *path)
     sectors = (n + FIMG_SECTOR - 1) / FIMG_SECTOR;
     durable = must_alloc(sectors * FIMG_SECTOR);
     memset(durable, 0, sectors * FIMG_SECTOR);
-    if (pread(fd, durable, n, 0) != n)
-    {
-        printf("fat-image: cannot read %s\n", path);
-        exit(2);
-    }
-    close(fd);
+}
+
+static void image_finish(void)
+{
     base = must_alloc(sectors * FIMG_SECTOR);
     pend = must_alloc(sectors * sizeof(*pend));
     memset(pend, 0, sectors * sizeof(*pend));
@@ -159,6 +152,40 @@ void fimg_open(const char *path)
     fail_read_n = fail_write_n = fail_flush_n = 0;
     fimg_reset_counts();
     fimg_ledger_reset();
+}
+
+void fimg_open(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    long n = fd < 0 ? -1 : lseek(fd, 0, 2);
+    if (n <= 0)
+    {
+        printf("fat-image: cannot read %s\n", path);
+        exit(2);
+    }
+    image_setup(n);
+    if (pread(fd, durable, n, 0) != n)
+    {
+        printf("fat-image: cannot read %s\n", path);
+        exit(2);
+    }
+    close(fd);
+    image_finish();
+}
+
+void fimg_open_bytes(const void *data, long size, long image_bytes)
+{
+    if (size < 0 || image_bytes < size || image_bytes <= 0)
+    {
+        printf("fat-image: bad image size\n");
+        exit(2);
+    }
+    image_setup(image_bytes);
+    if (size)
+    {
+        memcpy(durable, data, size);
+    }
+    image_finish();
 }
 
 long fimg_sectors(void) { return sectors; }

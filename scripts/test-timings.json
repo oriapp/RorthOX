@@ -32,6 +32,7 @@
     "scripts/tests/file-syscalls.sh": 26.4,
     "scripts/tests/format-check.sh": 0.3,
     "scripts/tests/formatting.sh": 8.5,
+    "scripts/tests/fuzz-cases.sh": 5.0,
     "scripts/tests/gdb-script.sh": 3.0,
     "scripts/tests/grub-boot.sh": 18.7,
     "scripts/tests/heap-checks.sh": 1.5,

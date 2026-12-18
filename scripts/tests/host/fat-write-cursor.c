@@ -125,17 +125,15 @@ static void fill(unsigned char *p, int seed, long from, int n)
     }
 }
 
-// Bytes the heap handed out between two marks (the host heap never reuses memory).
-static unsigned char *heap_mark(void)
+// Bytes the heap handed out since a mark (the host heap never reuses memory).
+static long heap_mark(void)
 {
-    unsigned char *p = kzalloc(1);
-    kfree(p);
-    return p;
+    return (long)kalloc_handed_out();
 }
 
-static long heap_bytes(unsigned char *from)
+static long heap_bytes(long from)
 {
-    return heap_mark() - from - 16;
+    return heap_mark() - from;
 }
 
 // The root entry of <name83> on the live disk, NULL if there is none.
@@ -298,8 +296,7 @@ static void c_overwrite(void)
     CHECK(file_seek(fd, 0, SEEK_SET) == 0, "seek to 0");
     fimg_reset_counts();
     int calls = kalloc_calls();
-    unsigned char *mark = heap_mark();
-    calls++;  // the mark's own call
+    long mark = heap_mark();
     int wrong = 0;
     for (int at = 0; at < bytes; at += 64)
     {
@@ -337,8 +334,7 @@ static void c_growth(void)
     CHECK(fd > 0, "open GROW.BIN");
     fimg_reset_counts();
     int calls = kalloc_calls();
-    unsigned char *mark = heap_mark();
-    calls++;
+    long mark = heap_mark();
     int wrong = 0;
     for (int at = 0; at < bytes; at += 64)
     {

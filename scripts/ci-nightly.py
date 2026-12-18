@@ -13,8 +13,8 @@ Invalid, escape, load, markdown = (getattr(parity_module, key) for key in ('Inva
 
 
 def main(args):
-    if len(args) != 8:
-        raise Invalid('usage: ci-nightly.py AXIS_DIR FLAKE_DIR SUMMARY WORK_DIR IMAGE BUILD AXIS FLAKE')
+    if len(args) != 9:
+        raise Invalid('usage: ci-nightly.py AXIS_DIR FLAKE_DIR SUMMARY WORK_DIR IMAGE BUILD AXIS FLAKE FUZZ')
     axis, flake, summary, work = map(pathlib.Path, args[:4])
     # Ignore untracked fixtures created by other tests running in parallel.
     tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', ':(glob)scripts/tests/*.sh'])
@@ -85,7 +85,7 @@ def main(args):
     for name in sorted(counts):
         lines.append(f'| {markdown(name)[:160]} | {counts[name]}/3 |')
     lines.append('')
-    lines.append('Jobs: ' + ', '.join(f'{name}={markdown(value)[:40]}' for name, value in zip(('image', 'build', 'axis', 'flake'), args[4:])))
+    lines.append('Jobs: ' + ', '.join(f'{name}={markdown(value)[:40]}' for name, value in zip(('image', 'build', 'axis', 'flake', 'fuzz'), args[4:])))
     if any(value != 'success' for value in args[4:]):
         bad = True
     summary_text = '\n'.join(lines) + '\n'

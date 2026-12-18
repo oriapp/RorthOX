@@ -11,6 +11,28 @@
 #define ARENA_SIZE (64 * 1024 * 1024)
 #define MAX_ALLOCS 32768
 
+// Built with AddressSanitizer, the arena is poisoned except for the live blocks (exactly size bytes
+// each), with a gap of at least 16 bytes after every block: a read or write past a block, or of a
+// freed one, is a report like it would be on a malloc'd buffer.
+#if defined(__SANITIZE_ADDRESS__)
+#define KALLOC_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define KALLOC_ASAN 1
+#endif
+#endif
+#ifdef KALLOC_ASAN
+void __asan_poison_memory_region(const volatile void *addr, size_t size);
+void __asan_unpoison_memory_region(const volatile void *addr, size_t size);
+#define REDZONE 16
+#define NO_ASAN __attribute__((no_sanitize("address")))
+#else
+#define __asan_poison_memory_region(addr, size) ((void)0)
+#define __asan_unpoison_memory_region(addr, size) ((void)0)
+#define REDZONE 0
+#define NO_ASAN
+#endif
+
 struct allocation
 {
     unsigned char *ptr;
@@ -31,6 +53,8 @@ static size_t alignment = 16;
 static size_t guard_size;
 static int guard_where;
 static int guard_call;
+static int exhausted;
+static size_t handed_out;
 
 void kalloc_init(void)
 {
@@ -43,8 +67,13 @@ void kalloc_init(void)
             fprintf(stderr, "kalloc: no memory below 2 GiB\n");
             exit(2);
         }
+        __asan_poison_memory_region(arena, ARENA_SIZE);
     }
+    // Blocks still live from the last run are not accessible any more.
+    __asan_poison_memory_region(arena, arena_used);
     arena_used = 0;
+    exhausted = 0;
+    handed_out = 0;
     alloc_count = 0;
     call_count = 0;
     fail_at = 0;
@@ -66,17 +95,28 @@ void kalloc_set_alignment(size_t align)
     alignment = align;
 }
 
-void kalloc_fill_unused(const void *pattern, size_t size, size_t bytes)
+NO_ASAN void kalloc_fill_unused(const void *pattern, size_t size, size_t bytes)
 {
     if (!arena || size == 0 || arena_used + bytes > ARENA_SIZE)
     {
         fprintf(stderr, "kalloc: cannot fill %zu unused bytes\n", bytes);
         exit(2);
     }
+    // Plain stores: the bytes are not accessible while they belong to no block.
     for (size_t i = 0; i < bytes; i++)
     {
-        arena[arena_used + i] = ((const unsigned char *)pattern)[i % size];
+        ((volatile unsigned char *)arena)[arena_used + i] = ((const unsigned char *)pattern)[i % size];
     }
+}
+
+size_t kalloc_handed_out(void)
+{
+    return handed_out;
+}
+
+int kalloc_exhausted(void)
+{
+    return exhausted;
 }
 
 void kalloc_guard_next(size_t size, int where)
@@ -186,7 +226,7 @@ int kalloc_bad_frees(void)
     return bad_frees;
 }
 
-int kalloc_poison_errors(void)
+NO_ASAN int kalloc_poison_errors(void)
 {
     int n = 0;
     for (int i = 0; i < alloc_count; i++)
@@ -238,12 +278,13 @@ static void *allocate(size_t size, const void *caller)
     {
         return NULL;
     }
-    size_t start = (arena_used + alignment - 1) & ~(alignment - 1);
+    size_t start = (arena_used + REDZONE + alignment - 1) & ~(alignment - 1);
     size_t rounded = (size + 15) & ~(size_t)15;
     if (alloc_count == MAX_ALLOCS || start + rounded > ARENA_SIZE)
     {
-        fprintf(stderr, "kalloc: test arena full\n");
-        exit(2);
+        // Refused like a full heap; kalloc_exhausted() tells a harness that the input only ran out of test arena.
+        exhausted = 1;
+        return NULL;
     }
     struct allocation *a = &allocs[alloc_count++];
     a->size = size;
@@ -257,8 +298,10 @@ static void *allocate(size_t size, const void *caller)
     {
         a->ptr = arena + start;
         arena_used = start + rounded;
+        handed_out += rounded;
     }
     // Not zeroed for kmalloc: fill with a pattern that is neither 0 nor the poison.
+    __asan_unpoison_memory_region(a->ptr, size);
     memset(a->ptr, 0x5A, size);
     return a->ptr;
 }
@@ -293,6 +336,10 @@ void kfree(void *ptr)
     }
     a->live = 0;
     memset(a->ptr, KALLOC_POISON, a->size);
+    if (a->ptr >= arena && a->ptr < arena + ARENA_SIZE)
+    {
+        __asan_poison_memory_region(a->ptr, a->size);
+    }
 }
 
 // The kernel heap records allocation sizes only with CONFIG_HEAP_CHECKS; here every live
