@@ -127,7 +127,7 @@ char frame_cs_offset[offsetof(struct interrupt_frame, cs) + 1];
 char max_processes[RORTHOX_MAX_PROCESSES + 1];
 char task_wait_key[TASK_WAIT_KEY + 1];
 EOF
-    if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I build/config -c "$fix.c" -o "$fix.o" \
+    if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I include -I include -I build/config -c "$fix.c" -o "$fix.o" \
             > "$fix.log" 2>&1; then
         off() { printf '%x' $((0x$(i686-elf-nm -S "$fix.o" | awk -v n="$1" '$4 == n { print $2 }') - 1)); }
         TASK_REGISTERS_OFFSET=$(off task_registers_offset)

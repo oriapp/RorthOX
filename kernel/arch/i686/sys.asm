@@ -1,16 +1,11 @@
 section .asm
 
 global IRQ_OFF
-global IRQ_RES
 global PAUSE
 global IRQ_ON_AND_PAUSE
 
 IRQ_OFF:       ; Turn off IRQ
     cli
-    ret
-
-IRQ_RES:       ; Turn IRQ back on
-    sti
     ret
 
 PAUSE:       ; Halt the system for good (never returns)

@@ -8,7 +8,6 @@ extern "C" {
 #endif
 
 void IRQ_OFF(void);
-void IRQ_RES(void);
 void PAUSE(void) __attribute__((noreturn));
 // sti; hlt; cli; ret. Call with IF=0 after the last check for work: sti lets maskable interrupts
 // in only after the next instruction, so hlt starts and an IRQ already pending ends it at once.

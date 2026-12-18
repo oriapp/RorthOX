@@ -352,6 +352,58 @@ static void panic_syscall(void)
     line_end(&line);
 }
 
+// One " <prefix><irq>:<count>" item of the irqs: line. Once an item and a closing " ..." no
+// longer both fit, the line ends with " ..." and takes no more items.
+static void panic_irq_item(struct panic_line *line, int *full, const char *prefix, uint32_t irq, uint32_t count)
+{
+    struct panic_line item = {.len = 0};
+    line_str(&item, " ");
+    line_str(&item, prefix);
+    line_dec(&item, irq);
+    line_str(&item, ":");
+    line_dec(&item, count);
+    if (*full)
+    {
+        return;
+    }
+    if (line->len + item.len + sizeof(" ...") - 1 > sizeof(line->text) - 2)
+    {
+        line_str(line, " ...");
+        *full = 1;
+        return;
+    }
+    line_str(line, item.text);
+}
+
+// "irqs:" and the lines that have had interrupts, as <irq>:<count>, then the spurious IRQ7 and
+// IRQ15 counts as spurious<irq>:<count>; "irqs: none" when every counter is 0.
+static void panic_irqs(void)
+{
+    struct panic_line line = {.len = 0};
+    int full = 0;
+    line_str(&line, "irqs:");
+    for (uint32_t irq = 0; irq < RORTHOX_IRQ_LINES; irq++)
+    {
+        if (irq_count[irq])
+        {
+            panic_irq_item(&line, &full, "", irq, irq_count[irq]);
+        }
+    }
+    if (spurious_irq7)
+    {
+        panic_irq_item(&line, &full, "spurious", 7, spurious_irq7);
+    }
+    if (spurious_irq15)
+    {
+        panic_irq_item(&line, &full, "spurious", 15, spurious_irq15);
+    }
+    if (line.len == sizeof("irqs:") - 1)
+    {
+        line_str(&line, " none");
+    }
+    line_end(&line);
+}
+
 // The last PANIC_LOG_LINES lines of the kernel log, indented, so they don't read as new log lines.
 static void panic_log(void)
 {
@@ -489,6 +541,7 @@ void panic_report(uintptr_t panic_ebp)
 
     panic_task();
     panic_syscall();
+    panic_irqs();
     panic_backtrace(first, count, ebp);
     panic_log();
 }

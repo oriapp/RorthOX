@@ -108,11 +108,6 @@ void IRQ_OFF(void)
     irq_off_calls++;
 }
 
-void IRQ_RES(void)
-{
-    BAD("PANIC turned interrupts back on (IRQ_RES)");
-}
-
 void IRQ_ON_AND_PAUSE(void)
 {
     BAD("PANIC called IRQ_ON_AND_PAUSE");

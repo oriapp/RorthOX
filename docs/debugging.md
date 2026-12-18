@@ -162,6 +162,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-log [n]` | the newest `n` lines (default 10) of the kernel log ring |
 | `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name, its argument registers in hex and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
 | `rx-kbd` | Caps, Num and Scroll Lock, the keyboard LED update in flight (what it waits for, the LED byte, resends, ticks since the last byte) and the process that gets the keys |
+| `rx-irqs` | interrupts per PIC line since boot (the counters syscall 34 returns), then the spurious IRQ 7 and IRQ 15 counts |
 
 The shell waits for a key in syscall 33 (one call per key), so a trace of every syscall stays quiet
 while it waits; a program that polls with syscall 2 fills it.
@@ -187,6 +188,7 @@ serial port and the screen show the same report):
 [PANIC]: stack smashing detected at ./kernel/arch/i686/stack_protector.c:68
 ...
 syscall: 31 debug_fault(0x00000001)
+irqs: 0:153 1:9
 backtrace:
 #0 0x00100fea
 #1 0x0010390a
@@ -197,7 +199,9 @@ backtrace:
 `scripts/symbolize.sh` names the frames: #0 is `PANIC`, #1 `__stack_chk_fail` and #2 the
 function whose canary changed. That function wrote past one of its local arrays or through a
 pointer to one of its locals, or something else wrote into its frame while it ran. The
-`syscall:` line names the call the kernel was in, if any. `programs/ssptest`, which tests copy
+`syscall:` line names the call the kernel was in, if any, and `irqs:` the interrupts each PIC line
+has had since boot (only lines with any, spurious IRQ 7 and 15 as `spurious7:` and `spurious15:`; a
+line that would be too long ends with ` ...`). `programs/ssptest`, which tests copy
 into their images, causes this panic on purpose through syscall 31.
 
 ## Record and replay

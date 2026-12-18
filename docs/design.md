@@ -83,7 +83,7 @@ descriptor only hold `const struct filesystem *`, so nothing changes the table a
 `file_unlink`, `file_mkdir` and `file_rmdir` share one helper in `kernel/fs/file.c` that
 parses the path, finds the disk and runs the operation. Array lengths come from
 `ARRAY_SIZE` (`kernel/kernel.h`), the 8259 end-of-interrupt from named ports in
-`kernel/idt/idt.c`. This is Linux's `static const struct file_operations` and its
+`kernel/idt/pic.c`. This is Linux's `static const struct file_operations` and its
 `ARRAY_SIZE` (`include/linux/array_size.h`).
 
 ## Syscall ABI
@@ -187,6 +187,16 @@ A klog called while one is running (from a console that logs) goes to the
 consoles only. Don't log per interrupt: an IRQ callback logs at most once per event, like
 the keyboard's "queue full". This is Linux's `printk` with its console list and log
 buffer, without the lockless parts.
+
+## Interrupts and locks
+
+The kernel runs with interrupts off. They are on only in ring 3 and in the
+`sti; hlt; cli` windows (the idle loop and, later, the disk wait). With one CPU
+and no preemption inside the kernel, turning interrupts off is all the
+locking there is, so there are no spinlocks. An interrupt callback never
+blocks, never frees a task and never does disk I/O. Save-and-restore helpers
+for the interrupt flag (`irq_save`, `irq_restore`) are added with their first
+caller, because code without a caller is removed.
 
 ## Left out on purpose
 

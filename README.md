@@ -146,7 +146,7 @@ gdb-multiarch -x scripts/gdb/rorthox.gdb  # in a second terminal: symbols, conne
 ```
 
 `make debug` boots the debug image under TCG with the gdbstub on `127.0.0.1:1234`. The gdb script adds
-`rx-tasks`, `rx-current`, `rx-pagewalk <address>`, `rx-log [n]`, `rx-syscalls` and `rx-kbd`, and
+`rx-tasks`, `rx-current`, `rx-pagewalk <address>`, `rx-log [n]`, `rx-syscalls`, `rx-kbd` and `rx-irqs`, and
 `.vscode/launch.json` is meant to do the same from VS Code (not tried there yet). `make run` boots the debug image without gdb.
 `make debug-faults` logs every interrupt, exception and CPU reset to `build/qemu.log`.
 `make replay-record` records a whole run (keys included) and `make replay` runs it again, instruction for

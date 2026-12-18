@@ -21,6 +21,7 @@
  */
 #include <setjmp.h>
 #include "idt/idt.c"
+#include "idt/pic.c"
 #include "arch/i686/pit.c"
 #include "host.h"
 
@@ -73,8 +74,16 @@ void outb(unsigned short port, unsigned char value)
     }
     else if (port == 0xA0 && value == 0x20)
         event('e');
+    else if ((port == 0x20 || port == 0xA0) && (value == 0x0B || value == 0x0A))
+        return; // OCW3 around the ISR read for IRQ7/IRQ15 (kernel/idt/pic.c), not an EOI
     else
         event('?');
+}
+
+// The ISR read of the IRQ7 check: IR7 in service, a real IRQ7.
+unsigned char insb(unsigned short port)
+{
+    return 0x80;
 }
 
 void kernel_page() { event('K'); }

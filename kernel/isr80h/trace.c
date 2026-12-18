@@ -31,6 +31,7 @@
 #include "include/kernel/klog.h"
 #include "include/kernel/errname.h"
 #include "rorthox/time.h"
+#include "rorthox/irq.h"
 
 #define TRACE_STRING_BYTES 48
 #define TRACE_DATA_BYTES 32
@@ -318,6 +319,14 @@ static void trace_put_out(struct trace_line *line, struct task *task, const stru
     switch (type->arg[i].kind)
     {
     case SYSCALL_KIND_BUF_OUT:
+        if (args->nr == SYSCALL_IRQ_COUNTS)
+        {
+            // The result is the number of counters there are; the call wrote the whole
+            // counters that fit the length, at most RORTHOX_IRQ_LINES.
+            size = trace_length(type, args, i) / sizeof(uint32_t);
+            size = (size < RORTHOX_IRQ_LINES ? size : RORTHOX_IRQ_LINES) * sizeof(uint32_t);
+            break;
+        }
         // The result counts the bytes; a NUL after them is written too.
         size = (uint32_t)result;
         if ((type->arg[i].flags & SYSCALL_ARG_NUL) && size < UINT32_MAX)

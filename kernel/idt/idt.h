@@ -2,6 +2,7 @@
 #define IDT_H
 #include <stddef.h>
 #include <stdint.h>
+#include "rorthox/irq.h"
 
 struct interrupt_frame;
 // IRQ callbacks run with IF=0 and kernel addressing. frame->cs & 3 tells where the IRQ came
@@ -63,7 +64,22 @@ _Static_assert(offsetof(struct interrupt_frame, ss) == 52, "the CPU puts the rin
 _Static_assert(sizeof(struct interrupt_frame) == 56, "struct interrupt_frame must stay 56 bytes");
 
 void idt_init(void);
+
+// The 8259A PICs (pic.c). pic_send_eoi: the EOI for an IRQ vector, slave then master; none for
+// any other vector.
 void pic_send_eoi(int interrupt);
+// Called by interrupt_handler for every vector from 0x20 up, after kernel_page() and before the
+// callback. For an IRQ vector it reads the ISR of IRQ7 and IRQ15 (OCW3) before any EOI: with
+// the IR7 bit clear the IRQ is spurious, it is counted apart (spurious_irq7/15), the master
+// gets the EOI a spurious IRQ15 needs (its IR2 was acknowledged) and 0 is returned: no callback
+// and no other EOI. Otherwise the line's irq_count is bumped and 1 returned, also for vectors no
+// PIC sends (nothing counted).
+int pic_irq_enter(int interrupt);
+// Copies all RORTHOX_IRQ_LINES counters, IRQ 0 first (call with IF=0 for one instant).
+void pic_irq_counts(uint32_t counts[RORTHOX_IRQ_LINES]);
+extern uint32_t irq_count[RORTHOX_IRQ_LINES];
+extern uint32_t spurious_irq7;
+extern uint32_t spurious_irq15;
 void enable_interrupts(void);
 void disable_interrupts(void);
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback);

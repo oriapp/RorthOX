@@ -43,7 +43,7 @@ OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrin
 | `cpath` | unlink, rename, mkdir, rmdir |
 | `proc` | process_load_start, invoke_system_command |
 | `tty` | terminal_move_cursor |
-| `klog` | klog_read |
+| `klog` | klog_read, irq_counts |
 | `debug` | debug_write, debug_exit, trace |
 
 - `exit` (9) and `pledge` (30) belong to no category and always work, so a program can always end itself.

@@ -57,6 +57,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 31 | `debug_fault` | `TEST_HOOKS` | `debug` | `rorthox_debug_fault` | `int (_In_range_(1, 1) int kind)` |
 | 32 | `get_time` | `all` | `stdio` | `rorthox_get_time` | `int (_Out_ struct rorthox_time *time)` |
 | 33 | `getkey_wait` | `all` | `stdio` | `rorthox_getkey_wait` | `int (void)` |
+| 34 | `irq_counts` | `all` | `klog` | `rorthox_irq_counts` | `int (_Out_writes_bytes_(size) void *counts, unsigned int size)` |
 
 ## Details
 
@@ -195,3 +196,7 @@ writes the date and time of the CMOS clock into a `struct rorthox_time` (year 20
 ### 33 getkey_wait
 
 next key from the process's keyboard queue, like getkey, but waits for one instead of returning 0, using no CPU meanwhile. A program that doesn't have the keyboard (a program started later has it) waits until it has it again and a key comes. Never returns 0 and has no errors
+
+### 34 irq_counts
+
+writes how many interrupts each line of the two PICs has had since boot into `counts`: one uint32_t per line, IRQ 0 first, each wrapping modulo 2^32. Writes min(size / 4, 16) whole counters (`RORTHOX_IRQ_LINES` in `include/rorthox/irq.h`), never more than 64 bytes whatever `size` says, all from one instant. Returns 16, the number of counters there are; -EINVARG for a `size` below 4 (no query with size 0) or a buffer the process can't write, and then nothing is written. A spurious IRQ 7 or 15 counts in neither line. The counts are global: any program sees how often every device interrupted, the keyboard included

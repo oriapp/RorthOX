@@ -104,6 +104,17 @@
  *     read-only string, in freed memory, across the end of the stack or across the end of a 16-byte
  *     allocation gives -EINVARG and writes nothing (the last 8 bytes of the allocation work).
  *     A call after the refused ones works, then the plan.
+ *
+ * libtest.elf irqs
+ *     The interrupt counters (syscall 34), for scripts/tests/irq-counts.sh. Reports on the debug log
+ *     (tap.h): a 64-byte read returns RORTHOX_IRQ_LINES (16); "# ready libtest" and a wait for a
+ *     key, after which the keyboard's counter (IRQ 1) has grown; after sleep(100) the timer's (IRQ 0)
+ *     has grown by at least 5 and no counter went back. Sizes 4, 7, 8, 63, 64, 65, 68 and 0xffffffff
+ *     write as many whole counters as fit, at most 16, and nothing around them (the buffer sits in a
+ *     guarded arena, also at odd addresses); sizes 0 to 3 give -EINVARG at any address. A NULL,
+ *     kernel, end-of-address-space, read-only, freed, across-the-end-of-the-stack and
+ *     across-the-end-of-an-allocation buffer gives -EINVARG and writes nothing; a call after them
+ *     works. Then the plan.
  */
 #include "rorthox.h"
 #include "stdlib.h"
@@ -959,6 +970,177 @@ static int get_time_checks(int argc, char **argv)
     return tap_done();
 }
 
+// ---- irq_counts (syscall 34) ----
+
+_Static_assert(RORTHOX_IRQ_LINES == 16, "two 8259A PICs have 16 lines");
+
+#define IRQ_GUARD 0xA5
+#define IRQ_ARENA_BYTES 128
+#define IRQ_ARENA_START 16 // the buffer starts here, 16 guard bytes before it
+
+static uint8_t irq_arena[IRQ_ARENA_BYTES];
+
+static void irq_arena_fill(void)
+{
+    for (unsigned int i = 0; i < sizeof(irq_arena); i++)
+    {
+        irq_arena[i] = IRQ_GUARD;
+    }
+}
+
+// Every arena byte outside [from, to) still holds the guard value.
+static bool irq_arena_untouched_outside(unsigned int from, unsigned int to)
+{
+    for (unsigned int i = 0; i < sizeof(irq_arena); i++)
+    {
+        if ((i < from || i >= to) && irq_arena[i] != IRQ_GUARD)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint32_t irq_arena_word(unsigned int offset)
+{
+    return (uint32_t)irq_arena[offset] | (uint32_t)irq_arena[offset + 1] << 8 | (uint32_t)irq_arena[offset + 2] << 16 |
+           (uint32_t)irq_arena[offset + 3] << 24;
+}
+
+// A counter that was read before: not behind it, and not absurdly far ahead (a guard word is both).
+static bool irq_counter_plausible(uint32_t now, uint32_t before)
+{
+    return now - before < 0x10000000u;
+}
+
+// The counters are written to irq_arena + start, size bytes asked for, `words` of them expected.
+static void irq_size_case(const char *what, unsigned int start, unsigned int size, unsigned int words,
+                          const uint32_t *before)
+{
+    irq_arena_fill();
+    int res = rorthox_irq_counts(irq_arena + start, size);
+    result_is(what, size, res, RORTHOX_IRQ_LINES);
+    bool plausible = true;
+    for (unsigned int i = 0; i < words; i++)
+    {
+        plausible &= irq_counter_plausible(irq_arena_word(start + 4 * i), before[i]);
+    }
+    tap_ok(plausible, "the counters written are counters");
+    tap_ok(irq_arena_untouched_outside(start, start + 4 * words), "nothing written beyond the whole counters");
+}
+
+static int irq_checks(void)
+{
+    uint32_t before[RORTHOX_IRQ_LINES];
+    uint32_t now[RORTHOX_IRQ_LINES];
+
+    result_is("irq_counts", sizeof(before), rorthox_irq_counts(before, sizeof(before)), RORTHOX_IRQ_LINES);
+
+    // Waiting for a key: the sendkey of the test comes after the ready line.
+    tap_ready("libtest");
+    rorthox_getkeyblock();
+    rorthox_irq_counts(now, sizeof(now));
+    tap_ok(now[1] - before[1] >= 1 && now[1] - before[1] < 0x10000000u, "IRQ 1 counted the key");
+    tap_note("irq 1 grew by", (int)(now[1] - before[1]));
+
+    // The timer: a 100 ms sleep is at least 10 ticks, and every counter only goes forward.
+    sleep(100);
+    uint32_t later[RORTHOX_IRQ_LINES];
+    rorthox_irq_counts(later, sizeof(later));
+    tap_ok(later[0] - now[0] >= 5 && later[0] - now[0] < 0x10000000u, "IRQ 0 grew by at least 5 over a 100 ms sleep");
+    tap_note("irq 0 grew by", (int)(later[0] - now[0]));
+    bool forward = true;
+    for (int i = 0; i < RORTHOX_IRQ_LINES; i++)
+    {
+        forward &= irq_counter_plausible(later[i], before[i]);
+    }
+    tap_ok(forward, "no counter went back");
+
+    // Whole counters only, at most 16 of them, nothing around them, at any address
+    static const unsigned int sizes[][2] = {{4, 1}, {7, 1}, {8, 2}, {63, 15}, {64, 16}, {65, 16}, {68, 16}, {0xffffffffu, 16}};
+    for (unsigned int i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+    {
+        // 0xffffffff is legal when the buffer holds the 64 bytes that are written
+        irq_size_case("irq_counts size", IRQ_ARENA_START, sizes[i][0], sizes[i][1], before);
+    }
+    for (unsigned int odd = 1; odd < 4; odd++)
+    {
+        irq_size_case("irq_counts unaligned", IRQ_ARENA_START + odd, 64, 16, before);
+    }
+
+    // A size below 4 is refused for every address, and nothing is written
+    static const unsigned int small[] = {0, 1, 2, 3};
+    for (unsigned int i = 0; i < sizeof(small) / sizeof(small[0]); i++)
+    {
+        irq_arena_fill();
+        result_is("irq_counts small size", small[i], rorthox_irq_counts(irq_arena + IRQ_ARENA_START, small[i]), -EINVARG);
+        tap_ok(irq_arena_untouched_outside(0, 0), "nothing written for a size below 4");
+        result_is("irq_counts small size at NULL", small[i], rorthox_irq_counts(0, small[i]), -EINVARG);
+    }
+
+    // Buffers the program can't write for the bytes that would be written: -EINVARG, nothing written
+    char *freed = malloc(4096);
+    char *block = malloc(64);
+    tap_ok(freed != 0 && block != 0, "malloc");
+    free(freed);
+    for (int i = 0; block && i < 64; i++)
+    {
+        block[i] = (char)IRQ_GUARD;
+    }
+    // The top of the stack: the first 60 of the 64 bytes are the program's, the last 4 are not
+    volatile uint8_t *stack_top = (volatile uint8_t *)(RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START - 60);
+    uint8_t stack_before[60];
+    for (int i = 0; i < 60; i++)
+    {
+        stack_before[i] = stack_top[i];
+    }
+    result_is("irq_counts at NULL", 0, rorthox_irq_counts(0, 64), -EINVARG);
+    result_is("irq_counts in the kernel", 0x100000, rorthox_irq_counts((void *)0x100000, 64), -EINVARG);
+    result_is("irq_counts at the end of the address space", 0xfffffffc, rorthox_irq_counts((void *)0xfffffffc, 64), -EINVARG);
+    // Read back through volatile: the compiler may not assume a const array still holds its bytes
+    static const uint8_t irq_rodata[64] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const volatile uint8_t *rodata = irq_rodata;
+    uint8_t rodata_before[64];
+    for (int i = 0; i < 64; i++)
+    {
+        rodata_before[i] = rodata[i];
+    }
+    result_is("irq_counts in read-only memory", 0, rorthox_irq_counts((void *)irq_rodata, 64), -EINVARG);
+    bool rodata_same = true;
+    for (int i = 0; i < 64; i++)
+    {
+        rodata_same &= rodata[i] == rodata_before[i];
+    }
+    tap_ok(rodata_same, "nothing written into the read-only memory");
+    result_is("irq_counts in freed memory", 0, rorthox_irq_counts((void *)freed, 64), -EINVARG);
+    // 60 bytes are the stack's, the last 4 of the 64 are not: nothing may be written, not even the 60
+    result_is("irq_counts across the end of the stack", 60, rorthox_irq_counts((void *)stack_top, 64), -EINVARG);
+    bool stack_same = true;
+    for (int i = 0; i < 60; i++)
+    {
+        stack_same &= stack_top[i] == stack_before[i];
+    }
+    tap_ok(stack_same, "nothing written at the end of the stack");
+    if (block)
+    {
+        result_is("irq_counts across the end of an allocation", 4, rorthox_irq_counts((void *)(block + 4), 64), -EINVARG);
+        bool block_same = true;
+        for (int i = 0; i < 64; i++)
+        {
+            block_same &= block[i] == (char)IRQ_GUARD;
+        }
+        tap_ok(block_same, "nothing written into the allocation by the refused call");
+        // Two counters fit the last 8 bytes, and the size of 8 asks for no more
+        result_is("irq_counts 8 bytes at an allocation end", 56, rorthox_irq_counts((void *)(block + 56), 8),
+                  RORTHOX_IRQ_LINES);
+        result_is("irq_counts the whole allocation", 0, rorthox_irq_counts((void *)block, 64), RORTHOX_IRQ_LINES);
+        free(block);
+    }
+    rorthox_irq_counts(now, sizeof(now));
+    result_is("irq_counts after the refused ones", sizeof(now), rorthox_irq_counts(now, sizeof(now)), RORTHOX_IRQ_LINES);
+    return tap_done();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 0)
@@ -1006,6 +1188,10 @@ int main(int argc, char **argv)
     {
         return get_time_checks(argc, argv);
     }
-    print("libtest: usage libtest.elf printc|keys|poll|cursor|readline|sleep|clock|time\n");
+    if (strncmp(mode, "irqs", 5) == 0)
+    {
+        return irq_checks();
+    }
+    print("libtest: usage libtest.elf printc|keys|poll|cursor|readline|sleep|clock|time|irqs\n");
     return 1;
 }

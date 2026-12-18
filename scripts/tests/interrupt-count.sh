@@ -41,7 +41,7 @@ echo "interrupt-count: host check of idt_register_interrupt_callback (AddressSan
 host_status="not built"
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address -fno-omit-frame-pointer \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all \
-        -I kernel -I build/config -I scripts/tests/host \
+        -I kernel -I include -I build/config -I scripts/tests/host \
         scripts/tests/host/interrupt-count.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
     sed 's/^/  /' "$OUT/host-check.log" | head -n 40

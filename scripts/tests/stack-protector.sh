@@ -49,6 +49,8 @@ run_log
     echo "panics=$(log_count '\[PANIC\]')"
     echo "not ok=$(tr -d '\r' < "$Q_RUN_LOG" | grep -ac '^not ok')"
     echo "ended=$(log_count "$Q_END_ERE")"
+    # the report shows the timer's interrupts (the shell and ssptest ran on ticks): an item 0:<count> above 0
+    echo "timer counted=$(log_count '^irqs:.* 0:[1-9][0-9]*( |$)')"
 } > "$OUT/state.txt"
 
 # The backtrace, named by symbolize.sh, and by nm (which shares no code with it) from the frames' addresses.
@@ -82,6 +84,7 @@ check "kind 0x101 is refused (result 2)"        "$OUT/state.txt" "ok 2=1" line
 check "kind -1 is refused (result 3)"           "$OUT/state.txt" "ok 3=1" line
 check "no failed result"                        "$OUT/state.txt" "not ok=0" line
 check "kind 1 panicked the kernel: one panic"   "$OUT/state.txt" "panics=1" line
+check "the report counts the timer's interrupts"  "$OUT/state.txt" "timer counted=1" line
 check "backtrace names __stack_chk_fail"        "$OUT/state.txt" "fail frame=1" line
 check "the program never came back from kind 1" "$OUT/state.txt" "ended=0" line
 check "backtrace names debug_fault_stack_smash" "$OUT/state.txt" "smash frame=1" line

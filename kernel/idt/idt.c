@@ -4,7 +4,6 @@
 #include "kernel.h"
 #include "memory/memory.h"
 #include "task/task.h"
-#include "io/io.h"
 #include "status.h"
 #include "task/process.h"
 #include "include/kernel/sys.h"
@@ -21,32 +20,12 @@ struct idtr_desc idtr_descriptor;
 
 _Static_assert(RORTHOX_TOTAL_INTERRUPTS == 256, "x86 has 256 interrupt vectors");
 
-// 8259A command ports and the non-specific end-of-interrupt command (OCW2).
-#define PIC_MASTER_COMMAND 0x20
-#define PIC_SLAVE_COMMAND 0xA0
-#define PIC_EOI 0x20
-
 extern void *interrupt_pointer_table[RORTHOX_TOTAL_INTERRUPTS];
 
 static INTERRUPT_CALLBACK_FUNCTION interrupt_callbacks[RORTHOX_TOTAL_INTERRUPTS];
 
 extern void idt_load(struct idtr_desc *ptr);
 extern void isr80h_wrapper(void);
-
-// EOI the slave first, then the master. Exceptions and syscalls outside both ranges get no EOI.
-void pic_send_eoi(int interrupt)
-{
-    if (interrupt >= RORTHOX_PIC_SLAVE_VECTOR_BASE && interrupt < RORTHOX_PIC_SLAVE_VECTOR_BASE + 8)
-    {
-        outb(PIC_SLAVE_COMMAND, PIC_EOI);
-    }
-
-    if ((interrupt >= RORTHOX_PIC_MASTER_VECTOR_BASE && interrupt < RORTHOX_PIC_MASTER_VECTOR_BASE + 8) ||
-        (interrupt >= RORTHOX_PIC_SLAVE_VECTOR_BASE && interrupt < RORTHOX_PIC_SLAVE_VECTOR_BASE + 8))
-    {
-        outb(PIC_MASTER_COMMAND, PIC_EOI);
-    }
-}
 
 // Set once a fatal exception is being reported. Anything that comes in after that halts (a
 // ring 0 NMI only once PANIC has halted).
@@ -165,6 +144,17 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
         current_syscall = -1;
         current_syscall_args.nr = -1;
+    }
+    // Counted before the callback: from ring 3 the IRQ0 callback switches tasks and never comes
+    // back here. A spurious IRQ7/IRQ15 gets no callback and no EOI here (pic_irq_enter sent the
+    // one it needs), but ring 3 still gets its addressing back.
+    if (!pic_irq_enter(interrupt))
+    {
+        if (from_user)
+        {
+            task_page();
+        }
+        return;
     }
     if (interrupt_callbacks[interrupt] != 0)
     {

@@ -54,7 +54,7 @@ host_check() {
     local name="$1" config="$2" status="not built"
     echo "process-limit: host check, $name budget"
     if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=PANIC \
-            -I kernel -I "$config" -I build/config -I scripts/tests/host \
+            -I kernel -I include -I "$config" -I build/config -I scripts/tests/host \
             scripts/tests/host/process-limit.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
             kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
             kernel/string/string.c kernel/memory/memory.c \

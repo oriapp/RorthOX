@@ -51,7 +51,7 @@ done
 echo "elf-segments: host check of ELF load segments"
 host_status="not built"
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w \
-        -I kernel -I build/config -I scripts/tests/host \
+        -I kernel -I include -I build/config -I scripts/tests/host \
         scripts/tests/host/elf-segments.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
         kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
         kernel/string/string.c kernel/memory/memory.c \

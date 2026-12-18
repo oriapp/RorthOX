@@ -1,6 +1,7 @@
 # Devices
 
-How the drivers behave as seen from a program. The code is in `kernel/keyboard` and `kernel/time/rtc`.
+How the drivers behave as seen from a program. The code is in `kernel/keyboard`, `kernel/time/rtc` and
+`kernel/idt/pic.c`.
 
 ## Keyboard
 
@@ -79,6 +80,26 @@ with syscall 32 (`rorthox_get_time`, [the syscall reference](syscalls.md)) as a 
   clock (`-EINVARG` for one the program can't write).
 - QEMU starts the clock at the host's time in UTC, or at `-rtc base=<date>T<time>` (`clock=vm` makes it run with the guest).
 
+## Interrupt lines
+
+The two 8259A PICs are set up at boot (`kernel_boot_init` in `kernel/kernel.asm`) for vectors 0x20-0x27
+(master, IRQ 0-7) and 0x28-0x2F (slave, IRQ 8-15, on the master's IR2), edge triggered, with normal EOIs;
+`kernel/idt/pic.c` sends the EOIs and keeps the counters. A line stays masked until it has a driver: the masks
+set there unmask IRQ 0 (the timer), IRQ 1 (the keyboard) and IRQ 2 (the slave).
+
+- **Counters:** every IRQ is counted per line, in a uint32_t that wraps, before the driver's handler runs.
+  Programs read the counters with syscall 34 (`rorthox_irq_counts`, [the syscall reference](syscalls.md)): one
+  per line, IRQ 0 first, up to `RORTHOX_IRQ_LINES` (16, `include/rorthox/irq.h`). `rx-irqs` in gdb and the
+  `irqs:` line of the panic report ([debugging](debugging.md)) show them too.
+- **Spurious IRQ 7 and 15:** a PIC that raised an interrupt but has no request left when the CPU takes it
+  (noise, or a request that went away) answers with its IR7 vector. For IRQ 7 and 15 the kernel first reads
+  that PIC's in-service register (OCW3 0x0B, then 0x0A to go back to the request register): with bit 7 clear
+  the IRQ is spurious. A spurious IRQ 7 gets no EOI, a spurious IRQ 15 an EOI to the master only (the master
+  did take the slave's request). Neither runs a handler or counts for its line: they have their own two
+  counters, shown by `rx-irqs` and the panic report only (syscall 34 returns the 16 lines).
+- **EOI:** the slave first, then the master, after the handler; the timer sends its own before it switches
+  tasks.
+
 ## Known limitations
 
 - The LEDs were only tried in QEMU, whose keyboard answers at once and keeps sending keys while it waits for the LED
@@ -97,3 +118,8 @@ with syscall 32 (`rorthox_get_time`, [the syscall reference](syscalls.md)) as a 
   reads, about 0.2 seconds on real hardware, before `-EIO`, and timer ticks are lost meanwhile; no read of the clock
   takes more than about 1,000,000. A program can repeat the call, so such a clock starves the other tasks while it
   runs. Only a hardware fault causes it: QEMU's clock never does.
+- The spurious IRQ 7 and 15 check was only run against a model of the PICs (host check): QEMU makes a
+  spurious IRQ only in rare races that no test can bring about.
+- The interrupt counters are global: any program that may call syscall 34 sees how often every device
+  interrupted, the keyboard's IRQ 1 included, and so can time another program's key presses (like Linux's
+  `/proc/interrupts`). A program that pledges `klog` away gives up the call.

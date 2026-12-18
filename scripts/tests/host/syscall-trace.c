@@ -11,7 +11,8 @@
  *           byte of a string can end its quote; a char argument is escaped too
  *   out     buffers and objects show after the call and only what the call wrote: the bytes the result
  *           counts (a NUL too for a string result), at most 32 shown; nothing when the call failed
- *           or (readdir) returned 0; an input buffer shows the first min(count, 32) bytes, and a short
+ *           or (readdir) returned 0; irq_counts the whole counters that fit its size, whatever it
+ *           returns; an input buffer shows the first min(count, 32) bytes, and a short
  *           one at the very end of the process's memory isn't "bad"
  *   bad     a pointer the process doesn't own is shown as an address with <bad>, for strings, input
  *           buffers and out buffers; the result still shows
@@ -105,7 +106,7 @@ const char *const syscall_names[SYSCALL_COUNT] = {
     NAME(SYSCALL_FILE_READ, "file_read"), NAME(SYSCALL_FILE_WRITE, "file_write"),
     NAME(SYSCALL_FILE_STAT, "file_stat"), NAME(SYSCALL_GET_TICKS, "get_ticks"), NAME(SYSCALL_RENAME, "rename"),
     NAME(SYSCALL_READDIR, "readdir"), NAME(SYSCALL_KLOG_READ, "klog_read"), NAME(SYSCALL_SUM, "sum"),
-    NAME(SYSCALL_EXIT, "exit"),
+    NAME(SYSCALL_EXIT, "exit"), NAME(SYSCALL_IRQ_COUNTS, "irq_counts"),
     // the others have no name here: slots a build left empty
 };
 #define EMPTY_SLOT SYSCALL_FREE
@@ -388,6 +389,16 @@ static void case_out(void)
     expect(!contains(line, "arg3"), "readdir at the end of the directory wrote no entry", line);
     leave(dir_call, -10);
     expect_line("readdir error", "pid 7 < readdir = -10 ENOENT");
+
+    // irq_counts: the result is the number of counters, the call wrote the whole counters that fit
+    fill(0x900, 'c', 64);
+    struct syscall_args irq_call = call(SYSCALL_IRQ_COUNTS, A(0x900), 64, 0);
+    leave(irq_call, 16);
+    expect(contains(line, "\"cccccccccccccccccccccccccccccccc\"..."),
+           "irq_counts with room for 16 counters: their 64 bytes, the first 32 and ...", line);
+    irq_call.arg[1] = 7;
+    leave(irq_call, 16);
+    expect(contains(line, "arg1=\"cccc\""), "irq_counts with 7 bytes: the one counter that fits", line);
 }
 
 static void case_bad(void)

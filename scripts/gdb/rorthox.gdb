@@ -16,6 +16,7 @@
 #   rx-log [n]                  the newest n lines of the kernel log ring (default 10)
 #   rx-syscalls [<number>|off]  print each syscall (or only <number>) as it is called; off stops it
 #   rx-kbd                      lock keys, the keyboard LED update in flight, who gets the keys
+#   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -308,11 +309,31 @@ class RxKbd(gdb.Command):
             print("keys go to: pid %d  %s" % (int(process["id"]), rx_text(process["filename"])))
 
 
+class RxIrqs(gdb.Command):
+    """Interrupts per PIC line since boot (what syscall 34 returns), then the spurious IRQ7 and
+    IRQ15 counts, which no line counts."""
+
+    def __init__(self):
+        super().__init__("rx-irqs", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        counts = gdb.parse_and_eval("irq_count")
+        # One counter per PIC line: the array's length is RORTHOX_IRQ_LINES
+        first, last = counts.type.range()
+        for irq in range(first, last + 1):
+            print("irq %2d: %d" % (irq, int(counts[irq]) & 0xFFFFFFFF))
+        print("spurious: irq 7: %d  irq 15: %d" % (
+            int(gdb.parse_and_eval("spurious_irq7")) & 0xFFFFFFFF,
+            int(gdb.parse_and_eval("spurious_irq15")) & 0xFFFFFFFF))
+
+
 RxTasks()
 RxCurrent()
 RxPagewalk()
 RxLog()
 RxSyscalls()
 RxKbd()
+RxIrqs()
 rx_setup()
 end

@@ -25,6 +25,9 @@
  *             stale ones
  *   unnamed   a number without a name prints the number only
  *   idle      no syscall running: "syscall: none", whatever the copy holds
+ *   irqs-none, irqs-some, irqs-full   the "irqs:" line: no counter when no interrupt came, the lines with
+ *             interrupts and their counts (spurious 7 and 15 apart), and with every counter at its
+ *             maximum one report line, any cut marked and the counters shown whole and in order
  *
  * Usage: panic-syscall   Prints a line per case, then "panic-syscall host check: <failed> of <n> cases failed".
  */
@@ -73,6 +76,9 @@ uint32_t klog_copy(uint32_t *cursor, char *buf, size_t len) { return 0; }
 
 int current_syscall = -1;
 struct syscall_snapshot current_syscall_args = {.nr = -1};
+/* The interrupt counters (kernel/idt/pic.c) for the report's irqs: line. */
+uint32_t irq_count[RORTHOX_IRQ_LINES];
+uint32_t spurious_irq7, spurious_irq15;
 
 #define LONG_NAME "a_syscall_with_a_very_long_name"
 #define NO_ARGS 2
@@ -108,11 +114,16 @@ static int starts(const char *text, const char *prefix)
     return *prefix == 0;
 }
 
-/* The report's "syscall:" line (without its newline), or "" when there isn't exactly one. */
-static const char *report_line(void)
+/* The report's line that starts with prefix (without its newline), or "" when there isn't exactly one. */
+static const char *report_line_of(const char *prefix)
 {
-    static char line[256];
+    static char line[sizeof(((struct panic_line *)0)->text)]; /* any report line fits whole */
     int found = 0;
+    size_t prefix_len = 0;
+    while (prefix[prefix_len])
+    {
+        prefix_len++;
+    }
     out_len = 0;
     out[0] = 0;
     panic_report(0);
@@ -123,7 +134,7 @@ static const char *report_line(void)
         {
             i++;
         }
-        if (i - start >= 9 && starts(out + start, "syscall: "))
+        if (i - start >= prefix_len && starts(out + start, prefix))
         {
             size_t n = i - start < sizeof(line) - 1 ? i - start : sizeof(line) - 1;
             for (size_t k = 0; k < n; k++)
@@ -135,6 +146,12 @@ static const char *report_line(void)
         }
     }
     return found == 1 ? line : "";
+}
+
+/* The report's "syscall:" line */
+static const char *report_line(void)
+{
+    return report_line_of("syscall: ");
 }
 
 static void expect(const char *line, const char *want)
@@ -159,6 +176,101 @@ static const char *run(int running, int nr, uint32_t a0, uint32_t a1, uint32_t a
         current_syscall_args.arg[i] = words[i];
     }
     return report_line();
+}
+
+/*
+ * The irqs: line, read as the items it holds: <irq>:<count> for a line of the two PICs,
+ * spurious<irq>:<count> for the spurious IRQ 7 and 15, and a lone "..." where the line ran out of room.
+ * Fills lines[irq] and spurious[irq] (0 = absent: the report shows lines with interrupts only) and
+ * the item order, and how many items came before the "..."; returns 0 when the line is missing or
+ * holds anything else.
+ */
+static uint32_t shown_lines[32], shown_spurious[32];
+static int shown_order[40], shown_items, shown_dots, shown_before_dots;
+
+static int parse_irqs(const char *line)
+{
+    shown_items = shown_dots = shown_before_dots = 0;
+    for (int i = 0; i < 32; i++)
+    {
+        shown_lines[i] = shown_spurious[i] = 0;
+    }
+    if (!starts(line, "irqs:"))
+    {
+        return 0;
+    }
+    line += 5;
+    while (*line)
+    {
+        if (*line++ != ' ')
+        {
+            return 0;
+        }
+        if (starts(line, "...") && (line[3] == 0 || line[3] == ' '))
+        {
+            shown_dots++;
+            shown_before_dots = shown_items;
+            line += 3;
+            continue;
+        }
+        const char *word_end = line;
+        while (*word_end && *word_end != ' ' && *word_end != ':')
+        {
+            word_end++;
+        }
+        if (*word_end != ':')
+        {
+            line = word_end; /* a word that is no counter (what the line says when there is none) */
+            continue;
+        }
+        int spurious = starts(line, "spurious");
+        line += spurious ? 8 : 0;
+        unsigned irq = 0;
+        int digits = 0;
+        while (*line >= '0' && *line <= '9')
+        {
+            irq = irq * 10 + (unsigned)(*line++ - '0');
+            digits++;
+        }
+        if (!digits || irq > 15 || *line++ != ':')
+        {
+            return 0;
+        }
+        uint64_t count = 0;
+        digits = 0;
+        while (*line >= '0' && *line <= '9')
+        {
+            count = count * 10 + (unsigned)(*line++ - '0');
+            digits++;
+        }
+        if (!digits || count > 0xffffffffu || shown_items >= 40)
+        {
+            return 0;
+        }
+        (spurious ? shown_spurious : shown_lines)[irq] = (uint32_t)count;
+        shown_order[shown_items++] = (spurious ? 16 : 0) + (int)irq;
+    }
+    return 1;
+}
+
+static void set_counters(uint32_t value, uint32_t spurious7, uint32_t spurious15)
+{
+    for (int i = 0; i < RORTHOX_IRQ_LINES; i++)
+    {
+        irq_count[i] = value;
+    }
+    spurious_irq7 = spurious7;
+    spurious_irq15 = spurious15;
+}
+
+static void expect_true(int ok, const char *what)
+{
+    checks++;
+    if (!ok)
+    {
+        failed++;
+        printf("  FAIL %s\n", what);
+    }
 }
 
 static void finish_case(const char *name)
@@ -220,6 +332,71 @@ int main(void)
     expect(run(-1, -1, 0, 0, 0, 0, 0, 0), "syscall: none");
     finish_case("idle");
     total++, bad += failed != 0;
+
+    /* irqs-none: no interrupt yet, the line is there and names no counter */
+    checks = failed = 0;
+    set_counters(0, 0, 0);
+    expect_true(parse_irqs(report_line_of("irqs:")) && shown_items == 0 && shown_dots == 0, "the irqs line is there and shows no counter");
+    finish_case("irqs-none");
+    total++, bad += failed != 0;
+
+    /* irqs-some: only the lines that had interrupts, each with its own count, the spurious ones apart */
+    checks = failed = 0;
+    set_counters(0, 0, 2);
+    irq_count[0] = 174;
+    irq_count[1] = 31;
+    irq_count[14] = 5;
+    int ok = parse_irqs(report_line_of("irqs:")) && shown_items == 4 && shown_dots == 0;
+    for (int i = 0; i < 16; i++)
+    {
+        ok &= shown_lines[i] == (i == 0 ? 174 : i == 1 ? 31
+                                            : i == 14  ? 5
+                                                       : 0);
+        ok &= shown_spurious[i] == (i == 15 ? 2 : 0);
+    }
+    expect_true(ok, "lines 0, 1 and 14 and spurious 15 are shown with their counts, nothing else");
+    set_counters(0, 0, 0);
+    irq_count[7] = 9;
+    spurious_irq7 = 3;
+    ok = parse_irqs(report_line_of("irqs:")) && shown_items == 2 && shown_lines[7] == 9 && shown_spurious[7] == 3;
+    expect_true(ok, "line 7 and spurious 7 are two items");
+    finish_case("irqs-some");
+    total++, bad += failed != 0;
+
+    /* irqs-full: every counter at its maximum stays within one report line: nothing is cut silently */
+    checks = failed = 0;
+    set_counters(0xffffffffu, 0xffffffffu, 0xffffffffu);
+    const char *line = report_line_of("irqs:");
+    size_t length = 0;
+    while (line[length])
+    {
+        length++;
+    }
+    ok = parse_irqs(line);
+    /* text[] holds the line, its '\n' and the closing 0 */
+    expect_true(ok && length <= sizeof(((struct panic_line *)0)->text) - 2, "the line stays within one report line");
+    /* 16 lines, then spurious 7 and 15: all of them whole, or the first ones and one "..." after them */
+    int all = RORTHOX_IRQ_LINES + 2;
+    expect_true(ok && (shown_dots == 0 ? shown_items == all : shown_dots == 1 && shown_items < all && shown_before_dots == shown_items),
+                "the missing counters are marked, not dropped silently");
+    int in_order = ok;
+    for (int i = 0; ok && i < shown_items; i++)
+    {
+        in_order &= shown_order[i] == (i < RORTHOX_IRQ_LINES ? i : i == RORTHOX_IRQ_LINES ? 16 + 7
+                                                                                          : 16 + 15);
+    }
+    expect_true(in_order, "the counters shown are the first ones, in order");
+    int whole = ok;
+    for (int i = 0; ok && i < RORTHOX_IRQ_LINES; i++)
+    {
+        whole &= shown_lines[i] == (i < shown_items ? 0xffffffffu : 0);
+    }
+    whole &= shown_spurious[7] == (shown_items > RORTHOX_IRQ_LINES ? 0xffffffffu : 0);
+    whole &= shown_spurious[15] == (shown_items > RORTHOX_IRQ_LINES + 1 ? 0xffffffffu : 0);
+    expect_true(whole, "a counter that is shown is shown whole");
+    finish_case("irqs-full");
+    total++, bad += failed != 0;
+    set_counters(0, 0, 0);
 
     printf("panic-syscall host check: %d of %d cases failed\n", bad, total);
     return bad != 0;
