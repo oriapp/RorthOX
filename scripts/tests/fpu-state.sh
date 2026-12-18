@@ -37,7 +37,8 @@
 #         must come back with the error still pending and its own SSE state, and end at its FWAIT.
 #         The debugger (lib/exceptions.py catch mf) must see #MF (vector 16) from ring 3 at that
 #         FWAIT and process_terminate on P's process; W must keep its state, never see an error
-#         pending (FNSTSW, then FWAIT) and have been switched away. "pendexit" and "pendfault" end
+#         pending (FNSTSW, then FWAIT) and have been switched away at a tick (P spins a few ticks
+#         after W starts: the shell waits for a key and takes no ticks). "pendexit" and "pendfault" end
 #         by exit / a page fault with the error pending: W as before, and the next program, which
 #         gets the same task block, starts clean and its FWAIT doesn't fault. The shell, which
 #         sleeps in syscall 33 and next gets the CPU on a key, doesn't check its own state: the

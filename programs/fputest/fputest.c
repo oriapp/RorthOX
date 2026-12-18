@@ -498,11 +498,23 @@ static void check_pending(struct tally *t)
     check(t, cw == cw_zero_divide, "x87 control word changed");
 }
 
-// "fputest.elf pending <how>" (P): starts "fputest.elf survivor <how>" (W) after a key, loads
-// A's state, leaves an x87 error pending and is switched away with it: "preempt" spins without a
-// syscall until the kernel has come back to it from an interrupt, 20 times; "sleep" sleeps 50 ms;
-// "syscall" makes 50 syscalls that return to it. Then the error must still be pending and the SSE
-// state A's, and the FWAIT after that must end the program (#MF).
+// share_ticks: right after W starts, P spins (no syscall) until the kernel has come back to it
+// from an interrupt, a few times, so W is switched away from at a tick while P is alive. The shell
+// waits for a key without running, so nothing else takes the CPU from W for a whole tick.
+static void share_ticks(void)
+{
+    for (int i = 0; i < 4; i++)
+    {
+        window(0xF0500050U);
+    }
+}
+
+// "fputest.elf pending <how>" (P): starts "fputest.elf survivor <how>" (W) after a key, shares
+// the CPU with it (share_ticks), loads A's state, leaves an x87 error pending and is switched
+// away with it: "preempt" spins without a syscall until the kernel has come back to it from an
+// interrupt, 20 times; "sleep" sleeps 50 ms; "syscall" makes 50 syscalls that return to it. Then
+// the error must still be pending and the SSE state A's, and the FWAIT after that must end the
+// program (#MF).
 static int pending(const char *how)
 {
     struct tally t;
@@ -513,6 +525,7 @@ static int pending(const char *how)
     rorthox_getkeyblock();
     rorthox_system_run(add(command, how));
     sleep(100);
+    share_ticks();
     load(&pattern_a, &e, 1);
     uint32_t before = rorthox_get_ticks();
     make_pending();
@@ -579,8 +592,8 @@ static int survivor(const char *how)
 }
 
 // "fputest.elf pendexit" / "fputest.elf pendfault": starts "fputest.elf survivor exit|fault" after
-// a key, leaves an x87 error pending, sleeps (W runs), then ends with exit / a page fault with the
-// error still pending.
+// a key, shares the CPU with it (share_ticks), leaves an x87 error pending, sleeps (W runs), then
+// ends with exit / a page fault with the error still pending.
 static int pending_end(int fault)
 {
     struct tally t;
@@ -589,6 +602,7 @@ static int pending_end(int fault)
     rorthox_getkeyblock();
     rorthox_system_run(fault ? "fputest.elf survivor fault" : "fputest.elf survivor exit");
     sleep(100);
+    share_ticks();
     make_pending();
     sleep(50);
     check_pending(&t);
