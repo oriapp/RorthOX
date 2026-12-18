@@ -117,10 +117,10 @@ valid, including values with the high bit set: this call does not return errors.
   `vsnprintf` with explicit capacities; the boot clock prints `System Time: HH:MM:SS` with leading zeros.
 - **Kernel log from programs:** syscall 28 copies whole lines of the kernel log ring to a program, from a cursor it
   keeps, and `dmesg.elf` prints the whole log with it.
-- **Keyboard:** PS/2 scancode set 1 with Shift symbols, Caps Lock and the keypad. Num Lock starts on, so the keypad
-  types digits right away as before, whatever state the BIOS or GRUB left the keyboard in. The driver keeps track of
-  it: with it off, the keypad digits and the decimal point type nothing, while keypad `+ - * /` and Enter still work. The arrows, Home, End, Insert, Delete, Page Up and Page Down arrive as their own key codes,
-  0x100-0x109 (`KEY_*` in `config.mk`), whatever the Num Lock state. Print Screen and Pause type nothing.
+- **Keyboard:** PS/2 scancode set 1 with Shift symbols, Caps Lock, Num Lock, Scroll Lock and the keypad. Num Lock
+  starts on, so the keypad types digits right away; with it off, the keypad keys act as arrows, Home, End and so on.
+  The arrows, Home, End, Insert, Delete, Page Up and Page Down arrive as their own key codes, 0x100-0x109 (`KEY_*` in
+  `config.mk`). The details are in [devices](devices.md#keyboard).
 - **Shell:** reads a line, splits it at spaces and runs the first word as a program (`blank.elf hello world`).
   Commands may have up to 32 words, including the program name; longer commands print the limit and run nothing.
   Command lists are freed after use; running out of memory while parsing runs nothing, not a partial command.
@@ -137,10 +137,8 @@ valid, including values with the high bit set: this call does not return errors.
   it and push older lines out; never the other words of its command, file data or the contents of user buffers.
 - **Command length.** A command with more than 32 words (program name included) is refused. The shell prints the
   maximum and returns to the prompt. Other command errors still produce no diagnostic.
-- **Keyboard.** The per-process key queue holds 1024 unread keys; more are dropped. The keyboard LEDs aren't set,
-  so the Num Lock light can disagree with the state the driver keeps. With Num Lock off the keypad keys don't act as
-  arrows, Home and so on (they type nothing), and Shift doesn't flip the keypad between digits and those keys.
-  The driver drops the two bytes after each E1 (Pause), so a cut-off Pause sequence swallows up to two real key bytes.
+- **Keyboard.** See [devices](devices.md#known-limitations): no LEDs, a 1024-key queue, Pause swallows two bytes.
+  Shift doesn't flip the keypad between digits and the navigation keys.
 - **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.
   With echo on it also stops at 1023 characters; without echo only the buffer size limits it. There's no history,
   no overwrite mode and no scrolling inside a line: the whole line has to stay on the visible page. The screen is

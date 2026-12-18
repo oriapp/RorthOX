@@ -9,12 +9,15 @@
 #include "string/string.h"
 
 #define CLASSIC_KEYBOARD_CAPSLOCK   0x3A
+#define CLASSIC_KEYBOARD_CAPSLOCK_R 0xBA
 #define CLASSIC_KEYBOARD_LSHIFT     0x2A
 #define CLASSIC_KEYBOARD_LSHIFT_R   0xAA
 #define CLASSIC_KEYBOARD_RSHIFT     0x36
 #define CLASSIC_KEYBOARD_RSHIFT_R   0xB6
 #define CLASSIC_KEYBOARD_NUMLOCK    0x45
 #define CLASSIC_KEYBOARD_NUMLOCK_R  0xC5
+#define CLASSIC_KEYBOARD_SCROLLLOCK 0x46
+#define CLASSIC_KEYBOARD_SCROLLLOCK_R 0xC6
 #define CLASSIC_KEYBOARD_EXTENDED   0xE0
 #define CLASSIC_KEYBOARD_PAUSE      0xE1
 
@@ -23,8 +26,9 @@
 #define CLASSIC_KEYBOARD_PAUSE_PAYLOAD 2
 
 // The keypad sends the same make codes whatever the Num Lock state (47-53, no prefix); the driver
-// keeps Num Lock itself. With Num Lock off the digits and the decimal point give nothing, while
-// - and + (4A, 4E), * (37), / and Enter (E0 35, E0 1C) always work. Shift doesn't change this.
+// keeps Num Lock itself. With Num Lock off the digits and the decimal point give the navigation
+// keys of numlock_off_scancodes instead, while - and + (4A, 4E), * (37), / and Enter (E0 35, E0 1C)
+// always work. Shift doesn't change this.
 static const kybd_scancode regular_scancodes[] = {
   {0x01, 0x1B},
   /* Numerical keys */
@@ -82,6 +86,10 @@ static int pause_bytes_left;
 // Num Lock is on at boot, whatever the firmware left behind. The LED isn't updated (no 0xED command).
 static int numlock;
 static int numlock_down;
+// Caps Lock's state lives in classic_keyboard; Scroll Lock only has a state.
+static int capslock_down;
+static int scrolllock;
+static int scrolllock_down;
 
 // Keys that only exist with the E0 prefix. The keypad keys with the same second byte are separate keys.
 typedef struct {
@@ -93,6 +101,15 @@ static const kybd_extended_scancode extended_scancodes[] = {
   {0x48, RORTHOX_KEY_UP}, {0x50, RORTHOX_KEY_DOWN}, {0x4B, RORTHOX_KEY_LEFT}, {0x4D, RORTHOX_KEY_RIGHT},
   {0x47, RORTHOX_KEY_HOME}, {0x4F, RORTHOX_KEY_END}, {0x52, RORTHOX_KEY_INSERT}, {0x53, RORTHOX_KEY_DELETE},
   {0x49, RORTHOX_KEY_PAGE_UP}, {0x51, RORTHOX_KEY_PAGE_DOWN},
+  {0x00, 0}
+};
+
+// The keypad digits and the decimal point with Num Lock off (no prefix). Keypad 5 (4C) gives nothing.
+static const kybd_extended_scancode numlock_off_scancodes[] = {
+  {0x47, RORTHOX_KEY_HOME}, {0x48, RORTHOX_KEY_UP}, {0x49, RORTHOX_KEY_PAGE_UP},
+  {0x4B, RORTHOX_KEY_LEFT}, {0x4D, RORTHOX_KEY_RIGHT},
+  {0x4F, RORTHOX_KEY_END}, {0x50, RORTHOX_KEY_DOWN}, {0x51, RORTHOX_KEY_PAGE_DOWN},
+  {0x52, RORTHOX_KEY_INSERT}, {0x53, RORTHOX_KEY_DELETE},
   {0x00, 0}
 };
 
@@ -116,6 +133,9 @@ int classic_keyboard_init(void)
     pause_bytes_left = 0;
     numlock = 1;
     numlock_down = 0;
+    capslock_down = 0;
+    scrolllock = 0;
+    scrolllock_down = 0;
 
     outb(PS2_PORT, PS2_COMMAND_ENABLE_FIRST_PORT); // enable port 64
     // command 0xAE
@@ -143,6 +163,19 @@ static uint8_t classic_keyboard_scancode_to_char(uint8_t scancode)
     return 0;
 }
 
+// The key for a make code in a table of uint16_t keys, 0 when the table doesn't have it
+static uint16_t classic_keyboard_find_key(const kybd_extended_scancode *table, uint8_t scancode)
+{
+    for (int i = 0; table[i].scancode != 0; i++)
+    {
+        if (table[i].scancode == scancode)
+        {
+            return table[i].key;
+        }
+    }
+    return 0;
+}
+
 // Keypad 7 8 9 4 5 6 1 2 3 0 . (without the prefix): these follow Num Lock
 static int classic_keyboard_is_keypad_digit(uint8_t scancode)
 {
@@ -158,13 +191,10 @@ static void classic_keyboard_handle_extended(uint8_t scancode)
         return;
     }
 
-    for (int i = 0; extended_scancodes[i].scancode != 0; i++)
+    uint16_t key = classic_keyboard_find_key(extended_scancodes, scancode);
+    if (key != 0)
     {
-        if (extended_scancodes[i].scancode == scancode)
-        {
-            keyboard_push(extended_scancodes[i].key);
-            return;
-        }
+        keyboard_push(key);
     }
 }
 
@@ -211,7 +241,24 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         numlock_down = 0;
         break;
     case CLASSIC_KEYBOARD_CAPSLOCK:
-        keyboard_toggle_capslock();
+        if (!capslock_down)
+        {
+            keyboard_toggle_capslock();
+        }
+        capslock_down = 1;
+        break;
+    case CLASSIC_KEYBOARD_CAPSLOCK_R:
+        capslock_down = 0;
+        break;
+    case CLASSIC_KEYBOARD_SCROLLLOCK:
+        if (!scrolllock_down)
+        {
+            scrolllock = !scrolllock;
+        }
+        scrolllock_down = 1;
+        break;
+    case CLASSIC_KEYBOARD_SCROLLLOCK_R:
+        scrolllock_down = 0;
         break;
     case CLASSIC_KEYBOARD_LSHIFT:
         modifier_keys.lshift = 1;
@@ -229,9 +276,19 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         break;
     }
 
-    // With Num Lock off the keypad digits and the decimal point give nothing
-    int suppressed = !numlock && classic_keyboard_is_keypad_digit(scancode);
-    if (!(scancode & CLASSIC_KEYBOARD_KEY_RELEASED) && !suppressed)
+    // With Num Lock off the keypad digits and the decimal point are navigation keys (breaks are
+    // above 0x80, outside the keypad range)
+    if (!numlock && classic_keyboard_is_keypad_digit(scancode))
+    {
+        uint16_t key = classic_keyboard_find_key(numlock_off_scancodes, scancode);
+        if (key != 0)
+        {
+            keyboard_push(key);
+        }
+        return;
+    }
+
+    if (!(scancode & CLASSIC_KEYBOARD_KEY_RELEASED))
     {
         uint8_t c = classic_keyboard_scancode_to_char(scancode);
         if (c != 0) // valid scancode

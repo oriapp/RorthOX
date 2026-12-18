@@ -1,4 +1,4 @@
-"""Send an acknowledged key event or an atomic three-event keyboard burst."""
+"""Send an acknowledged key event, an atomic three-event keyboard burst or a held key."""
 import json
 import socket
 import sys
@@ -8,8 +8,11 @@ if action == "down":
     keys = [(key, True)]
 elif action == "burst" and len(sys.argv) == 5:
     keys = [(sys.argv[4], False), (key, True), (key, False)]
+elif action == "hold" and len(sys.argv) == 5:
+    # A held key repeats its make code (typematic) until it is released: COUNT makes, one break.
+    keys = [(key, True)] * int(sys.argv[4]) + [(key, False)]
 else:
-    raise SystemExit("usage: keyboard-qmp.py SOCKET down KEY | SOCKET burst KEY PREVIOUS")
+    raise SystemExit("usage: keyboard-qmp.py SOCKET down KEY | SOCKET burst KEY PREVIOUS | SOCKET hold KEY COUNT")
 
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     sock.settimeout(10)

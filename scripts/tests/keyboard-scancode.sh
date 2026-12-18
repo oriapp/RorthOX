@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Check the real keyboard IRQ handler against an independent set-1 map under ASan.
 # All 256 byte values run with Num Lock off/on, caps off/on and neither/left/right/both shifts held.
+# Caps Lock toggles once over typematic makes and Scroll Lock gives no key. With Num Lock off the
+# keypad gives the navigation keys (11 makes, 5 gives nothing).
 # Whole sequences only a real keyboard sends (fake shifts, Shift/Alt Print Screen, Ctrl+Pause, a
 # cut-off Pause) give exactly their keys, and init writes nothing but the port enable command.
 # Env: HOST_CC=cc. No QEMU boot in this host bounds/mapping check.
@@ -18,6 +20,10 @@ check "complete byte/modifier sweep ran" "$h" \
 check "modifier transitions ran" "$h" "interrupt: modifier transitions checked" line
 check "Num Lock press cycles ran" "$h" "interrupt: Num Lock press cycles checked" line
 check "Pause ran" "$h" "interrupt: Pause checked" line
+check "Caps/Scroll Lock repeat ran" "$h" \
+    "interrupt: Caps Lock and Scroll Lock toggle once over typematic makes" line
+check "keypad navigation ran" "$h" \
+    "interrupt: keypad keys give the navigation keys with Num Lock off, digits with it on" line
 check "extended byte/modifier sweep ran" "$h" \
     "interrupt: E0 plus all 256 values in every Num Lock/Caps/Shift state checked" line
 check "navigation keys ran" "$h" \

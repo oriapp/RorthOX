@@ -23,7 +23,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Disk and FAT16:** ATA PIO reads and writes, long names, subdirectories, and creating, writing, removing and renaming files and directories in a fixed, flushed order ([filesystem](docs/filesystem.md)).
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 12 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
 - **Syscalls:** 32 calls (28 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
-- **Console and keyboard:** VGA text, a kernel `printf`, a PS/2 keyboard and a shell with line editing ([processes](docs/processes.md#what-works)).
+- **Console and keyboard:** VGA text, a kernel `printf`, a PS/2 keyboard with lock keys and a keypad that works with Num Lock on or off, and a shell with line editing ([processes](docs/processes.md#what-works), [devices](docs/devices.md#keyboard)).
 - **Program lookup:** bare names are searched in the directories of `PROGRAM_SEARCH_PATHS` ([processes](docs/processes.md#program-lookup)).
 
 ## Documentation
@@ -33,6 +33,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 | [docs/boot.md](docs/boot.md) | boot flow, disk image, booting through GRUB |
 | [docs/memory.md](docs/memory.md) | memory map, heap, paging, process memory limits |
 | [docs/processes.md](docs/processes.md) | subsystems, syscalls and pledge, sleeping, program lookup, keyboard, console |
+| [docs/devices.md](docs/devices.md) | what the keyboard driver gives programs: lock keys, the keypad, key codes |
 | [docs/filesystem.md](docs/filesystem.md) | file syscalls, directory listing, the write order and its limits |
 | [docs/testing.md](docs/testing.md) | the test protocol, the tests, the nightly run, the CI image |
 | [docs/build.md](docs/build.md) | build sources, warnings, Kconfig, the syscall table, initcalls, programs |
@@ -195,6 +196,7 @@ The rest of the limits are with the subsystem they belong to:
 - [Boot and GRUB](docs/boot.md#known-limitations)
 - [Memory and protection](docs/memory.md#known-limitations)
 - [Programs, syscalls, keyboard, console, sleeping and the FPU](docs/processes.md#known-limitations), and [program lookup](docs/processes.md#program-lookup)
+- [Devices](docs/devices.md#known-limitations)
 - [Filesystem and disk writes](docs/filesystem.md#known-limitations)
 
 ## Roadmap
