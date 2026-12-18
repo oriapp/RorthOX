@@ -36,6 +36,8 @@ on:
       - 'scripts/tests/kconfig.sh'
       - 'scripts/tests/kernel-bss.sh'
       - 'scripts/tests/print-oom.sh'
+      - 'scripts/tests/syscall-fuzz.sh'
+      - 'programs/sysfuzz/**'
 
 permissions: {}
 concurrency:
@@ -300,7 +302,7 @@ jobs:
   fuzz:
     needs: [image-prep, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
@@ -345,6 +347,20 @@ jobs:
           ./ci/run.sh python3 -B scripts/ci-artifact.py extract build/ci/production.tar.gz "$MANIFEST_SHA256"
           ./ci/run.sh ./scripts/fuzz.sh run "$TARGET" 600 2>&1 | tee "build/ci/fuzz-$TARGET.log"
           exit "${PIPESTATUS[0]}"
+      # The guest syscall fuzzer (programs/sysfuzz) for 200,000 calls from a new seed each night (about 10 minutes, so a
+      # hang fails the check at 2400 s with the seed in the log, before the job is cancelled). The seed is in the
+      # log (`# seed <n>`): the same seed and call count make the same calls, `sysfuzz.elf <seed> <calls> v` also logs them.
+      - name: Fuzz the syscalls in the guest
+        if: ${{ !cancelled() && matrix.target == 'path' }}
+        env:
+          RORTHOX_ACCEL: tcg
+          RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
+        run: |
+          mkdir -p build/ci
+          seed=$(( (RANDOM << 15 | RANDOM) + 1 ))
+          echo "syscall-fuzz seed $seed"
+          ./ci/run.sh env SYSFUZZ_SEED="$seed" SYSFUZZ_CALLS=200000 RUN_TIMEOUT=2400 ./scripts/tests/syscall-fuzz.sh 2>&1 | tee build/ci/syscall-fuzz.log
+          exit "${PIPESTATUS[0]}"
       # actions/upload-artifact v6
       - name: Upload findings
         if: always()
@@ -354,6 +370,8 @@ jobs:
           path: |
             build/fuzz/artifacts/${{ matrix.target }}/
             build/ci/fuzz-${{ matrix.target }}.log
+            build/ci/syscall-fuzz.log
+            build/tests/syscall-fuzz/debugcon.log
           if-no-files-found: warn
 
   aggregate:
