@@ -5,10 +5,11 @@
 # Master: only IRQ0-2 open, nothing in service.
 # Slave: all masked, nothing in service.
 #
-# "info pic" is read with the guest stopped at the shell's key request (the guest-state rendezvous,
-# scripts/tests/lib/guest-state.sh), once after boot and once after blank.elf ended: a syscall made
-# from ring 3 with interrupts off, so no interrupt handler is halfway through and every EOI the
-# kernel sends is out. Read while the guest runs, a timer tick the CPU has taken but not
+# "info pic" is read with the guest stopped while the shell waits for a key in syscall 33 (the
+# guest-state rendezvous, scripts/tests/lib/guest-state.sh, its quiescent stop), once after boot and
+# once after blank.elf ended: the kernel is about to halt in IRQ_ON_AND_PAUSE (or switches tasks) with
+# interrupts off, so every interrupt handler before it has returned or sent its EOI, and no handler
+# is halfway through. Read while the guest runs, a timer tick the CPU has taken but not
 # acknowledged yet shows as isr=01 (with KVM the CPU runs on while the monitor reads).
 #
 # Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=30 (for blank.elf)
@@ -71,11 +72,11 @@ done
 B="$OUT/fields-boot.txt"
 S="$OUT/fields-blank.txt"
 check "kernel symbols for the rendezvous found"      "$OUT/symbols.txt" "found" line
-check "boot: PIC read at the shell's key request"   "$OUT/state-boot.txt" "PASS boot_rendezvous" line
+check "boot: PIC read while the shell waits for a key" "$OUT/state-boot.txt" "PASS boot_rendezvous" line
 check "boot: master PIC has nothing in service"     "$B" "pic0 isr=00" line
 check "boot: slave PIC has nothing in service"      "$B" "pic1 isr=00" line
 check_that "blank.elf ran (the kernel reached user mode) and exited with status 0" test "$blank" = 0
-check "PIC read at the shell's key request"         "$OUT/state-blank.txt" "PASS blank_rendezvous" line
+check "PIC read while the shell waits for a key"     "$OUT/state-blank.txt" "PASS blank_rendezvous" line
 check "blank.elf had ended: the shell alone"         "$OUT/state-blank.txt" "PASS blank_task_count" line
 printf -v master_base '%x' "$PIC_MASTER_VECTOR_BASE"
 printf -v slave_base '%x' "$PIC_SLAVE_VECTOR_BASE"

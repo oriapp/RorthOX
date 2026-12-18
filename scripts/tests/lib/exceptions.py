@@ -28,12 +28,13 @@ nmi <socket> <map> <results>
     The kernel is halted after a panic. Inject an NMI: it must enter the NMI stub, reach
     interrupt_handler with vector 2 once and go straight back to PAUSE, with no other exception
     (it would reach interrupt_handler with its own vector) and no PANIC.
-kpf <socket> <map> <results>
-    The shell is idle in its getkey syscall. Break at isr80h_handler, clear the present bit of the
+kpf <socket> <map> <results> <monitor pipe>
+    The shell is idle, waiting for a key in syscall 33. A key readline ignores (rsp.stop_at_key_wait)
+    makes it ask again: break at that isr80h_handler, clear the present bit of the
     PTE for KPF_ADDRESS in the shell's directory and put "mov [KPF_ADDRESS], eax" at
     isr80h_handler: #PF stub from ring 0 with error 2 (write, not present) and CR2, interrupt_handler gets vector 14,
     the CPU's error code and cr2, then PANIC("Kernel exception"), PAUSE, CR3 untouched.
-kpfsys <socket> <map> <results>
+kpfsys <socket> <map> <results> <monitor pipe>
     kpf, but the fault is put at syscall_dispatch: the dispatcher has recorded the syscall (the panic
     report names it and its argument words).
 reentry <socket> <map> <results>
@@ -44,7 +45,8 @@ reentry <socket> <map> <results>
 import struct
 import sys
 
-from rsp import EFLAGS_IF, Results, Rsp, RspError, read_config, read_elf_symbols, read_map
+from rsp import (EFLAGS_IF, Results, Rsp, RspError, read_config, read_elf_symbols, read_map, stop_at_key_wait,
+                 syscall_command)
 
 ERROR_VECTORS = {8, 10, 11, 12, 13, 14, 17, 21, 29, 30}
 CONFIG = None
@@ -600,18 +602,18 @@ KPF_ERROR = 2              # a write to a page that is not present, from ring 0
 KPF_ADDRESS = 0x07FFF000   # identity-mapped in every directory, above the kernel heap, never touched
 
 
-def kpf_mode(sock, map_path, result_path, site="isr80h_handler"):
+def kpf_mode(sock, map_path, result_path, pipe, site="isr80h_handler"):
     setup(map_path, result_path)
     kernel_cs = CONFIG["KERNEL_CODE_SELECTOR"]
     handler = SYMBOLS[site]
     panic = SYMBOLS["PANIC"]
     pause = SYMBOLS["PAUSE"]
+    # The syscall number: isr80h_handler's command, or syscall_dispatch(args)'s args->nr.
+    number = syscall_command if site == "isr80h_handler" else lambda r: r.read32(syscall_command(r))
     try:
         r = connect(sock)
-        r.add_breakpoint(handler)
-        if r.cont(20) != handler:
-            raise RspError("no syscall reached %s" % site)
-        r.remove_breakpoint(handler)
+        if stop_at_key_wait(r, handler, pipe, 20, number) != handler:
+            raise RspError("no syscall 33 of the shell reached %s" % site)
         cr3 = r.control_registers()["cr3"]
         pde = r.read32(cr3 + (KPF_ADDRESS >> 22) * 4)
         pte_at = (pde & ~0xFFF) + ((KPF_ADDRESS >> 12) & 0x3FF) * 4
@@ -679,4 +681,5 @@ def reentry_mode(sock, map_path, result_path):
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
     {"catch": catch_mode, "list": list_mode, "layout": layout_mode, "early": early_mode, "nmi": nmi_mode, "kpf": kpf_mode,
-     "kpfsys": lambda sock, map_path, result_path: kpf_mode(sock, map_path, result_path, "syscall_dispatch"), "reentry": reentry_mode}[mode](*args)
+     "kpfsys": lambda sock, map_path, result_path, pipe: kpf_mode(sock, map_path, result_path, pipe, "syscall_dispatch"),
+     "reentry": reentry_mode}[mode](*args)

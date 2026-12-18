@@ -8,7 +8,8 @@
 #   grub  the real GRUB ISO with the disk's boot sector replaced by "jmp $" (as in grub-boot.sh):
 #         multiboot_entry runs with the Multiboot magic in EAX, _start does not
 # At enable_paging (paging still off) the kernel directory paging_new_4gb built must already
-# have PTE 0 = 0 under a present PDE 0. At the idle shell's getkey syscall the mapping is checked
+# have PTE 0 = 0 under a present PDE 0. At the idle shell's key wait (a key readline ignores makes
+# it call syscall 33 again; the debugger stops there) the mapping is checked
 # as it is (the test changes no page-table entry): PTE 0 is 0 in the shell's directory and in the
 # kernel directory, the other pages of the first 4 MiB are identity, present, writable and
 # supervisor-only (the user stack aside), and QEMU's own page walk can't read address 0. Then
@@ -89,7 +90,8 @@ run_case() {
     if debugger "$D/boot.log" boot "$SOCK" build/kernel.map "$D/boot.txt" "$D/directory.txt" "$c" "$BOOT_TIMEOUT"; then
         boot_status=0
         if wait_shell "$BOOT_TIMEOUT"; then
-            if debugger "$D/access.log" access "$SOCK" build/kernel.map "$D/directory.txt" "$D/access.txt" "$c"; then
+            if debugger "$D/access.log" access "$SOCK" build/kernel.map "$D/directory.txt" "$D/access.txt" "$c" \
+                "$Q_MONITOR"; then
                 access_status=0
                 wait_log '\[PANIC\]: Kernel exception' "$STEP_TIMEOUT" && wait_screen "Kernel exception" "$STEP_TIMEOUT" || true
             else

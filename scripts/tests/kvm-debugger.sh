@@ -31,19 +31,22 @@ trap 'echo "FAIL kvm-debugger: command failed at line $LINENO" >&2' ERR
 rm -rf "$OUT"
 mkdir -p "$OUT"
 command -v python3 > /dev/null || { echo "FAIL kvm-debugger: python3 not found" >&2; exit 1; }
+[ -f programs/libtest/build/libtest.elf ] || { echo "FAIL kvm-debugger: run 'make all' first" >&2; exit 1; }
 # The kernel's instructions, for the step checks: the same link as bin/kernel.bin, as an ELF file.
 i686-elf-ld -L build/config -T kernel/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
 i686-elf-objdump -D -j .text -j .asm "$OUT/kernel.elf" > "$OUT/kernel.dis"
 cp bin/os.bin "$OUT/os.bin"
+# The shell waits for keys without a syscall: the stops in ring 3 come from a program that polls.
+mcopy -i "$OUT/os.bin" programs/libtest/build/libtest.elf ::
 GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
 SOCK="$GDB_DIR/gdb"
 
 echo "kvm-debugger: sync, breakpoints and steps on the real gdbstub"
 QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
 status="not run"
-if wait_shell "$BOOT_TIMEOUT"; then
+if wait_shell "$BOOT_TIMEOUT" && start_program "libtest.elf poll" && wait_ready libtest 1 "$BOOT_TIMEOUT"; then
     if timeout 300 python3 -B scripts/tests/lib/kvm_debugger.py "$SOCK" build/kernel.map "$OUT/kernel.dis" \
-        programs/shell/build/shell.elf "$OUT/debugcon.log" "$OUT/results.txt" "$RORTHOX_ACCEL" \
+        programs/libtest/build/libtest.elf "$OUT/debugcon.log" "$OUT/results.txt" "$RORTHOX_ACCEL" \
         > "$OUT/steps.txt" 2>&1; then
         status=0
     else

@@ -25,3 +25,25 @@ wait_halted() {
     } > "$1" || true
     echo "  registers: ${regs:-none}"
 }
+
+# idle <name>: stop the VM and look at the CPU; if it is halted keep the sample in $OUT/<name>.txt,
+# else let it run on (the stop landed in a handler) and look again, up to SAMPLE_TRIES (20) times.
+# Leaves the VM running. Needs $OUT, the test's output directory.
+idle() {
+    local try
+    for ((try = 1; try <= ${SAMPLE_TRIES:-20}; try++)); do
+        qemu_cmd "stop"
+        wait_halted "$OUT/$1.txt" 1 > /dev/null
+        qemu_cmd "cont"
+        grep -qx halted "$OUT/$1.txt" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
+# in_idle <name>: the sample is halted right after the idle loop's hlt (the next instruction after
+# it), with interrupts on. Needs $PAUSE_RESUME: IRQ_ON_AND_PAUSE + 2, 8 hex digits.
+in_idle() {
+    grep -qx halted "$OUT/$1.txt" && ! grep -qx 'interrupts off' "$OUT/$1.txt" &&
+        grep -qx "eip=$PAUSE_RESUME" "$OUT/$1.txt"
+}

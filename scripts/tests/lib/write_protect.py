@@ -4,10 +4,11 @@ boot <socket> <map> <results> disk|grub <boot timeout>
     QEMU waits at reset. Follow the boot to kernel_main and record which entry ran: disk = the boot
     sector's jump to _start and never multiboot_entry; grub = multiboot_entry with the Multiboot
     magic in EAX, then kernel_main without passing _start.
-wp <socket> <map> <shell elf> <results> <tag>
-    The shell is idle in its getkey syscall. Stop at isr80h_handler (ring 0, the shell's directory
-    still loaded, before kernel_page()), record CR0 and CR4, find the shell's first read-only
-    PT_LOAD page, check its PDE/PTE, and put "mov [dest], eax" (A3 imm32) at isr80h_handler, so
+wp <socket> <map> <shell elf> <results> <tag> <monitor pipe>
+    The shell is idle, waiting for a key in syscall 33. A key readline ignores (rsp.stop_at_key_wait,
+    typed through the monitor pipe) makes it ask again: stop at that isr80h_handler (ring 0, the
+    shell's directory still loaded, before kernel_page()), record CR0 and CR4, find the shell's
+    first read-only PT_LOAD page, check its PDE/PTE, and put "mov [dest], eax" (A3 imm32) at isr80h_handler, so
     the CPU itself stores to that page from ring 0. With CR0.WP set this must be a #PF: error 0x3
     (present, write, supervisor), eip = isr80h_handler, cs = the kernel's, CR2 = dest, then
     PANIC("Kernel exception") and PAUSE with the bytes unchanged. A breakpoint right after the
@@ -20,7 +21,7 @@ import re
 import struct
 import sys
 
-from rsp import Results, Rsp, RspError, read_config, read_map
+from rsp import Results, Rsp, RspError, read_config, read_map, stop_at_key_wait
 
 CR0_PG = 0x80000000
 CR0_WP = 0x00010000
@@ -112,7 +113,7 @@ def boot_mode(sock, map_path, result_path, path, boot_timeout):
         bail()
 
 
-def wp_mode(sock, map_path, shell_path, result_path, tag):
+def wp_mode(sock, map_path, shell_path, result_path, tag, pipe):
     global RES, CONNECTION
     RES = Results(result_path)
     symbols, _ = read_map(map_path)
@@ -124,10 +125,8 @@ def wp_mode(sock, map_path, shell_path, result_path, tag):
     dest, file_bytes = read_only_segment(shell_path)
     try:
         r = CONNECTION = Rsp(sock)
-        r.add_breakpoint(handler)
-        if run_to(r, 20) != handler:
-            raise RspError("no syscall reached isr80h_handler")
-        r.remove_breakpoint(handler)
+        if stop_at_key_wait(r, handler, pipe, 20) != handler:
+            raise RspError("no syscall 33 of the shell reached isr80h_handler")
         cr = r.control_registers()
         cr0, cr3, cr4 = cr["cr0"], cr["cr3"], cr["cr4"]
         print("  %s: cr0 %#010x cr3 %#010x cr4 %#010x" % (tag, cr0, cr3, cr4), flush=True)

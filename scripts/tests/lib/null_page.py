@@ -6,10 +6,11 @@ boot <socket> <map> <results> <directory file> disk|grub <boot timeout>
     then to enable_paging: paging is still off and CR3 holds the kernel directory that
     paging_new_4gb built, so page zero must already be absent there (PDE 0 present, PTE 0 = 0).
     The directory's address goes to <directory file>.
-access <socket> <map> <directory file> <results> <tag>
-    The shell is idle in its getkey syscall. Stop at isr80h_handler (ring 0, the shell's directory
-    still loaded) and check the production mapping as the CPU walks it: PTE 0 is 0 under a
-    present PDE 0 in the shell's directory and in the kernel directory, the other pages of the
+access <socket> <map> <directory file> <results> <tag> <monitor pipe>
+    The shell is idle, waiting for a key in syscall 33. A key readline ignores (rsp.stop_at_key_wait,
+    typed through the monitor pipe) makes it ask again: stop at that isr80h_handler (ring 0, the
+    shell's directory still loaded) and check the production mapping as the CPU walks it: PTE 0
+    is 0 under a present PDE 0 in the shell's directory and in the kernel directory, the other pages of the
     first 4 MiB are identity, present, writable and supervisor-only (the user stack's pages
     aside), QEMU's own walk can't read address 0 and can read 0x1000. Then the CPU itself loads
     from and stores to address 0 in ring 0, four times:
@@ -36,7 +37,7 @@ import re
 import struct
 import sys
 
-from rsp import Results, Rsp, RspError, read_config, read_map
+from rsp import Results, Rsp, RspError, read_config, read_map, stop_at_key_wait
 
 CR0_PG = 0x80000000
 P, W, U = 1, 2, 4
@@ -239,7 +240,7 @@ class Access:
         return None
 
 
-def access_mode(sock, map_path, directory_path, result_path, tag):
+def access_mode(sock, map_path, directory_path, result_path, tag, pipe):
     global RES, CONNECTION
     RES = Results(result_path)
     symbols, _ = read_map(map_path)
@@ -252,10 +253,8 @@ def access_mode(sock, map_path, directory_path, result_path, tag):
     handler = symbols["isr80h_handler"]
     try:
         r = CONNECTION = Rsp(sock)
-        r.add_breakpoint(handler)
-        if run_to(r, 20) != handler:
-            raise RspError("no syscall reached isr80h_handler")
-        r.remove_breakpoint(handler)
+        if stop_at_key_wait(r, handler, pipe, 20) != handler:
+            raise RspError("no syscall 33 of the shell reached isr80h_handler")
         cr3 = r.control_registers()["cr3"]
         task = r.read32(symbols["current_task"])
         directory = r.read32(r.read32(task + 4)) if task else 0       # task->page_directory->directory_entry

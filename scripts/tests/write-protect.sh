@@ -7,7 +7,8 @@
 #   disk  the default boot: the boot sector jumps to _start (multiboot_entry never runs)
 #   grub  the real GRUB ISO with the disk's boot sector replaced by "jmp $" (as in grub-boot.sh):
 #         multiboot_entry runs with the Multiboot magic in EAX, _start does not
-# At the idle shell's getkey syscall (ring 0, the shell's directory still loaded) CR0 must have
+# At the idle shell's key wait (a key readline ignores makes it call syscall 33 again; the debugger
+# stops there, ring 0, the shell's directory still loaded) CR0 must have
 # PG and WP set and CR4 PGE, SMEP and SMAP clear. Then the debugger puts "mov [dest], eax" at
 # isr80h_handler, with dest in the shell's read-only ELF code page (PTE present and user, R/W
 # clear). The CPU's own store must give #PF with error 0x3, eip = isr80h_handler, CR2 = dest,
@@ -85,7 +86,7 @@ run_case() {
     if debugger "$D/boot.log" boot "$SOCK" build/kernel.map "$D/boot.txt" "$c" "$BOOT_TIMEOUT"; then
         boot_status=0
         if wait_shell "$BOOT_TIMEOUT"; then
-            if debugger "$D/wp.log" wp "$SOCK" build/kernel.map "$SHELL_ELF" "$D/wp.txt" "$c"; then
+            if debugger "$D/wp.log" wp "$SOCK" build/kernel.map "$SHELL_ELF" "$D/wp.txt" "$c" "$Q_MONITOR"; then
                 wp_status=0
                 wait_log '\[PANIC\]: Kernel exception' "$STEP_TIMEOUT" && wait_screen "Kernel exception" "$STEP_TIMEOUT" || true
             else

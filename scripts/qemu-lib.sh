@@ -6,6 +6,8 @@
 #   wait_screen <text> <seconds>  poll the VGA text screen until <text> shows up (returns 1 on timeout)
 #   type_line <text>              type <text> and Enter on the PS/2 keyboard
 #   qemu_cmd <monitor command>    send any QEMU monitor command
+#   $Q_MONITOR                    the monitor's named pipe, for a helper (a debugger script) that must send a
+#                                 command itself, e.g. a key right after it lets the guest run
 #   screen_snapshot               refresh <outdir>/screen.txt from guest memory
 #   qemu_stop                     save screen.txt and screen.ppm, quit QEMU (a failed check, and return 1, if QEMU failed or timed out)
 #   check <description> <file> <text> [present|absent|line]
@@ -148,6 +150,7 @@ qemu_start() {
     # QEMU reads monitor commands from a named pipe, so this script can send them one at a time.
     Q_TMP="$(mktemp -d)"
     mkfifo "$Q_TMP/monitor"
+    Q_MONITOR="$Q_TMP/monitor"
     # Open the pipe both ways first: QEMU's "<" then opens at once instead of waiting for a writer,
     # so a TERM before Q_PID is set can't leave that shell blocked forever (QEMU then ends at
     # QEMU_TIMEOUT). QEMU doesn't get this descriptor.

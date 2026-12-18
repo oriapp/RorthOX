@@ -3,8 +3,8 @@
  * (programs/stdlib/src/rorthox.c), built with the host C compiler. The script builds rorthox.c
  * and string.c on their own and puts "user_" in front of every symbol (objcopy
  * --prefix-symbols), so nothing clashes with the host C library. The key syscall
- * (user_rorthox_getkey) plays a script of integer keys (bytes and RORTHOX_KEY_* values), with a
- * "no key yet" (0) before every key; the echo and cursor syscalls (user_rorthox_putchar,
+ * (user_rorthox_getkey_wait, which never returns 0) plays a script of integer keys (bytes and
+ * RORTHOX_KEY_* values); the echo and cursor syscalls (user_rorthox_putchar,
  * user_rorthox_terminal_move_cursor) are recorded and drive a small 80 x 25 screen model that
  * writes, wraps and scrolls like the kernel terminal.
  *
@@ -56,7 +56,6 @@ unsigned long strlen(const char *s);
 static const int *keys;
 static int next_key;
 static int key_count;
-static int zero_next;
 static int overrun;
 static char echo[256];
 static int echo_count;
@@ -110,14 +109,8 @@ static void screen_put(unsigned char c)
     }
 }
 
-int user_rorthox_getkey()
+int user_rorthox_getkey_wait()
 {
-    // "No key yet" before every key, so the blocking wrapper's loop runs too.
-    zero_next = !zero_next;
-    if (zero_next)
-    {
-        return 0;
-    }
     if (next_key >= key_count)
     {
         overrun = 1;
@@ -255,7 +248,6 @@ static char *read_line(const int *script, int script_len, int max, int output, i
     keys = script;
     key_count = script_len;
     next_key = 0;
-    zero_next = 0;
     overrun = 0;
     echo_count = 0;
     move_count = 0;

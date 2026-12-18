@@ -23,7 +23,8 @@ struct process_arguments
 #include "rorthox-syscalls-user.h"
 
 /* Other user-library functions are implemented in C. */
-// Blocks until a byte or special key is available; keep the result in an int.
+// Blocks until a byte or special key is available, using no CPU meanwhile (syscall 33); keep the
+// result in an int.
 int rorthox_getkeyblock(void);
 // Counts ASCII-space-separated words, stopping at RORTHOX_MAX_COMMAND_ARGUMENTS + 1.
 int rorthox_command_word_count(const char *command);

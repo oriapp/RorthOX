@@ -1,8 +1,9 @@
 """Debugger side of kvm-debugger.sh: what rsp.py relies on, checked on the real gdbstub.
 
-kvm_debugger.py <socket> <kernel.map> <kernel disassembly> <shell elf> <debugcon log> <results> tcg|kvm
+kvm_debugger.py <socket> <kernel.map> <kernel disassembly> <program elf> <debugcon log> <results> tcg|kvm
 
-The shell is idle, polling getkey. All checks run in one debugger session.
+"libtest.elf poll" runs, asking for keys with getkey (syscall 2) in a loop in ring 3 (the shell waits
+for a key in syscall 33 and makes no syscall meanwhile). All checks run in one debugger session.
   sync      the test's own "c" stops at task_return; the "p eip" sent right after that stop, before
             any "g", and the one after the client's "g" are recorded (KVM may read a stale copy
             before the "g"; not checked). ebx set there is dead: at the "and" the guest's own
@@ -18,7 +19,7 @@ The shell is idle, polling getkey. All checks run in one debugger session.
             (a step that ends before its instruction ran, see rsp.py, is tried again; at most 5).
   stepoff   from here QEMU's single steps let interrupts in (Qqemu.sstep=1: TCG then behaves like
             KVM without KVM_GUESTDBG_BLOCKIRQ; by default it masks them during a step).
-            120 stops at the shell's "mov eax, SYSCALL_GETKEY" (ring 3, IF set); in each, a key
+            120 stops at the program's "mov eax, SYSCALL_GETKEY" (ring 3, IF set); in each, a key
             byte is put into the keyboard controller (IRQ 1 pending), and continuing steps off to
             the next instruction with the key still pending right after the step (under KVM an
             interrupt taken inside the step runs its whole handler and the step still ends at the
@@ -123,11 +124,11 @@ def raw_cont(r, timeout=10):
 
 
 def main():
-    sock, kmap, dis_path, shell, debugcon, results, accel = sys.argv[1:8]
+    sock, kmap, dis_path, program, debugcon, results, accel = sys.argv[1:8]
     res = Results(results)
     syms = read_map(kmap)[0]
     dis = disassembly(dis_path)
-    getkey = read_elf_symbols(shell)["rorthox_getkey"] + 3
+    getkey = read_elf_symbols(program)["rorthox_getkey"] + 3
     task_return, task_next = syms["task_return"], syms["task_next"]
     tr = sorted(a for a in dis if task_return <= a < task_return + 0x60)
     and_eax = next(a for a in tr if dis[a][1] == "and" and dis[a][2].endswith(",%eax"))

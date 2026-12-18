@@ -15,6 +15,7 @@ masks IF for that one step, so the step can't go into an interrupt handler.
 Only the Python standard library is used.
 """
 
+import os
 import re
 import socket
 import struct
@@ -436,6 +437,52 @@ def read_config(*paths):
                 if m:
                     values[m.group(1)] = int(m.group(2), 0)
     return values
+
+
+# --- a key while the debugger holds the guest ------------------------------------------------------
+
+NUDGE_KEY = "insert"   # KEY_INSERT: readline drops it, with no output and no syscall
+NUDGE_RETRY = 5.0      # seconds before the key is typed again
+
+
+def monitor_line(pipe, command):
+    """Write one command into QEMU's monitor pipe (Q_MONITOR in qemu-lib.sh), as qemu_cmd does."""
+    fd = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        os.write(fd, (command + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def syscall_command(r):
+    """The syscall number at the entry of isr80h_handler(int command, struct interrupt_frame *frame)."""
+    return r.read32(r.reg("esp") + 4)
+
+
+def stop_at_key_wait(r, site, pipe, timeout, number=syscall_command):
+    """Stop at <site> in a program's syscall 33 (getkey_wait): number(r) gives the syscall number there.
+
+    A program that waits for a key in syscall 33 (the shell) makes no syscall until a key comes. So
+    break at <site>, continue, and once the guest runs type NUDGE_KEY through the monitor pipe: the
+    program takes it, readline drops it, and the next syscall 33 stops at <site>. QEMU drops a key
+    typed while the guest is stopped, so the key is typed again every NUDGE_RETRY seconds without
+    a stop. Returns the eip of the stop (with the breakpoint removed), or None after <timeout>."""
+    nr = read_config("build/config/rorthox-syscalls.h")["SYSCALL_GETKEY_WAIT"]
+    deadline = time.monotonic() + timeout
+    r.add_breakpoint(site)
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                eip = r.cont(min(left, NUDGE_RETRY), lambda: monitor_line(pipe, "sendkey " + NUDGE_KEY))
+            except RspTimeout:
+                continue
+            if eip == site and number(r) == nr:
+                return eip
+    finally:
+        r.remove_breakpoint(site)
 
 
 class Results:

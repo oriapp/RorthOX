@@ -39,9 +39,9 @@
 #         FWAIT and process_terminate on P's process; W must keep its state, never see an error
 #         pending (FNSTSW, then FWAIT) and have been switched away. "pendexit" and "pendfault" end
 #         by exit / a page fault with the error pending: W as before, and the next program, which
-#         gets the same task block, starts clean and its FWAIT doesn't fault. The shell, which the
-#         kernel loads right after the owner dies, doesn't check its own state: the host case
-#         "freeowner" (fpu-owner.c) proves it doesn't inherit the error. Needs python3.
+#         gets the same task block, starts clean and its FWAIT doesn't fault. The shell, which
+#         sleeps in syscall 33 and next gets the CPU on a key, doesn't check its own state: the
+#         host case "freeowner" (fpu-owner.c) proves it doesn't inherit the error. Needs python3.
 #   idle  fputest.elf as shell.elf, the only program, on a Pentium III CPU model (SSE, no SSE2): it
 #         loads its state and sleeps in 100 ms steps until a key, so the kernel idles with
 #         interrupts on. All 20 samples meanwhile (some halted in ring 0) must show its registers,
@@ -206,12 +206,15 @@ exchange() {
 }
 
 # freed <task> <name> <last XMM7>: once the shell owns the FPU again (the kernel has switched to it
-# after the program ended), the program's freed task block must not hold its last XMM7.
+# after the program ended), the program's freed task block must not hold its last XMM7. The shell
+# waits for a key without running, so only a key gives it the CPU again: one readline ignores
+# (KEY_INSERT), typed every second until it owns the FPU.
 freed() {
-    local deadline=$((SECONDS + RUN_TIMEOUT))
+    local deadline=$((SECONDS + RUN_TIMEOUT)) nudged=-1
     [ -n "$1" ] && [ -n "$FPU_OWNER" ] || return 1
     until [ "$(read_word "$FPU_OWNER")" = "$SHELL_TASK" ]; do
         ((SECONDS < deadline)) && qemu_running || { echo "  the shell does not own the FPU"; return 1; }
+        ((nudged == SECONDS)) || { qemu_cmd "sendkey insert"; nudged=$SECONDS; }
         sleep 0.1
     done
     memory "$1" 4096 "$D/freed-$2.bin" || return 1

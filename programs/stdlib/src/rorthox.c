@@ -91,12 +91,8 @@ out:
 
 int rorthox_getkeyblock(void)
 {
-    int val = 0;
-    do
-    {
-        val = rorthox_getkey();
-    } while (val == 0);
-    return val;
+    // Syscall 33 sleeps until a key comes and never returns 0: no polling loop here.
+    return rorthox_getkey_wait();
 }
 
 void rorthox_terminal_readline(char *out, int max, bool output_while_typing)

@@ -57,26 +57,6 @@ GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
 SOCK="$GDB_DIR/gdb"
 export Q_LOG_POLL=0.05   # the early key goes in right after the ready line
 
-# halted <name>: stop the VM and look at the CPU; if it is halted keep the sample, else let it run on
-# (the stop landed in a handler) and look again, up to SAMPLE_TRIES times. Leaves the VM running.
-halted() {
-    local try
-    for ((try = 1; try <= SAMPLE_TRIES; try++)); do
-        qemu_cmd "stop"
-        wait_halted "$OUT/$1.txt" 1 > /dev/null
-        qemu_cmd "cont"
-        grep -qx halted "$OUT/$1.txt" && return 0
-        sleep 0.1
-    done
-    return 1
-}
-
-# in_idle <name>: the sample is a halt in the idle loop's hlt (the next instruction after it), interrupts on.
-in_idle() {
-    grep -qx halted "$OUT/$1.txt" && ! grep -qx 'interrupts off' "$OUT/$1.txt" &&
-        grep -qx "eip=$PAUSE_RESUME" "$OUT/$1.txt"
-}
-
 # hold_notes: the keys the child wrote, in order, on one line.
 hold_notes() { grep -a '^# hold ' "$Q_LOG" | cut -d' ' -f3 | tr '\n' ' ' || true; }
 
@@ -97,7 +77,7 @@ step '^# ready keywait$' "$BOOT_TIMEOUT" 1 && qemu_cmd "sendkey b"
 if step '^# ready keywait$' "$STEP_TIMEOUT" 2; then
     echo ready > "$OUT/ready.txt"
     # Waiting: the CPU halts and nothing has come back yet.
-    for i in 1 2 3; do halted "idle-$i" || true; done
+    for i in 1 2 3; do idle "idle-$i" || true; done
     count before-key '^# kw (a|up|owner) '
     if [ "$rendezvous" = 1 ]; then
         guest_state "$SOCK" "$OUT/state-wait.txt" wait timeout="$STEP_TIMEOUT" owner=first || true

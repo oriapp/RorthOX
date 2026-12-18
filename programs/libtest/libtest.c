@@ -20,6 +20,11 @@
  *     Prints "libtest keys: armed" (ready 1) and reads raw key values with getkeyblock, one
  *     note "# key 0x<value>" for each (special keys are above 255). A 'q' ends it (one check).
  *
+ * libtest.elf poll
+ *     For scripts/tests/kvm-debugger.sh, which needs a program that stays in ring 3: writes
+ *     "# ready libtest", then asks for keys with syscall 2 in a loop (never waiting in syscall 33)
+ *     until a 'q' (one check).
+ *
  * libtest.elf cursor
  *     Prints "libtest cursor: armed" (ready 1) and waits for a key. Then prints "\nlt-m:ABCDE", moves
  *     the cursor -3, prints "x", moves +1, prints "y", tries the moves INT_MIN, INT_MAX, +2000
@@ -287,6 +292,17 @@ static int raw_keys(void)
         tap_note_hex("key", (unsigned int)key);
     } while (key != 'q');
     tap_ok(true, "keys read");
+    return tap_done();
+}
+
+// Polls with syscall 2 and never waits in syscall 33, so it keeps running in ring 3.
+static int poll_keys(void)
+{
+    tap_ready("libtest");
+    while (rorthox_getkey() != 'q')
+    {
+    }
+    tap_ok(true, "polled until q");
     return tap_done();
 }
 
@@ -970,6 +986,10 @@ int main(int argc, char **argv)
     {
         return raw_keys();
     }
+    if (strncmp(mode, "poll", 5) == 0)
+    {
+        return poll_keys();
+    }
     if (strncmp(mode, "cursor", 7) == 0)
     {
         return cursor();
@@ -986,6 +1006,6 @@ int main(int argc, char **argv)
     {
         return get_time_checks(argc, argv);
     }
-    print("libtest: usage libtest.elf printc|keys|cursor|readline|sleep|clock|time\n");
+    print("libtest: usage libtest.elf printc|keys|poll|cursor|readline|sleep|clock|time\n");
     return 1;
 }

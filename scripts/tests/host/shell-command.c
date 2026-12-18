@@ -151,7 +151,7 @@ int user_rorthox_system(struct command_argument *arguments)
 }
 
 // Not used by the parser; rorthox.c needs them to link.
-int user_rorthox_getkey()
+int user_rorthox_getkey_wait()
 {
     return 13;
 }

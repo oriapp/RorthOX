@@ -13,11 +13,12 @@
 #   early   right after idt_load (paging off, no task yet) the debugger puts a ud2 in the kernel's
 #           path: #UD in ring 0, before kernel_page()/task state exist
 #   nested  the same, and a ud2 at PANIC's first instruction: the second #UD must halt directly
-#   kpf     at the idle shell's getkey syscall (shell page directory loaded) the debugger clears
-#           one page's present bit and makes isr80h_handler write to that page: #PF in ring 0 with
+#   kpf     at the idle shell's key wait (a key readline ignores makes it call syscall 33 again,
+#           shell page directory loaded) the debugger clears one page's present bit and makes
+#           isr80h_handler write to that page: #PF in ring 0 with
 #           a CPU error code and cr2, then an NMI into the halted kernel
 #   kpfsys  the same fault one call deeper, in syscall_dispatch: the dispatcher has recorded the call,
-#           so the report names it (syscall: 2 getkey()) with its argument words
+#           so the report names it (syscall: 33 getkey_wait()) with its argument words
 #   df      the debugger clears the present bit of the #GP gate, then fault.elf runs "cli" in
 #           ring 3: #GP can't be delivered, which makes a double fault from ring 3
 #   reentry an image without shell.elf panics (a plain PANIC, no exception); the debugger puts a ud2
@@ -215,7 +216,7 @@ run_kpf() {
     local status nmi_status="not run"
     case_start kpf
     if wait_shell "$BOOT_TIMEOUT"; then
-        if debugger "$D/kpf.log" kpf "$SOCK" build/kernel.map "$D/kpf.txt"; then status=0; else status=$?; fi
+        if debugger "$D/kpf.log" kpf "$SOCK" build/kernel.map "$D/kpf.txt" "$Q_MONITOR"; then status=0; else status=$?; fi
         echo "exit=$status" > "$D/status.txt"
         if [ "$status" = 0 ] && panic_shown "$STEP_TIMEOUT"; then
             wait_halted "$D/halt.txt"
@@ -265,12 +266,12 @@ run_kpf() {
 
 # kpfsys: the same #PF one call deeper, in syscall_dispatch, after the dispatcher published the call (kpf
 # faults at isr80h_handler's first instruction, before any syscall is recorded): the report names the
-# shell's getkey call and its (empty) word list.
+# shell's getkey_wait call and its (empty) word list.
 run_kpfsys() {
     local status
     case_start kpfsys
     if wait_shell "$BOOT_TIMEOUT"; then
-        if debugger "$D/kpf.log" kpfsys "$SOCK" build/kernel.map "$D/kpf.txt"; then status=0; else status=$?; fi
+        if debugger "$D/kpf.log" kpfsys "$SOCK" build/kernel.map "$D/kpf.txt" "$Q_MONITOR"; then status=0; else status=$?; fi
         echo "exit=$status" > "$D/status.txt"
         [ "$status" != 0 ] || panic_shown "$STEP_TIMEOUT" || true
         wait_halted "$D/halt.txt"
@@ -279,7 +280,7 @@ run_kpfsys() {
     tr -d '\r' < "$D/debugcon.log" | grep -a '^syscall: ' > "$D/syscall-line.txt" || true
     check "kpfsys: debugger session finished without errors"      "$D/status.txt" "exit=0" line
     check "kpfsys: the #PF in the dispatcher ended in PANIC"      "$D/kpf.txt" "PASS kpf_panic" line
-    check "kpfsys: report names the syscall and its words"        "$D/syscall-line.txt" "syscall: 2 getkey()" line
+    check "kpfsys: report names the syscall and its words"        "$D/syscall-line.txt" "syscall: 33 getkey_wait()" line
 }
 
 # df: #GP gate not present, ring-3 cli: double fault.

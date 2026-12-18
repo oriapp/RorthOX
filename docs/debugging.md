@@ -126,7 +126,7 @@ Three things to know:
 - Traced data lands in the kernel log, and every program can read the log through syscall 28
   (`klog_read`, `dmesg.elf`). Debug and test builds only; don't trace a program that handles
   secrets.
-- The log ring is 16 KiB. A traced program that polls (the shell asking for keys in a loop,
+- The log ring is 16 KiB. A traced program that polls (asking for keys with `getkey` in a loop,
   `get_ticks` in a wait) writes two lines per call and pushes everything older out of the ring in
   a moment. Trace short programs, and read the log soon.
 - Each traced process gets at most 512 lines. After that the tracer logs one line saying the limit
@@ -163,7 +163,8 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-syscalls [<number>\|off]` | each syscall as it is called, with its name, its argument registers in hex and the calling program; `rx-syscalls 13` only syscall 13, `off` stops it |
 | `rx-kbd` | Caps, Num and Scroll Lock, the keyboard LED update in flight (what it waits for, the LED byte, resends, ticks since the last byte) and the process that gets the keys |
 
-The shell asks for a key in a loop (syscall 2), so a trace of every syscall is busy while it waits.
+The shell waits for a key in syscall 33 (one call per key), so a trace of every syscall stays quiet
+while it waits; a program that polls with syscall 2 fills it.
 `.vscode/launch.json` is meant to do the same from VS Code (C/C++ extension): it runs `make debug`
 first and sources the script after connecting. It hasn't been tried in VS Code yet.
 
@@ -173,8 +174,8 @@ first and sources the script after connecting. It hasn't been tried in VS Code y
 with `-d int,cpu_reset -no-reboot` and writes QEMU's log to `build/qemu.log`
 (`out/<profile>/build/qemu.log`). Every exception and interrupt is there with the registers, and a
 triple fault ends QEMU instead of rebooting, so the last `check_exception` lines are the ones that
-killed it. Every interrupt and syscall adds a register dump: while the shell waits for keys the log
-grows by about 100 MB a second, so stop QEMU soon after the fault.
+killed it. Every interrupt and syscall adds a register dump: while a program polls for keys (syscall 2
+in a loop) the log grows by about 100 MB a second, so stop QEMU soon after the fault.
 
 ### Stack protector panics
 

@@ -109,7 +109,8 @@ valid, including values with the high bit set: this call does not return errors.
   is empty the program waits for one instead of getting 0, and uses no CPU meanwhile: the scheduler skips it until
   a key for it arrives, and the keyboard interrupt hands the key over and makes it runnable again. Only the program
   that gets the keyboard is woken; one that lost it to a program started after it waits until it has it again. When every
-  task sleeps or waits for a key, the kernel halts the CPU until a tick or a key wakes one.
+  task sleeps or waits for a key, the kernel halts the CPU until a tick or a key wakes one. `rorthox_getkeyblock` (and
+  so readline and the shell's prompt) waits this way.
 - **Syscalls:** 34 calls (30 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or
@@ -169,9 +170,10 @@ valid, including values with the high bit set: this call does not return errors.
   (if it's the one that gets the keyboard) and wait there; they don't wake it. A program started from the shell keeps
   the keyboard while it sleeps, and the longest sleep is 2,147,483,647 ms (about 24.9 days), so a program that
   sleeps that long holds the keyboard until a reboot.
-- **Idle only when every task sleeps or waits for a key.** The shell still waits for keys by polling `getkey`, so
-  while it runs the CPU never halts, even when the program it started is asleep. Sleeping doesn't change which
-  program gets the keys either.
+- **Idle only when every task sleeps or waits for a key.** The shell and every program that reads keys through
+  `rorthox_getkeyblock` or readline wait in `getkey_wait`, so the CPU halts at the prompt. A program that polls
+  `getkey` in a loop keeps it busy, even while the shell waits. Sleeping doesn't change which program gets
+  the keys either.
 - **A key wait can last for good.** A program waiting in `getkey_wait` (syscall 33) that lost the keyboard to a
   program started after it gets it back only if, when that program ends, it is the process in the lowest slot
   (the keyboard goes to that one). Otherwise it waits forever and keeps its slot, its memory and its open files:
