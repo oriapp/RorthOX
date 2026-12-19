@@ -13,7 +13,8 @@
  * top of the address space. A ranged number gets its limits and the values next to them. Left out: exit,
  * debug_exit, pledge and debug_fault (they end or narrow the program or the machine), spawn (it would start
  * random programs), getkey_wait (it would wait for a key nobody types), and rows this build has no handler
- * for. sleep waits at most 20 ms.
+ * for. sleep waits at most 20 ms. wait is in: the fuzzer never spawns, so it has no child
+ * to wait for and every wait returns an error at once.
  *
  * Pointers the kernel may write through point only into the scratch area or at memory the program doesn't
  * own. The area is the last thing in the program's segment (its own section, a whole number of pages), so a

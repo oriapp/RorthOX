@@ -14,7 +14,13 @@
 # - syscall 9 with a status logs "# exit <status> <path>" before "# end <path>"; a fault logs no "# exit";
 # - syscall 9 with an invalid file type stops the kernel (PANIC) with nothing changed;
 # - when revoking an allocation fails, at exit or while a launch gives back its argument copies,
-#   the allocation is still freed once the page directory is gone.
+#   the allocation is still freed once the page directory is gone;
+# - a child started with spawn leaves {pid, status} with its live parent, in a ring of one record per
+#   process slot that drops the oldest; wait (syscall 40) takes a record once, keeps the rest in
+#   order and refuses what is not a waitable child of the caller; a blocking wait that another child's
+#   end wakes waits on; children of 6/7 and children whose parent ended leave none, and a new process
+#   that gets an ended parent's pid inherits neither its children nor the keyboard they took from it;
+#   the keyboard goes back to the process it was taken from.
 #
 # Env: HOST_CC=cc
 

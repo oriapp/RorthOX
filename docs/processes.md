@@ -160,6 +160,30 @@ program that fills the slots with children that never end leaves none for the sh
 allow the same). A recorded parent is a pid, and pids are reused after the counter wraps: a process can outlive
 its parent and then name a pid that a later process got.
 
+## Waiting for a child
+
+`wait(pid, &status, flags)` (syscall 40) waits until the caller's child `pid` has ended and returns `pid`, with the
+child's exit status in `status` (a NULL `status` just reaps it). Only children started with `spawn` can be waited
+for; one started with 6 or 7 leaves nothing. The status is:
+
+- what the child passed to `exit` (syscall 9), or `main`'s return value;
+- `-EPERM` when a pledge ended it;
+- `-EFAULT` when a CPU exception ended it.
+
+When a spawned child ends while its parent is alive, the kernel keeps `{pid, status}` in the parent until the
+parent waits for it; a parent keeps at most one record per process slot (12) and a full set drops the oldest (with a
+warning in the kernel log). A child whose parent ended first leaves no record, even for a later process that gets
+the parent's pid. A record is read once: a second `wait` for the same pid gets `-ECHILD`, and so does a
+wait for a pid that is not a living or unreaped spawned child of the caller (the caller itself, the shell, a
+stranger). The caller uses no CPU while it waits; any child that ends wakes it and it looks again. Flag bit 0,
+`RORTHOX_WAIT_NOHANG` (`include/rorthox/process.h`), returns 0 at once while the child still runs. `-EINVARG`
+for a pid below 1, an unknown flag or a `status` the caller can't write; that is checked before it waits, and the
+record stays for a later `wait`.
+
+The keyboard goes back too: a process that ends while it has the keyboard hands it to the process it took it from
+(usually its parent, but a foreground child of a background program took it from the program in front), if that one
+is still alive; otherwise to the process in the lowest slot, as before.
+
 ## What works
 
 - **Exceptions:** a CPU exception in a user program ends only that program and the shell keeps working. An exception
@@ -267,6 +291,12 @@ its parent and then name a pid that a later process got.
   `getkey` in a loop keeps it busy, even while the shell waits. Sleeping doesn't change which program gets
   the keys either.
 - **A key wait can last for good.** A program waiting in `getkey_wait` (syscall 33) that lost the keyboard to a
-  program started after it gets it back only if, when that program ends, it is the process in the lowest slot
-  (the keyboard goes to that one). Otherwise it waits forever and keeps its slot, its memory and its open files:
+  program started after it gets it back when that program ends while it still has the keyboard (see
+  [Waiting for a child](#waiting-for-a-child)); otherwise only if it is the process in the lowest slot when the
+  keyboard has nowhere else to go. Otherwise it waits forever and keeps its slot, its memory and its open files:
   nothing can end it from outside.
+- **A wait can last for good.** `wait` without `RORTHOX_WAIT_NOHANG` has no timeout, and nothing can end a
+  process from outside: a parent that waits for a child that never ends (one waiting for a key it never gets, or
+  sleeping for days) waits as long. A parent that has the keyboard keeps it meanwhile, so the console hangs too.
+- **A status doesn't say how the child ended.** `-EFAULT` (a CPU exception) and `-EPERM` (a pledge) are plain
+  statuses: a child that calls `exit(-EFAULT)` or `exit(-EPERM)` looks the same to `wait`.

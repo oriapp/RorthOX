@@ -63,6 +63,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 37 | `get_environment` | `all` | `stdio` | `rorthox_get_environment` | `int (_Out_writes_bytes_(size) void *buf, unsigned int size)` |
 | 38 | `getpid` | `all` | `stdio` | `rorthox_getpid` | `int (void)` |
 | 39 | `spawn` | `all` | `proc` | `rorthox_spawn` | `int (_In_z_(260) const char *path, _In_reads_bytes_(argv_len) const void *argv, unsigned int argv_len, _In_reads_bytes_(env_len) const void *env, unsigned int env_len, unsigned int flags)` |
+| 40 | `wait` | `all` | `proc` | `rorthox_wait` | `int (int pid, _Out_ int *status, unsigned int flags)` |
 
 ## Details
 
@@ -104,7 +105,7 @@ writes `argc`/`argv` into a writable struct the process owns
 
 ### 9 exit
 
-ends the process with `status`, which the kernel records in the process and writes to the kernel log (no call reads it back); debug and test builds also log `# exit <status> <path>` before `# end <path>`
+ends the process with `status`, which the kernel writes to the kernel log and keeps for the parent's wait (40) if the parent started it with spawn; debug and test builds also log `# exit <status> <path>` before `# end <path>`
 
 ### 10 printc
 
@@ -225,3 +226,7 @@ returns the process id of the caller, 1 or more. Pids are unique among the proce
 ### 39 spawn
 
 loads the ELF program `path` names, resolved like chdir's path against the current directory (no search: a caller that wants one goes through PATH itself), and starts it as the caller's child with the argument block `argv` and the environment `env` ([Starting programs](processes.md#starting-programs)): `argv_len` bytes (1-4096) of 1 to 32 words, each 1-511 bytes and its NUL, word 0 the program's name; `env_len` bytes (0 = empty, at most `ENVIRONMENT_SIZE`) of `NAME=VALUE` entries as get_environment returns them. The child begins in the caller's current directory with the caller's promises. Flag bit 0 (`RORTHOX_SPAWN_BACKGROUND`, `include/rorthox/process.h`) leaves the keyboard with the caller; without it the child gets the keys, as with 6 and 7, but only from a caller that has them: a caller in the background always starts a background child. The caller is not switched away. Returns the child's pid; -EINVARG for an unreadable path or block, a bad block, an unknown flag, a resolved path of 108 bytes or more or one the long-name rules refuse (an empty component, a trailing `/`, a non-printable or reserved character), -ENOENT for a missing file, -EINFORMAT for a file that is not ELF (spawn never runs raw binaries), -EISTKN when every process slot is taken, the load errors of 6 and 7 otherwise; then nothing is started
+
+### 40 wait
+
+waits until the caller's child `pid`, one it started with spawn, has ended, writes its exit status to `*status` (unless `status` is NULL) and returns `pid` ([Waiting for a child](processes.md#waiting-for-a-child)). The status is what the child passed to exit, -EPERM if a pledge ended it or -EFAULT if a CPU exception did. The kernel keeps the status of a spawned child that ended until its parent waits for it, at most one per process slot for each parent (a full set drops the oldest); children of 6 and 7 leave none. Flag bit 0 (`RORTHOX_WAIT_NOHANG`, `include/rorthox/process.h`) returns 0 at once if the child still runs. The caller uses no CPU while it waits. Returns `pid`; -EINVARG for a `pid` below 1, an unknown flag or a `status` the process can't write (checked before it waits; the status stays for a later wait), -ECHILD when `pid` is not a child of the caller started with spawn that runs or whose status is still kept (a second wait for the same child, the caller itself, any other process)

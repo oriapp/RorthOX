@@ -10,4 +10,7 @@
 // spawn's flags: the child doesn't take the keyboard of its console.
 #define RORTHOX_SPAWN_BACKGROUND 1
 
+// wait's flags: return 0 at once if the child still runs.
+#define RORTHOX_WAIT_NOHANG 1
+
 #endif

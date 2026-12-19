@@ -522,6 +522,24 @@ __attribute__((weak)) struct task *wake_up_one(struct wait_queue *queue)
 {
     return 0;
 }
+// kernel/task/process.c wakes a parent waiting for its children (wait, syscall 40); nobody waits here.
+__attribute__((weak)) int wake_up_all(struct wait_queue *queue)
+{
+    return 0;
+}
+// wait's records and the pid lookup (kernel/task/process.c), for the checks that link
+// kernel/isr80h/process.c without it: no records and no processes.
+__attribute__((weak)) int process_find_exit(const struct process *parent, int pid)
+{
+    return -1;
+}
+__attribute__((weak)) void process_remove_exit(struct process *parent, int index)
+{
+}
+__attribute__((weak)) struct process *process_find_pid(int pid)
+{
+    return 0;
+}
 // The lock's asserts (kernel/fs/file.c) for the checks that don't catch a PANIC themselves: a
 // broken rule ends the check.
 __attribute__((weak)) void PANIC(const char *msg, const char *file, int line)

@@ -26,6 +26,27 @@
  * after process_terminate (the child was the running task), the page directory was destroyed before
  * any memory it maps was freed, nothing was freed twice or written after kfree, and one message
  * was printed. Every case runs in its own process.
+ *
+ * Exit records and wait (syscall 40), with children of the caller started through process_load_spawn,
+ * checked through wait alone:
+ *   records  13 children end with statuses 100..112: the first is dropped (-ECHILD); wait takes one
+ *            from the middle once (pid and status); a NULL status reaps; a status the caller
+ *            doesn't own is -EINVARG and the record stays; once the set is full again, each new
+ *            end drops the oldest record left, in the order the children ended, and every other
+ *            record keeps its status
+ *   live     wait for a running child: NOHANG gives 0 and writes nothing; pid 0, -1, an unknown
+ *            flag and a status the caller doesn't own are -EINVARG (checked before anything else),
+ *            the caller itself and a pid nobody has -ECHILD; once it ended with 3, wait gives its pid
+ *            and 3, once
+ *   woken    a blocking wait for A that B's end wakes blocks again, and gives A's status once A ends
+ *   legacy   a child started like 6/7 leaves no record and can't be waited for, running or ended
+ *   orphan   a running grandchild can't be waited for (-ECHILD); a child whose parent ended first
+ *            leaves no record anywhere (the parent's own record stays with the caller)
+ *   reused   a new process that gets the pid of a parent that ended is not the parent of its
+ *            children (no wait, no record) and doesn't get the keyboard they took from it
+ *   keys     the keyboard goes back to the process it was taken from, not to the parent: the caller
+ *            gives it to P, P's background child B starts C, which takes it from P; when C ends P has
+ *            it, when P ends the caller; a process whose giver has ended hands it to the lowest slot
  * Prints "process-exit host check: <failed> of <cases> cases failed".
  */
 #include <limits.h>
@@ -42,6 +63,7 @@
 #include "task/task.h"
 #include "task/process.h"
 #include "isr80h/syscall.h"
+#include "../../../include/rorthox/process.h"
 
 #define NOT_REACHED 10
 #define BAD_TYPE 2
@@ -432,6 +454,332 @@ static int discard_case(int elf, int combo)
 
 static int failed, cases, reached;
 
+// A child of starter started the way spawn starts one (waitable), running, without the keyboard.
+static struct process *spawn_child(struct process *starter)
+{
+    struct process_spawn_options options = {.environment = "", .environment_size = 0};
+    struct process *child = 0;
+    int res = process_load_spawn("0:/child", &child, arguments(2), RORTHOX_PLEDGE_ALL, starter, &options);
+    if (res < 0 || !child || !child->waitable)
+    {
+        printf("could not spawn a child (%d)\n", res);
+        exit(2);
+    }
+    return child;
+}
+
+// Ends process with status as syscall 9 or a fault would, then makes the caller the running task.
+static void end_with(struct process *process, int status)
+{
+    process->exit_status = status;
+    current_task = process->task;
+    if (process_terminate(process) != 0)
+    {
+        printf("could not end pid %d\n", process->pid);
+        exit(2);
+    }
+    current_task = caller->task;
+}
+
+// wait (syscall 40) as the running process waiter.
+static int wait_as(struct process *waiter, int pid, uint32_t status, unsigned int flags)
+{
+    current_task = waiter->task;
+    int res = (int)HOST_SYSCALL(wait, pid, status, flags);
+    current_task = caller->task;
+    return res;
+}
+
+static int wait_for(int pid, uint32_t status, unsigned int flags)
+{
+    return wait_as(caller, pid, status, flags);
+}
+
+// What a blocking wait does instead of switching to another task: the next of these children
+// ends (as if it had run meanwhile), which must wake the caller. A wait that blocks once more than
+// that fails the case.
+static struct process *block_ends[2];
+static int block_statuses[2], blocks, block_count;
+
+void task_block_switch(uint32_t *save)
+{
+    if (blocks >= block_count)
+    {
+        printf("wait blocked with no child left to end\n");
+        fflush(0);
+        _exit(1);
+    }
+    int i = blocks++;
+    end_with(block_ends[i], block_statuses[i]);
+}
+
+static int expect_wait(const char *what, int res, int want)
+{
+    if (res != want)
+    {
+        printf("%s: wait returned %d, expected %d\n", what, res, want);
+        return 1;
+    }
+    return 0;
+}
+
+// wait for pid gives pid and status (written to *box at at).
+static int expect_status(const char *what, int *box, uint32_t at, int pid, int status, unsigned int flags)
+{
+    *box = 0x55aa;
+    if (expect_wait(what, wait_for(pid, at, flags), pid))
+    {
+        return 1;
+    }
+    if (*box != status)
+    {
+        printf("%s: status %d, expected %d\n", what, *box, status);
+        return 1;
+    }
+    return 0;
+}
+
+// Ends a new child of the caller with status, and returns its pid.
+static int end_new_child(int status)
+{
+    struct process *child = spawn_child(caller);
+    int pid = child->pid;
+    end_with(child, status);
+    return pid;
+}
+
+static int records_case(int unused, int unused2)
+{
+    start(1);
+    int *box = process_malloc(caller, sizeof(int));
+    if (!box)
+    {
+        return 2;
+    }
+    uint32_t at = (uint32_t)(unsigned long)box;
+    int count = RORTHOX_MAX_PROCESSES + 1;
+    int pids[RORTHOX_MAX_PROCESSES + 1];
+    for (int i = 0; i < count; i++)
+    {
+        pids[i] = end_new_child(100 + i);
+    }
+    // A full set drops the oldest. One from the middle: its pid and status, once.
+    if (expect_wait("records: the dropped first child", wait_for(pids[0], at, 0), -ECHILD) ||
+        expect_status("records: the sixth child", box, at, pids[5], 105, 0) ||
+        expect_wait("records: the sixth again", wait_for(pids[5], at, 0), -ECHILD) ||
+        expect_wait("records: a NULL status", wait_for(pids[1], 0, 0), pids[1]) ||
+        expect_wait("records: the second again", wait_for(pids[1], at, 0), -ECHILD))
+    {
+        return 1;
+    }
+    // A status the caller can't write: refused before anything else, the record stays.
+    if (expect_wait("records: an unowned status", wait_for(pids[2], 0x100000, 0), -EINVARG) ||
+        expect_status("records: then with a good status", box, at, pids[2], 102, 0))
+    {
+        return 1;
+    }
+    // 9 records are left (3, 4, 6..12). Three more ends fill the set without a drop; after that
+    // each end drops the oldest left, in the order they ended (5 was taken: 3, 4, 6, 7).
+    int news[RORTHOX_MAX_PROCESSES];
+    for (int i = 0; i < 3; i++)
+    {
+        news[i] = end_new_child(200 + i);
+    }
+    int dropped[] = {3, 4, 6, 7};
+    for (int i = 0; i < 4; i++)
+    {
+        news[3 + i] = end_new_child(203 + i);
+        if (expect_wait("records: the oldest left, dropped", wait_for(pids[dropped[i]], at, 0), -ECHILD))
+        {
+            printf("records: after the end of new child %d\n", 3 + i);
+            return 1;
+        }
+    }
+    // Every other record is there with its status.
+    for (int i = 8; i < count; i++)
+    {
+        if (expect_status("records: an old child", box, at, pids[i], 100 + i, 0))
+        {
+            return 1;
+        }
+    }
+    for (int i = 0; i < 7; i++)
+    {
+        if (expect_status("records: a new child", box, at, news[i], 200 + i, RORTHOX_WAIT_NOHANG))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int live_case(int unused, int unused2)
+{
+    start(1);
+    int *box = process_malloc(caller, sizeof(int));
+    if (!box)
+    {
+        return 2;
+    }
+    uint32_t at = (uint32_t)(unsigned long)box;
+    struct process *child = spawn_child(caller);
+    int pid = child->pid;
+    *box = 0x55;
+    if (expect_wait("live: NOHANG", wait_for(pid, at, RORTHOX_WAIT_NOHANG), 0) || *box != 0x55 ||
+        expect_wait("live: pid 0", wait_for(0, at, RORTHOX_WAIT_NOHANG), -EINVARG) ||
+        expect_wait("live: pid -1", wait_for(-1, at, RORTHOX_WAIT_NOHANG), -EINVARG) ||
+        expect_wait("live: flag 2", wait_for(pid, at, 2), -EINVARG) ||
+        expect_wait("live: an unowned status", wait_for(pid, 0x100000, RORTHOX_WAIT_NOHANG), -EINVARG) ||
+        expect_wait("live: the caller itself", wait_for(caller->pid, at, RORTHOX_WAIT_NOHANG), -ECHILD) ||
+        expect_wait("live: a pid nobody has", wait_for(pid + 100, at, RORTHOX_WAIT_NOHANG), -ECHILD))
+    {
+        return 1;
+    }
+    end_with(child, 3);
+    return expect_status("live: after its end", box, at, pid, 3, RORTHOX_WAIT_NOHANG) ||
+           expect_wait("live: again", wait_for(pid, at, RORTHOX_WAIT_NOHANG), -ECHILD);
+}
+
+// A blocking wait that another child's end wakes blocks again until its own child ends.
+static int woken_case(int unused, int unused2)
+{
+    start(1);
+    int *box = process_malloc(caller, sizeof(int));
+    if (!box)
+    {
+        return 2;
+    }
+    uint32_t at = (uint32_t)(unsigned long)box;
+    struct process *a = spawn_child(caller);
+    struct process *b = spawn_child(caller);
+    int pid_a = a->pid, pid_b = b->pid;
+    block_ends[0] = b;
+    block_statuses[0] = 7;
+    block_ends[1] = a;
+    block_statuses[1] = 8;
+    block_count = 2;
+    if (expect_status("woken: the child waited for", box, at, pid_a, 8, 0))
+    {
+        return 1;
+    }
+    if (blocks != 2)
+    {
+        printf("woken: the wait blocked %d times, expected 2\n", blocks);
+        return 1;
+    }
+    return expect_status("woken: the other child", box, at, pid_b, 7, RORTHOX_WAIT_NOHANG);
+}
+
+static int legacy_case(int unused, int unused2)
+{
+    start(1);
+    struct process *child = 0;
+    if (process_load_with_arguments("0:/child", &child, arguments(2), RORTHOX_PLEDGE_ALL, caller) < 0 || !child ||
+        child->parent_pid != caller->pid || child->waitable)
+    {
+        printf("legacy: could not load the child\n");
+        return 2;
+    }
+    int pid = child->pid;
+    if (expect_wait("legacy: running", wait_for(pid, 0, RORTHOX_WAIT_NOHANG), -ECHILD))
+    {
+        return 1;
+    }
+    end_with(child, 4);
+    return expect_wait("legacy: ended", wait_for(pid, 0, RORTHOX_WAIT_NOHANG), -ECHILD);
+}
+
+static int orphan_records_case(int unused, int unused2)
+{
+    start(1);
+    int *box = process_malloc(caller, sizeof(int));
+    if (!box)
+    {
+        return 2;
+    }
+    uint32_t at = (uint32_t)(unsigned long)box;
+    struct process *parent = spawn_child(caller);
+    struct process *child = spawn_child(parent);
+    int parent_pid = parent->pid, pid = child->pid;
+    // A running grandchild is not the caller's child.
+    if (expect_wait("orphan: the running grandchild", wait_for(pid, 0, RORTHOX_WAIT_NOHANG), -ECHILD))
+    {
+        return 1;
+    }
+    end_with(parent, 5);
+    end_with(child, 6);
+    return expect_wait("orphan: the grandchild", wait_for(pid, 0, RORTHOX_WAIT_NOHANG), -ECHILD) ||
+           expect_status("orphan: the parent", box, at, parent_pid, 5, RORTHOX_WAIT_NOHANG);
+}
+
+// The pid of a process that ended comes back for a new one (after 2^31 starts the pids wrap; the
+// case gives it by hand): the new one is not the parent of the old one's children, and the
+// keyboard taken from the old one doesn't go to it.
+static int reused_pid_case(int unused, int unused2)
+{
+    start(1);
+    struct process *parent = spawn_child(caller);
+    process_switch(parent);
+    struct process *child = spawn_child(parent);
+    process_switch(child);
+    int old = parent->pid, pid = child->pid;
+    end_with(parent, 0);
+    struct process *stranger = spawn_child(caller);
+    stranger->pid = old;
+    if (expect_wait("reused pid: the running orphan", wait_as(stranger, pid, 0, RORTHOX_WAIT_NOHANG), -ECHILD))
+    {
+        return 1;
+    }
+    end_with(child, 9);
+    if (process_current() == stranger)
+    {
+        printf("reused pid: the orphan handed the keyboard to the new process\n");
+        return 1;
+    }
+    return expect_wait("reused pid: the ended orphan", wait_as(stranger, pid, 0, RORTHOX_WAIT_NOHANG), -ECHILD);
+}
+
+static int keys_case(int variant, int unused)
+{
+    start(1);
+    struct process *p = spawn_child(caller);
+    process_switch(p);
+    struct process *b = spawn_child(p);
+    struct process *c = spawn_child(b);
+    // As syscall 7 from B does: it takes the keyboard from its owner, P.
+    process_switch(c);
+    if (variant == 0)
+    {
+        end_with(c, 0);
+        if (process_current() != p)
+        {
+            printf("keys: C ended, the keyboard is not P's\n");
+            return 1;
+        }
+        end_with(p, 0);
+        if (process_current() != caller)
+        {
+            printf("keys: P ended, the keyboard is not the caller's\n");
+            return 1;
+        }
+        return 0;
+    }
+    // P, which C took the keyboard from, ends first: then C hands it to the lowest slot.
+    end_with(p, 0);
+    if (process_current() != c)
+    {
+        printf("keys: P ended without the keyboard, and it moved\n");
+        return 1;
+    }
+    end_with(c, 0);
+    if (process_current() != process_get(0))
+    {
+        printf("keys: C ended after its giver, the keyboard is not the lowest slot's\n");
+        return 1;
+    }
+    return 0;
+}
+
 // Run fn(a, b) in a child process; want is the exit status of a pass.
 static void run(int (*fn)(int, int), int a, int b, int want, const char *name)
 {
@@ -507,6 +855,14 @@ int main(int argc, char **argv)
         }
         printf("%s: %d discard cases with both failures\n", kind(elf), reached);
     }
+    run(records_case, 0, 0, 0, "records");
+    run(live_case, 0, 0, 0, "live");
+    run(woken_case, 0, 0, 0, "woken");
+    run(legacy_case, 0, 0, 0, "legacy");
+    run(orphan_records_case, 0, 0, 0, "orphan records");
+    run(reused_pid_case, 0, 0, 0, "reused pid");
+    run(keys_case, 0, 0, 0, "keys");
+    run(keys_case, 1, 0, 0, "keys");
     printf("process-exit host check: %d of %d cases failed\n", failed, cases);
     return failed != 0;
 }

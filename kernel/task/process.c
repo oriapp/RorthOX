@@ -79,12 +79,23 @@ int process_alloc_pid(void)
     }
 }
 
-int process_switch(struct process *process)
+// Makes process the keyboard owner without recording where the keys came from.
+static void process_give_keyboard(struct process *process)
 {
     current_process = process;
     // The new keyboard owner may already wait for a key (syscall 33). Keys only queue for the
     // owner, which wakes at once, so its queue should be empty; deliver anyway rather than wait.
     keyboard_wake_waiter(process);
+}
+
+int process_switch(struct process *process)
+{
+    // The keys go back to the owner before it when this one ends (process_unlink).
+    if (process != current_process)
+    {
+        process->keyboard_from_pid = current_process ? current_process->pid : 0;
+    }
+    process_give_keyboard(process);
     return 0;
 }
 
@@ -374,7 +385,7 @@ static void process_switch_to_any(void)
     {
         if (processes[i])
         {
-            process_switch(processes[i]);
+            process_give_keyboard(processes[i]);
             return;
         }
     }
@@ -388,8 +399,63 @@ static void process_unlink(struct process *process)
 
     if (current_process == process)
     {
-        process_switch_to_any();
+        // Back to the process that had the keys before this one took them, if it is still alive
+        // (usually the parent, but a foreground child of a background job took them from another).
+        struct process *previous = process_find_pid(process->keyboard_from_pid);
+        if (previous)
+        {
+            process_give_keyboard(previous);
+        }
+        else
+        {
+            process_switch_to_any();
+        }
     }
+}
+
+int process_find_exit(const struct process *parent, int pid)
+{
+    for (int i = 0; i < parent->exits_count; i++)
+    {
+        int index = (parent->exits_head + i) % RORTHOX_MAX_PROCESSES;
+        if (parent->exits[index].pid == pid)
+        {
+            return index;
+        }
+    }
+    return -1;
+}
+
+void process_remove_exit(struct process *parent, int index)
+{
+    int at = (index - parent->exits_head + RORTHOX_MAX_PROCESSES) % RORTHOX_MAX_PROCESSES;
+    KASSERT(index >= 0 && index < RORTHOX_MAX_PROCESSES && at < parent->exits_count);
+    // The newer records move up one place, so the ring stays in the order the children ended.
+    for (int i = at; i + 1 < parent->exits_count; i++)
+    {
+        parent->exits[(parent->exits_head + i) % RORTHOX_MAX_PROCESSES] =
+            parent->exits[(parent->exits_head + i + 1) % RORTHOX_MAX_PROCESSES];
+    }
+    parent->exits_count--;
+}
+
+// Records that the child pid ended with status, for the parent's wait. A full ring drops the oldest.
+static void process_push_exit(struct process *parent, int pid, int status)
+{
+    if (parent->exits_count == RORTHOX_MAX_PROCESSES)
+    {
+        if (!parent->exits_dropped_logged)
+        {
+            klog_warn("proc", "pid %d has %d unread child exits, dropping the oldest", parent->pid, RORTHOX_MAX_PROCESSES);
+            parent->exits_dropped_logged = true;
+        }
+        parent->exits_head = (parent->exits_head + 1) % RORTHOX_MAX_PROCESSES;
+        parent->exits_count--;
+    }
+    struct child_exit *record = &parent->exits[(parent->exits_head + parent->exits_count) % RORTHOX_MAX_PROCESSES];
+    record->pid = pid;
+    record->status = status;
+    parent->exits_count++;
 }
 
 int process_open_file(struct process *process, const char *path, int mode)
@@ -490,6 +556,34 @@ int process_terminate(struct process *process)
 
     // Unlink the process from the processes array
     process_unlink(process);
+    // A spawned child tells its parent, if that is still alive: after the unlink, so a wait that
+    // finds no record also finds no live child. Nothing here blocks. A process that ends is not
+    // blocked in its own wait, so nobody waits on its queue.
+    KASSERT(!process->child_wait.head);
+    struct process *parent = process->waitable ? process_find_pid(process->parent_pid) : NULL;
+    if (parent)
+    {
+        process_push_exit(parent, process->pid, process->exit_status);
+        wake_up_all(&parent->child_wait);
+    }
+    // Its pid can come back for a new process (process_alloc_pid wraps): its children have no
+    // parent any more, and nobody hands the keyboard back to it.
+    for (int i = 0; i < RORTHOX_MAX_PROCESSES; i++)
+    {
+        struct process *other = processes[i];
+        if (!other)
+        {
+            continue;
+        }
+        if (other->parent_pid == process->pid)
+        {
+            other->parent_pid = 0;
+        }
+        if (other->keyboard_from_pid == process->pid)
+        {
+            other->keyboard_from_pid = 0;
+        }
+    }
     klog_info("proc", "pid %d exit %s", process->pid, process->filename);
     // The process is gone: tell the debug log (exit and fault alike)
     protocol_line(PROTOCOL_END, 0, process->filename);
@@ -955,6 +1049,8 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     _process->pid = process_alloc_pid();
     KASSERT(_process->pid > 0);
     _process->parent_pid = starter ? starter->pid : 0;
+    // Only spawn's children leave an exit record for wait.
+    _process->waitable = options != NULL;
     processes[process_slot] = _process;
     task_publish(_process->task);
     *process = _process;

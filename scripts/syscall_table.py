@@ -4,7 +4,7 @@ import re
 IDENT = r'[A-Za-z_][A-Za-z_0-9]*'
 SCALAR = {'int', 'unsigned int', 'int32_t', 'uint32_t', 'size_t', 'char', 'int64_t', 'uint64_t'}
 RESULT = {'void', 'int', 'uint32_t', 'void *'}
-POINTER = re.compile(r'(?:const )?(?:void|char|uint32_t|struct ' + IDENT + r') __user \*')
+POINTER = re.compile(r'(?:const )?(?:void|char|int|uint32_t|struct ' + IDENT + r') __user \*')
 SIGNATURE = re.compile(r'(.+?)\s*\((.*)\)\s*\Z')
 ROW = re.compile(r'(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+)\Z')
 # Promise bits are an ABI; abi.lock checks these bit numbers and names.

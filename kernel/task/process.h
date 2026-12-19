@@ -89,8 +89,9 @@ struct process
     // Page-rounded charges for live process allocations, including argv.
     uint32_t heap_used_bytes;
 
-    // The status the process passed to syscall 9 (0 until then; a fault leaves it 0).
-    // process_terminate frees the process right after, so nothing reads it: a later wait must copy it first.
+    // The status the process ends with: what it passed to syscall 9, -EFAULT for a CPU fault,
+    // -EPERM for a pledge violation (0 until then). process_terminate copies it into the parent's
+    // exits ring (a waitable child with a live parent) before it frees the process.
     int exit_status;
 
     // The syscall tracer (CONFIG_SYSCALL_TRACE, kernel/isr80h/trace.c): traced is decided when the
@@ -117,10 +118,35 @@ struct process
 
     // The process id (syscall 38 getpid): unique among live processes and >= 1, given when the
     // process is published (process_alloc_pid). id above is only its slot. parent_pid is the pid of
-    // the process that started it, 0 for the first program.
+    // the process that started it, 0 for the first program and once that process has ended.
     int pid;
     int parent_pid;
+
+    // Started by spawn (syscall 39): only such a child leaves an exit record for wait (syscall 40).
+    // Children of 6 and 7 name their parent too but leave none.
+    bool waitable;
+    // The pid of the process that had the keyboard when this one took it (process_switch), 0 for
+    // none or once that process has ended: the keyboard goes back there when this one ends.
+    int keyboard_from_pid;
+
+    // The exit records of this process's waitable children that ended and that wait hasn't read
+    // yet: a ring of exits_count records, the oldest at exits_head. A full ring drops the oldest.
+    // Written by process_terminate (IF=0, after the child is unlinked), read by this process's own
+    // wait. child_wait is where its wait blocks until a child ends.
+    struct child_exit
+    {
+        int pid;
+        int status;
+    } exits[RORTHOX_MAX_PROCESSES];
+    int exits_head;
+    int exits_count;
+    bool exits_dropped_logged;
+    struct wait_queue child_wait;
 };
+
+// The ring is indexed modulo its size: exits_head and exits_count stay below it.
+_Static_assert(sizeof(((struct process *)0)->exits) / sizeof(struct child_exit) == RORTHOX_MAX_PROCESSES,
+               "one exit record per process slot");
 
 // What spawn (syscall 39) asks of a load on top of 6/7's: the program must be an ELF file (raw
 // binaries are refused with -EINFORMAT), and it gets exactly this environment, environment_size
@@ -160,6 +186,10 @@ struct process *process_find_pid(int pid);
 // processes. Called with IF=0 when a process is published.
 int process_alloc_pid(void);
 int process_terminate(struct process *process);
+// The exit record of the child pid in parent's ring, as an index into exits, or -1 if there is none.
+int process_find_exit(const struct process *parent, int pid);
+// Removes the record at index (from process_find_exit), keeping the others in order.
+void process_remove_exit(struct process *parent, int index);
 int process_open_file(struct process *process, const char *path, int mode);
 int process_open_file_policy(struct process *process, const char *path, int mode, FILE_OPEN_POLICY policy);
 int process_file_descriptor(struct process *process, int handle);

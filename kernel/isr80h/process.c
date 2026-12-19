@@ -323,7 +323,61 @@ out:
     return res;
 }
 
-// Argument 1: the exit status, recorded whole in the process and logged (nothing reads it back).
+// The status pointer is checked before anything else, and a record is removed only after its
+// status was copied. The caller blocks only on its own child_wait queue (never holding fs_lock);
+// a task blocked there is the one kind of blocked task a later kill may wake. Woken by any
+// child's end, it looks again.
+SYSCALL_DEFINE3(wait, int, pid, struct user_ptr, status, unsigned int, flags)
+{
+    struct task *task = task_current();
+    struct process *caller = task->process;
+    if (pid <= 0 || (flags & ~(unsigned int)RORTHOX_WAIT_NOHANG))
+    {
+        return -EINVARG;
+    }
+    if (!user_ptr_is_null(status))
+    {
+        int res = task_validate_user_span(task, status, sizeof(int), 1);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+
+    for (;;)
+    {
+        int index = process_find_exit(caller, pid);
+        if (index >= 0)
+        {
+            int value = caller->exits[index].status;
+            if (!user_ptr_is_null(status))
+            {
+                int res = task_copy_to_user(task, status, &value, sizeof(value));
+                if (res < 0)
+                {
+                    return res;
+                }
+            }
+            process_remove_exit(caller, index);
+            klog_debug("proc", "pid %d waited for %d status %d", caller->pid, pid, value);
+            return pid;
+        }
+        // No record: pid must be a live child the caller started with spawn.
+        struct process *child = process_find_pid(pid);
+        if (!child || !child->waitable || child->parent_pid != caller->pid)
+        {
+            return -ECHILD;
+        }
+        if (flags & RORTHOX_WAIT_NOHANG)
+        {
+            return 0;
+        }
+        wait_queue_block(&caller->child_wait, NULL);
+    }
+}
+
+// Argument 1: the exit status, recorded in the process and logged; process_terminate hands it to
+// the parent's wait (syscall 40) if the parent started the process with spawn.
 SYSCALL_DEFINE1(exit, int, status)
 {
     // Like the fault path: only end a process that still owns this task and its slot.

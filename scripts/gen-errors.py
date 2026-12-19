@@ -61,7 +61,9 @@ def status_header(rows):
     lines = ['// Written by scripts/gen-errors.py from include/rorthox/errors.tbl. Do not edit.',
              '#ifndef RORTHOX_STATUS_H', '#define RORTHOX_STATUS_H', '',
              '#define RORTHOX_ALL_OK 0']
-    lines += [f"#define {row['name']} {row['nr']} // {row['message']}" for row in rows]
+    defs = [f"#define {row['name']} {row['nr']}" for row in rows]
+    width = max(len(d) for d in defs)
+    lines += [f"{d.ljust(width)} // {row['message']}" for d, row in zip(defs, rows)]
     return '\n'.join(lines + ['', '#endif', ''])
 
 

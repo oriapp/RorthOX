@@ -17,6 +17,19 @@
  *   spchild.elf hold <file>  waits until <file> exists, then ends with 0
  *   spchild.elf nest <file>  spawns "spchild.elf keys <file>" without the flag (a foreground spawn
  *                            by a caller in the background): "# nested <pid>"
+ *   spawntst.elf wait        wait (scripts/tests/wait.sh): children that end with 0, 3, -1, by a
+ *                            page fault and by breaking a pledge give exactly those statuses
+ *                            (-EFAULT for the fault, -EPERM for the pledge); NOHANG
+ *                            gives 0 while a child runs and its pid once it ended; a second wait,
+ *                            the caller itself, the shell (pid 1, the first program) and a pid
+ *                            nobody has give -ECHILD; a NULL status reaps; a status the caller
+ *                            can't write is -EINVARG and the status stays; the caller blocks while
+ *                            a child sleeps 300 ms; then a foreground child ends and the keyboard
+ *                            comes back: a key sent after "# ready spawntst" must reach it
+ *   spchild.elf code <n>     ends with status n
+ *   spchild.elf fault        writes to the kernel image (a page fault ends it)
+ *   spchild.elf pledge       gives up rpath, then opens a file to read (the pledge ends it)
+ *   spchild.elf nap <ms>     sleeps ms milliseconds, then ends with 0
  */
 #include <stdbool.h>
 #include "rorthox.h"
@@ -301,9 +314,127 @@ static int refusals(void)
     return tap_done();
 }
 
+// A decimal number with an optional '-'.
+static int number(const char *text)
+{
+    int sign = 1, n = 0;
+    if (*text == '-')
+    {
+        sign = -1;
+        text++;
+    }
+    for (; *text >= '0' && *text <= '9'; text++)
+    {
+        n = n * 10 + (*text - '0');
+    }
+    return sign * n;
+}
+
+// Spawns "spchild.elf <words>" in the background and waits for it: its status, or the wait's error
+// as a status no check expects ("# <what> wait <error>").
+static int run_child(const char *what, const char *words)
+{
+    int pid = spawn_words("0:/spchild.elf", words, 0, RORTHOX_SPAWN_BACKGROUND);
+    int status = 0x7fff;
+    int res = rorthox_wait(pid, &status, 0);
+    if (pid <= 0 || res != pid)
+    {
+        tap_note(what, res);
+        return 0x7ffe;
+    }
+    return status;
+}
+
+static int waits(void)
+{
+    int self = rorthox_getpid();
+    int status = 0;
+    expect("a child that ends with 0", run_child("code 0", "spchild.elf code 0"), 0);
+    expect("a child that ends with 3", run_child("code 3", "spchild.elf code 3"), 3);
+    expect("a child that ends with -1", run_child("code -1", "spchild.elf code -1"), -1);
+    expect("a child a page fault ends: -EFAULT", run_child("fault", "spchild.elf fault"), -EFAULT);
+    expect("a child a pledge ends: -EPERM", run_child("pledge", "spchild.elf pledge"), -EPERM);
+
+    // NOHANG: 0 while the child runs, its pid once it ended.
+    int pid = spawn_words("0:/spchild.elf", "spchild.elf hold 0:/WAIT1.TXT", 0, RORTHOX_SPAWN_BACKGROUND);
+    status = 0x55;
+    expect("NOHANG while the child runs", rorthox_wait(pid, &status, RORTHOX_WAIT_NOHANG), 0);
+    expect("NOHANG writes no status", status, 0x55);
+    create("0:/WAIT1.TXT");
+    int res = 0;
+    for (int i = 0; i < POLLS && res == 0; i++)
+    {
+        sleep(10);
+        res = rorthox_wait(pid, &status, RORTHOX_WAIT_NOHANG);
+    }
+    expect("NOHANG once the child ended: its pid", res, pid);
+    expect("and its status", status, 0);
+    expect("a second wait for it", rorthox_wait(pid, &status, 0), -ECHILD);
+    expect("wait for the caller itself", rorthox_wait(self, &status, 0), -ECHILD);
+    tap_ok(self != 1, "the caller is not the first program");
+    expect("wait for the shell", rorthox_wait(1, &status, 0), -ECHILD);
+    expect("wait for a pid nobody has", rorthox_wait(self + 1000, &status, 0), -ECHILD);
+    expect("pid 0", rorthox_wait(0, &status, 0), -EINVARG);
+    expect("an unknown flag", rorthox_wait(self, &status, 2), -EINVARG);
+
+    pid = spawn_words("0:/spchild.elf", "spchild.elf code 0", 0, RORTHOX_SPAWN_BACKGROUND);
+    expect("a NULL status", rorthox_wait(pid, 0, 0), pid);
+
+    // A status the caller can't write is refused before anything else: the record stays. The nap
+    // lets the child end first, so the refused call meets its record; the wait after it must still
+    // find it (a consumed record would give -ECHILD).
+    pid = spawn_words("0:/spchild.elf", "spchild.elf code 5", 0, RORTHOX_SPAWN_BACKGROUND);
+    sleep(500);
+    expect("a status in kernel memory", rorthox_wait(pid, (int *)0x100000, 0), -EINVARG);
+    status = 0;
+    expect("the status stayed for a later wait", rorthox_wait(pid, &status, 0), pid);
+    expect("with the status 5", status, 5);
+
+    // The caller blocks until the child ends: a child that sleeps 300 ms (at least 30 ticks).
+    uint32_t before = rorthox_get_ticks();
+    expect("a child that sleeps 300 ms", run_child("nap", "spchild.elf nap 300"), 0);
+    uint32_t ticks = rorthox_get_ticks() - before;
+    tap_ok(ticks >= 30, "wait returned after the child's sleep");
+    tap_note("ticks", (int)ticks);
+
+    // A foreground child takes the keyboard; when it ends, it comes back here.
+    pid = spawn_words("0:/spchild.elf", "spchild.elf code 0", 0, 0);
+    expect("a foreground child", rorthox_wait(pid, &status, 0), pid);
+    tap_ready("spawntst");
+    int key = poll_key(0);
+    tap_ok(key == 'k', "the keyboard came back when the foreground child ended");
+    tap_note("key", key);
+    return tap_done();
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
+    if (same(mode, "code") && argc > 2)
+    {
+        return number(argv[2]);
+    }
+    if (same(mode, "fault"))
+    {
+        // The kernel image is read-only to a program: the write is a page fault.
+        *(volatile int *)0x100000 = 1;
+        return 1;
+    }
+    if (same(mode, "pledge"))
+    {
+        rorthox_pledge(RORTHOX_PLEDGE_ALL & ~RORTHOX_PLEDGE_RPATH);
+        rorthox_open("0:/spchild.elf", RORTHOX_FILE_READ);
+        return 1;
+    }
+    if (same(mode, "nap") && argc > 2)
+    {
+        sleep(number(argv[2]));
+        return 0;
+    }
+    if (same(mode, "wait"))
+    {
+        return waits();
+    }
     if (same(mode, "report"))
     {
         return report(argc, argv);

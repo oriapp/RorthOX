@@ -165,7 +165,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-irqs` | interrupts per PIC line since boot (the counters syscall 34 returns), then the spurious IRQ 7 and IRQ 15 counts |
 | `rx-ata` | the disk driver: whether its waits poll (boot) or block until IRQ 14, the command in flight, the last status it read (bits named), IRQ 14's count, and how many commands timed out or failed |
 | `rx-locks` | the filesystem lock: the task holding it and its depth (or free, or the booting kernel), the tasks waiting for it in the order they get it, and the task waiting for the disk |
-| `rx-procs` | the process table: slot (also the kernel stack slot), process id, parent's process id, the task's state, program path and current directory; `*` marks the process that gets the keys |
+| `rx-procs` | the process table: slot (also the kernel stack slot), process id, parent's process id, how many ended children's statuses wait hasn't read yet, the task's state, program path and current directory; `*` marks the process that gets the keys |
 
 The shell waits for a key in syscall 33 (one call per key), so a trace of every syscall stays quiet
 while it waits; a program that polls with syscall 2 fills it.

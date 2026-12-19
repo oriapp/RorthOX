@@ -19,7 +19,7 @@
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
 #   rx-locks                    the filesystem lock: owner, depth and waiters; the task waiting for the disk
-#   rx-procs                    the process table: slot, pid, parent pid, task state, path, current directory; * = gets the keys
+#   rx-procs                    the process table: slot, pid, parent pid, unread child exits, task state, path, current directory; * = gets the keys
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -420,7 +420,7 @@ class RxLocks(gdb.Command):
 
 
 class RxProcs(gdb.Command):
-    """The process table: slot, pid, parent pid, task state, program path and current directory. * marks the
+    """The process table: slot, pid, parent pid, unread child exits (wait), task state, program path and current directory. * marks the
     process that gets the keys."""
 
     STATES = {0: "runnable", 1: "sleeping", 2: "waiting for a key", 3: "blocked"}
@@ -445,8 +445,8 @@ class RxProcs(gdb.Command):
             else:
                 number = int(task["state"])
                 state = self.STATES.get(number, "state %d?" % number)
-            print("%s slot %-2d pid %-3d parent %-3d %-18s %-24s cwd %s" %
-                  ("*" if int(process) == owner else " ", slot, int(p["pid"]), int(p["parent_pid"]), state,
+            print("%s slot %-2d pid %-3d parent %-3d exits %-2d %-18s %-24s cwd %s" %
+                  ("*" if int(process) == owner else " ", slot, int(p["pid"]), int(p["parent_pid"]), int(p["exits_count"]), state,
                    rx_text(p["filename"]), rx_text(p["cwd"])))
             count += 1
         if count == 0:

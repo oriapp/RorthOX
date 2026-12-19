@@ -128,6 +128,8 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
     // Leave the task's page directory before process_terminate frees it
     kernel_page();
     protocol_line(PROTOCOL_FAULT, itoa(interrupt), task->process->filename);
+    // The status wait reports for a program a CPU exception ended
+    task->process->exit_status = -EFAULT;
     if (process_terminate(task->process) < 0)
     {
         exception_fatal_stop(interrupt, frame, cr2, "Failed to terminate faulting process");
