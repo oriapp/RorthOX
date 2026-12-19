@@ -5,7 +5,8 @@
 # read or wrote. Host check first (scripts/tests/host/syscall-trace.c: the decoder over a fake
 # user memory), then two boots of a copy of bin/os.bin with programs/trctest and programs/trcset.
 # trctest makes a few calls (a missing file, a file written and read back, a pointer nobody owns,
-# get_ticks) and exits with 0 when every call gave what it should. What is read here is the call
+# trace given a pointer nobody owns (-EFAULT) and a 32 character name (-EINVARG), get_ticks) and
+# exits with 0 when every call gave what it should. What is read here is the call
 # name, the result name (ENOENT), the bytes shown for a write and a read, and "<bad>".
 #   word   Multiboot boot with the boot word strace=trctest.elf: trctest's calls are logged, its
 #          exit status is still 0 (tracing changes no result), all lines are of one process, and
@@ -62,7 +63,7 @@ if wait_shell "$BOOT_TIMEOUT"; then
     check_that "word: the read shows the bytes it wrote after the call" \
         has '^pid [0-9]+ < file_read = 14 arg2="hello \\"trace\\"\\n"$'
     check_that "word: a pointer nobody owns shows as bad" has '^pid [0-9]+ > file_open\(0x0*10 <bad>, '
-    check_that "word: and the call is refused (EINVARG)" has '^pid [0-9]+ < file_open = -[0-9]+ EINVARG$'
+    check_that "word: and the call is refused (EFAULT)" has '^pid [0-9]+ < file_open = -[0-9]+ EFAULT$'
     check_that "word: get_ticks returns a number" has '^pid [0-9]+ < get_ticks = [0-9]+$'
     check_that "word: exit never returns, so it has an enter line and no exit line" \
         test "$(trace_lines | grep -c ' > exit(')" = 1 -a "$(trace_lines | grep -c ' < exit')" = 0

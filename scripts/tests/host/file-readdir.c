@@ -11,8 +11,9 @@
  *   0x00403000  page 3  not the program's; nothing else is the program's either
  *
  * The stand-ins for task.c follow its rules: task_validate_user_span() and task_copy_to_user()
- * need every byte in a writable page of the program, task_copy_path_from_user() copies up to the
- * NUL from readable pages and refuses a path with no NUL in its 260 bytes. The three operands go
+ * need every byte in a writable page of the program (else -EFAULT), task_copy_path_from_user() copies
+ * up to the NUL from readable pages (else -EFAULT) and refuses a path with no NUL in its 260 bytes
+ * (-EINVARG). The three operands go
  * to the handler as its arguments, as syscall_dispatch() passes them. Every call records:
  *   - whether the whole 280-byte output was checked as writable, before any directory walk
  *     (filesystem->readdir is wrapped to count walks);
@@ -28,7 +29,7 @@
  *            when that record has a second LAST flag); a deleted record is skipped; a directory
  *            whose record has a size is listed with size 0
  *   paths    a file, missing names, bad syntax: their errors, no copy-out
- *   pointers bad output and path pointers: -EINVARG, no walk, nothing
+ *   pointers bad output and path pointers: -EFAULT, no walk, nothing
  *            written; good pointers at the very edge of the program's memory work
  *   failures every allocation and every disk read failing in turn: an error, nothing written,
  *            nothing left allocated
@@ -141,7 +142,8 @@ int task_copy_path_from_user(struct task *task, struct user_ptr from, char *out,
     uint32_t address = from.addr;
     for (uint32_t i = 0; i < size; i++)
     {
-        if (!user_ok(address + i, 1, 0)) return -EINVARG;
+        if (!user_ok(address + i, 1, 0))
+            return -EFAULT;
         out[i] = *user(address + i);
         if (!out[i]) return 0;
     }
@@ -156,14 +158,15 @@ int task_validate_user_span(struct task *task, struct user_ptr span, uint32_t si
     {
         validated_whole_first = 1;
     }
-    return user_ok(address, size, write) ? 0 : -EINVARG;
+    return user_ok(address, size, write) ? 0 : -EFAULT;
 }
 
 int task_copy_to_user(struct task *task, struct user_ptr to, const void *source, uint32_t size)
 {
     uint32_t destination = to.addr;
     copies++;
-    if (copy_out_fails || !user_ok(destination, size, 1)) return -EINVARG;
+    if (copy_out_fails || !user_ok(destination, size, 1))
+        return -EFAULT;
     memcpy(user(destination), (void *)source, size);
     return 0;
 }
@@ -482,30 +485,30 @@ static void pointers_part(void)
         // Output pointers.
         user_reset();
         res = call(put(PATHS, "0:/"), k, 0);
-        REFUSED(res, -EINVARG, "output NULL");
+        REFUSED(res, -EFAULT, "output NULL");
         user_reset();
         res = call(put(PATHS, "0:/"), k, 0x00100000);
-        REFUSED(res, -EINVARG, "output in the kernel");
+        REFUSED(res, -EFAULT, "output in the kernel");
         user_reset();
         res = call(put(PATHS, "0:/"), k, UBASE - 140);
-        REFUSED(res, -EINVARG, "output starting before the program's memory");
+        REFUSED(res, -EFAULT, "output starting before the program's memory");
         user_reset();
         res = call(put(PATHS, "0:/"), k, edge - DIRENT + 1);
-        REFUSED(res, -EINVARG, "output with its last byte on a page that isn't the program's");
+        REFUSED(res, -EFAULT, "output with its last byte on a page that isn't the program's");
         user_reset();
         res = call(put(PATHS, "0:/"), k, edge - 140);
-        REFUSED(res, -EINVARG, "output across into a page that isn't the program's");
+        REFUSED(res, -EFAULT, "output across into a page that isn't the program's");
         user_reset();
         page_access[2] = 1;
         res = call(put(PATHS, "0:/"), k, UBASE + 2 * PAGE);
-        REFUSED(res, -EINVARG, "output in a read-only page");
+        REFUSED(res, -EFAULT, "output in a read-only page");
         user_reset();
         page_access[2] = 1;
         res = call(put(PATHS, "0:/"), k, UBASE + 2 * PAGE - 8);
-        REFUSED(res, -EINVARG, "output with all but 8 bytes in a read-only page");
+        REFUSED(res, -EFAULT, "output with all but 8 bytes in a read-only page");
         user_reset();
         res = call(put(PATHS, "0:/"), k, 0xFFFFFF00u);
-        REFUSED(res, -EINVARG, "output wrapping past 4 GiB");
+        REFUSED(res, -EFAULT, "output wrapping past 4 GiB");
         user_reset();
         res = call(put(PATHS, "0:/"), k, edge - DIRENT);
         CHECK(res == (pass ? 0 : 2) && validated_whole_first && (pass ? !changed : whole(entry(edge - DIRENT))),
@@ -513,14 +516,14 @@ static void pointers_part(void)
         // Path pointers.
         user_reset();
         res = call(0, k, OUT);
-        REFUSED(res, -EINVARG, "path NULL");
+        REFUSED(res, -EFAULT, "path NULL");
         user_reset();
         res = call(0x00100000, k, OUT);
-        REFUSED(res, -EINVARG, "path in the kernel");
+        REFUSED(res, -EFAULT, "path in the kernel");
         user_reset();
         memcpy(user(edge - 7), "0:/ldir", 7);
         res = call(edge - 7, k, OUT);
-        REFUSED(res, -EINVARG, "path unterminated at a page that isn't the program's");
+        REFUSED(res, -EFAULT, "path unterminated at a page that isn't the program's");
         user_reset();
         res = call(put(edge - 8, "0:/ldir"), pass ? 64 : 0, OUT);
         CHECK(res == (pass ? 0 : 3), "path ending at the edge of the program's memory: %d", res);
@@ -538,14 +541,14 @@ static void pointers_part(void)
         user_reset();
         page_access[0] = 0;
         res = call(PATHS, k, OUT);
-        REFUSED(res, -EINVARG, "path in a page that isn't the program's");
+        REFUSED(res, -EFAULT, "path in a page that isn't the program's");
     }
     // A copy-out that fails after a good walk: an error, nothing written.
     user_reset();
     copy_out_fails = 1;
     res = call(put(PATHS, "0:/"), 0, OUT);
     copy_out_fails = 0;
-    CHECK(res == -EINVARG && copies == 1 && !changed, "failed copy-out: %d, memory %s", res, changed ? "changed" : "same");
+    CHECK(res == -EFAULT && copies == 1 && !changed, "failed copy-out: %d, memory %s", res, changed ? "changed" : "same");
     part("pointers", f0, c0);
 }
 

@@ -11,7 +11,7 @@
 #    esp in a freed page, esp 0xfffffff0 and null ds/es/fs/gs (they come back as the user data
 #    selector); get_ticks and getkey with garbage in all six argument registers; 500 seeded sums
 #    with random registers and a random esp; a bad pointer in ebx (print), ecx (rename, klog_read)
-#    and edx (readdir) gives -EINVARG and changes nothing; syscall 8 with esp in a freed page writes
+#    and edx (readdir) gives -EFAULT and changes nothing; syscall 8 with esp in a freed page writes
 #    argc/argv; numbers past the table return 0; a sleep and a syscall 7 that starts blank.elf come
 #    back through task_return with every register but eax kept. Both programs must end, syscheck.elf
 #    with status 0, and the shell must still start a program afterwards.

@@ -97,8 +97,8 @@ static int tree(void)
     go("empty path", "", -EINVARG, "0:/SUB/DEEP/LEAF");
     go("trailing slash", "..//", -EINVARG, "0:/SUB/DEEP/LEAF");
     go("empty component", "0:/SUB//DEEP", -EINVARG, "0:/SUB/DEEP/LEAF");
-    go("NULL", 0, -EINVARG, "0:/SUB/DEEP/LEAF");
-    go("kernel address", (const char *)0x100000, -EINVARG, "0:/SUB/DEEP/LEAF");
+    go("NULL", 0, -EFAULT, "0:/SUB/DEEP/LEAF");
+    go("kernel address", (const char *)0x100000, -EFAULT, "0:/SUB/DEEP/LEAF");
     memset(far, 'a', 300);
     go("no NUL in 300 bytes", far, -EINVARG, "0:/SUB/DEEP/LEAF");
     go("back to the root", "0:/", 0, "0:/");
@@ -109,11 +109,11 @@ static int tree(void)
     bad_getcwd("size 0", buf, 0, -EINVARG, 16);
     bad_getcwd("size one short of the NUL", buf, len, -EINVARG, 16);
     bad_getcwd("size 1", buf, 1, -EINVARG, 16);
-    bad_getcwd("NULL buffer", 0, 64, -EINVARG, 0);
-    bad_getcwd("kernel buffer", (char *)0x100000, 64, -EINVARG, 0);
-    bad_getcwd("read-only buffer", (char *)"read-only 0123456789 0123456789 0123456789", 40, -EINVARG, 0);
+    bad_getcwd("NULL buffer", 0, 64, -EFAULT, 0);
+    bad_getcwd("kernel buffer", (char *)0x100000, 64, -EFAULT, 0);
+    bad_getcwd("read-only buffer", (char *)"read-only 0123456789 0123456789 0123456789", 40, -EFAULT, 0);
     // all size bytes must be writable, also the ones the answer does not use: 64 owned bytes, size 65
-    bad_getcwd("buffer 1 byte too short for its size", rest, 65, -EINVARG, 64);
+    bad_getcwd("buffer 1 byte too short for its size", rest, 65, -EFAULT, 64);
     memset(buf, MARK, 32);
     int res = rorthox_getcwd(buf, len + 1);
     tap_ok(res == (int)len + 1 && same(buf, "0:/SUB/DEEP"), "exact fit: length with the NUL, text right");

@@ -9,7 +9,7 @@
 # sleep and no counter goes back; sizes of 4, 7, 8, 63, 64, 65, 68 and 0xffffffff bytes write as many
 # whole counters as fit (at most 16) and nothing around them, also at odd addresses; a size below 4
 # gives -EINVARG for any pointer; a NULL, kernel, read-only, freed, across-the-end-of-the-stack or
-# across-the-end-of-an-allocation buffer gives -EINVARG and writes nothing. The program must end
+# across-the-end-of-an-allocation buffer gives -EFAULT and writes nothing. The program must end
 # with status 0 and the kernel must not panic. bin/os.bin itself must not change.
 #
 # The spurious IRQ 7 and 15 counters are not part of the call (irq-spurious.sh checks them).

@@ -78,7 +78,7 @@ with syscall 32 (`rorthox_get_time`, [the syscall reference](syscalls.md)) as a 
   23, day 0 or above 31, month 0 or above 12), PM in 24-hour mode and hour 0 in 12-hour mode give `-EIO`.
 - **Lost power:** status D bit 7 clear means the clock lost its power and holds garbage; the reader gives `-EIO`.
 - On any error nothing is written to the program's buffer. The syscall checks the whole buffer before it reads the
-  clock (`-EINVARG` for one the program can't write).
+  clock (`-EFAULT` for one the program can't write).
 - QEMU starts the clock at the host's time in UTC, or at `-rtc base=<date>T<time>` (`clock=vm` makes it run with the guest).
 
 ## Interrupt lines

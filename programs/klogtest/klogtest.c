@@ -182,7 +182,7 @@ static int walk_cut(unsigned int len, uint32_t *end)
     return calls;
 }
 
-// Bad pointers and lengths: -EINVARG, and the cursor and the buffer as they were.
+// Bad pointers: -EFAULT; lengths below 2: -EINVARG; and the cursor and the buffer as they were.
 static void refusals(uint32_t end)
 {
     struct chunk c;
@@ -198,7 +198,7 @@ static void refusals(uint32_t end)
     int b = rorthox_klog_read(&cursor, code, CHUNK);
     int n = rorthox_klog_read(&cursor, 0, CHUNK);
     memcpy(probe, code, sizeof(probe));
-    tap_ok(a == -EINVARG && b == -EINVARG && n == -EINVARG && zero == 0 && cursor == end && memcmp(probe, keep, sizeof(probe)) == 0,
+    tap_ok(a == -EFAULT && b == -EFAULT && n == -EFAULT && zero == 0 && cursor == end && memcmp(probe, keep, sizeof(probe)) == 0,
            "a buffer the program can't write is refused, also with nothing left to read");
 
     // A cursor like that: the buffer is not written either.
@@ -207,7 +207,7 @@ static void refusals(uint32_t end)
     b = rorthox_klog_read((uint32_t *)code, c.text, CHUNK);
     n = rorthox_klog_read(0, c.text, CHUNK);
     memcpy(probe, code, sizeof(probe));
-    tap_ok(a == -EINVARG && b == -EINVARG && n == -EINVARG && guard_from(&c, 0) && memcmp(probe, keep, sizeof(probe)) == 0,
+    tap_ok(a == -EFAULT && b == -EFAULT && n == -EFAULT && guard_from(&c, 0) && memcmp(probe, keep, sizeof(probe)) == 0,
            "a cursor the program can't write is refused, the buffer is not written");
 
     // The buffer, then the cursor, run over the end of a 64-byte allocation: with data waiting
@@ -218,9 +218,9 @@ static void refusals(uint32_t end)
     for (int i = 0; i < 2; i++)
     {
         uint32_t at = i ? end : 0;
-        straddle = straddle && rorthox_klog_read(&at, block + 32, 64) == -EINVARG && at == (i ? end : 0);
+        straddle = straddle && rorthox_klog_read(&at, block + 32, 64) == -EFAULT && at == (i ? end : 0);
         uint32_t *cursor_at_edge = (uint32_t *)(block + 62);
-        straddle = straddle && rorthox_klog_read(cursor_at_edge, c.text, CHUNK) == -EINVARG;
+        straddle = straddle && rorthox_klog_read(cursor_at_edge, c.text, CHUNK) == -EFAULT;
     }
     for (int i = 0; i < 64; i++)
     {

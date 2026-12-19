@@ -18,7 +18,7 @@ int __wrap_task_copy_from_user(struct task *task,void *buffer,struct user_ptr ad
 {
     if(address.addr==forbidden && forbidden) forbidden_read++;
     if(size==sizeof(struct command_argument)) copied_nodes++;
-    return __real_task_copy_from_user ? __real_task_copy_from_user(task,buffer,address,size) : -EINVARG;
+    return __real_task_copy_from_user ? __real_task_copy_from_user(task, buffer, address, size) : -EFAULT;
 }
 int __real_process_switch(struct process *);
 int __wrap_process_switch(struct process *p)
@@ -52,6 +52,8 @@ static int command_case(int mode)
     }
     uint32_t operand=(uint32_t)(unsigned long)list;
     int good=mode==0 || mode==1 || mode==12 || mode==13 || mode==14;
+    /* A list or node the caller can't read is -EFAULT; a malformed list -EINVARG. */
+    int fault = mode == 2 || mode == 6 || mode == 7 || mode == 19;
     int count=RORTHOX_MAX_COMMAND_ARGUMENTS;
     if(mode==0) {list[0].next=0;count=1;}
     if(mode==2) operand=0;
@@ -107,8 +109,8 @@ static int command_case(int mode)
     else
     {
         host_snapshot_take(&after,message,sizeof(message));
-        bad=started || (int)(long)rc!=-EINVARG || loaded || forbidden_read ||
-            host_snapshot_compare(&before,&after,message,sizeof(message));
+        bad = started || (int)(long)rc != (fault ? -EFAULT : -EINVARG) || loaded || forbidden_read ||
+              host_snapshot_compare(&before, &after, message, sizeof(message));
     }
     bad |= memcmp(list,saved,sizeof(saved))!=0 || host_open_files || kalloc_bad_frees() || kalloc_poison_errors();
     printf("command case %d started=%d result=%d loads=%d forbidden=%d failed=%d\n",mode,started,(int)(long)rc,loaded,forbidden_read,bad);

@@ -24,15 +24,15 @@ static int zero_tail(const char *s, int size)
 
 static int bad_cases, bad_failed;
 
-// One call that must give -EINVARG and leave the size bytes at watch as they were.
-static void bad(const char *what, const char *path, uint32_t cursor, void *out, unsigned char *watch, int size)
+// One call that must give want and leave the size bytes at watch as they were.
+static void bad(const char *what, const char *path, uint32_t cursor, void *out, unsigned char *watch, int size, int want)
 {
     for (int i = 0; i < size; i++) watch[i] = 0xA5;
     int res = rorthox_readdir(path, cursor, out);
     int written = 0;
     for (int i = 0; i < size; i++) if (watch[i] != 0xA5) written = 1;
     bad_cases++;
-    if (res != -EINVARG || written)
+    if (res != want || written)
     {
         printf("fstest: bad FAIL %s cursor %i result %i%s\n", what, (int)cursor, res, written ? " wrote" : "");
         tap_fail("bad", what);
@@ -64,20 +64,20 @@ static int bad_mode(const char *dir)
     for (int c = 0; c < 2; c++)
     {
         uint32_t k = c ? end : 0;
-        bad("NULL output", dir, k, 0, 0, 0);
-        bad("kernel output", dir, k, (void *)0x100000, 0, 0);
-        bad("read-only output", dir, k, (void *)"read-only", 0, 0);
-        bad("output 1 byte past an allocation", dir, k, small, (unsigned char *)small, 279);
-        bad("output across a freed page", dir, k, p + 4096 - 140, (unsigned char *)p + 4096 - 140, 140);
-        bad("NULL path", 0, k, &out, mine, sizeof(out));
-        bad("kernel path", (const char *)0x100000, k, &out, mine, sizeof(out));
-        bad("path without NUL in 260 bytes", path, k, &out, mine, sizeof(out));
+        bad("NULL output", dir, k, 0, 0, 0, -EFAULT);
+        bad("kernel output", dir, k, (void *)0x100000, 0, 0, -EFAULT);
+        bad("read-only output", dir, k, (void *)"read-only", 0, 0, -EFAULT);
+        bad("output 1 byte past an allocation", dir, k, small, (unsigned char *)small, 279, -EFAULT);
+        bad("output across a freed page", dir, k, p + 4096 - 140, (unsigned char *)p + 4096 - 140, 140, -EFAULT);
+        bad("NULL path", 0, k, &out, mine, sizeof(out), -EFAULT);
+        bad("kernel path", (const char *)0x100000, k, &out, mine, sizeof(out), -EFAULT);
+        bad("path without NUL in 260 bytes", path, k, &out, mine, sizeof(out), -EINVARG);
         memcpy(p + 4096 - n, (void *)dir, n);
-        bad("path unterminated at a freed page", p + 4096 - n, k, &out, mine, sizeof(out));
+        bad("path unterminated at a freed page", p + 4096 - n, k, &out, mine, sizeof(out), -EFAULT);
     }
     if (bad_failed) return 1;
     printf("fstest: bad %i cases PASS\n", bad_cases);
-    tap_ok(bad_cases > 0, "bad: every bad pointer refused with -EINVARG and nothing written");
+    tap_ok(bad_cases > 0, "bad: every bad pointer refused with -EFAULT, an unterminated path with -EINVARG, nothing written");
     return 0;
 }
 
@@ -125,7 +125,7 @@ static int open_long_test(void)
     fd = 0;
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_open_long(unterminated, 0) == -EINVARG, "unterminated path");
-    EXPECT(rorthox_open_long(0, 0) == -EINVARG && rorthox_open_long((char *)0x100000, 0) == -EINVARG, "bad path pointers");
+    EXPECT(rorthox_open_long(0, 0) == -EFAULT && rorthox_open_long((char *)0x100000, 0) == -EFAULT, "bad path pointers");
     EXPECT(rorthox_open_long("0:/Mixed.txt", 3) == -EINVARG && rorthox_open_long("0:/Mixed.txt", -1) == -EINVARG, "bad modes");
     EXPECT(rorthox_open_long("0://bad", 0) == -EINVARG && rorthox_open_long("0:/missing.txt", 0) == -ENOENT, "failed opens");
     for (int mode = 0; mode <= 2; mode++) EXPECT(rorthox_open_long("0:/full", mode) == -EINVARG, "directory refused");
@@ -139,7 +139,7 @@ static int open_long_test(void)
     EXPECT(span, "allocations");
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 13; i++) span[4096 + i] = "0:/Mixed.txt"[i];
-    EXPECT(rorthox_open_long(span + 4096, 0) == -EINVARG, "partial path ownership");
+    EXPECT(rorthox_open_long(span + 4096, 0) == -EFAULT, "partial path ownership");
     free(span); span = 0;
     for (int i = 0; i < RORTHOX_FILE_MAX_OPEN; i++)
     {
@@ -149,7 +149,7 @@ static int open_long_test(void)
     EXPECT(rorthox_open_long("0:/Long created name.txt", RORTHOX_FILE_WRITE) == -EMFILE, "17th truncate");
     EXPECT(rorthox_open_long("0:/Should not exist.txt", RORTHOX_FILE_WRITE) == -EMFILE, "17th create");
     EXPECT(rorthox_open_long("0://bad", RORTHOX_FILE_WRITE) == -EMFILE, "17th malformed path");
-    EXPECT(rorthox_open_long(0, 0) == -EINVARG && rorthox_open_long(unterminated, 0) == -EINVARG, "copy precedes handle limit");
+    EXPECT(rorthox_open_long(0, 0) == -EFAULT && rorthox_open_long(unterminated, 0) == -EINVARG, "copy precedes handle limit");
     for (int i = 0; i < RORTHOX_FILE_MAX_OPEN; i++)
     {
         EXPECT(rorthox_stat(handles[i], &stat) == 0 && stat.filesize == 5, "handle table changed");
@@ -222,12 +222,12 @@ static int unlink_test(void)
            "path syntax");
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_unlink(unterminated) == -EINVARG, "unterminated path");
-    EXPECT(rorthox_unlink(0) == -EINVARG && rorthox_unlink((char *)0x100000) == -EINVARG, "bad path pointers");
+    EXPECT(rorthox_unlink(0) == -EFAULT && rorthox_unlink((char *)0x100000) == -EFAULT, "bad path pointers");
     span = malloc(4097);
     EXPECT(span, "allocation");
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 11; i++) span[4096 + i] = "0:/KEEP.TXT"[i];
-    EXPECT(rorthox_unlink(span + 4096) == -EINVARG, "partial path ownership");
+    EXPECT(rorthox_unlink(span + 4096) == -EFAULT, "partial path ownership");
     fd = rorthox_open("0:/KEEP.TXT", RORTHOX_FILE_READ);
     EXPECT(fd == 1 && rorthox_read(fd, text, 4) == 4 && strncmp(text, "keep", 4) == 0, "refused calls left KEEP.TXT");
     EXPECT(rorthox_close(fd) == 0, "keep close");
@@ -313,12 +313,12 @@ static int mkdir_test(void)
            "path syntax");
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_mkdir(unterminated) == -EINVARG, "unterminated path");
-    EXPECT(rorthox_mkdir(0) == -EINVARG && rorthox_mkdir((char *)0x100000) == -EINVARG, "bad path pointers");
+    EXPECT(rorthox_mkdir(0) == -EFAULT && rorthox_mkdir((char *)0x100000) == -EFAULT, "bad path pointers");
     span = malloc(4097);
     EXPECT(span, "allocation");
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 11; i++) span[4096 + i] = "0:/SPANDIR"[i];
-    EXPECT(rorthox_mkdir(span + 4096) == -EINVARG, "partial path ownership");
+    EXPECT(rorthox_mkdir(span + 4096) == -EFAULT, "partial path ownership");
     EXPECT(rorthox_open_long("0:/SPANDIR", RORTHOX_FILE_READ) == -ENOENT &&
         rorthox_open_long("0:/rodir/x", RORTHOX_FILE_READ) == -ENOENT, "refused calls made nothing");
     failed = 0;
@@ -383,13 +383,13 @@ static int rmdir_test(void)
     EXPECT(rorthox_mkdir("0:/EMPTY") == 0 && rorthox_rmdir("0:/EMPTY") == 0, "name reused");
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_rmdir(unterminated) == -EINVARG, "unterminated path");
-    EXPECT(rorthox_rmdir(0) == -EINVARG && rorthox_rmdir((char *)0x100000) == -EINVARG, "bad path pointers");
+    EXPECT(rorthox_rmdir(0) == -EFAULT && rorthox_rmdir((char *)0x100000) == -EFAULT, "bad path pointers");
     span = malloc(4097);
     EXPECT(span, "allocation");
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 7; i++) span[4096 + i] = "0:/sub"[i];
-    EXPECT(rorthox_mkdir("0:/sub") == 0 && rorthox_rmdir(span + 4096) == -EINVARG && !absent("0:/sub"),
-        "partial path ownership");
+    EXPECT(rorthox_mkdir("0:/sub") == 0 && rorthox_rmdir(span + 4096) == -EFAULT && !absent("0:/sub"),
+           "partial path ownership");
     EXPECT(rorthox_rmdir("0:/sub") == 0, "partial path cleanup");
     EXPECT(!absent("0:/live") && !absent("0:/hidden") && !absent("0:/orphan") && !absent("0:/rodir") &&
         !absent("0:/rop/child"), "refused directories stay");
@@ -491,12 +491,12 @@ static int rename_test(void)
     EXPECT(rorthox_rename("0:/RO.TXT", "0:/RO2.TXT") == -ERDONLY && rorthox_rename("0:/rodir/R.TXT", "0:/R.TXT") == -ERDONLY &&
         rorthox_rename("0:/KEEP.TXT", "0:/rodir/K.TXT") == -ERDONLY && rorthox_rename("0:/rodir", "0:/d/rodir") == -ERDONLY,
         "read-only");
-    EXPECT(rorthox_rename(0, "0:/x.txt") == -EINVARG && rorthox_rename((char *)0x100000, "0:/x.txt") == -EINVARG,
-        "bad first pointer");
+    EXPECT(rorthox_rename(0, "0:/x.txt") == -EFAULT && rorthox_rename((char *)0x100000, "0:/x.txt") == -EFAULT,
+           "bad first pointer");
     // A refused source leaves a valid new name in the kernel's copy: the second path must still be checked.
     EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT, "stale second copy");
-    EXPECT(rorthox_rename("0:/KEEP.TXT", 0) == -EINVARG && rorthox_rename("0:/KEEP.TXT", (char *)0x100000) == -EINVARG,
-        "bad second pointer");
+    EXPECT(rorthox_rename("0:/KEEP.TXT", 0) == -EFAULT && rorthox_rename("0:/KEEP.TXT", (char *)0x100000) == -EFAULT,
+           "bad second pointer");
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     memcpy(unterminated, "0:/", 3);
     EXPECT(rorthox_rename(unterminated, "0:/x.txt") == -EINVARG, "unterminated first path");
@@ -507,8 +507,8 @@ static int rename_test(void)
     // Mapped padding is writable, but not owned for syscall copying.
     for (int i = 0; i < 10; i++) span[4096 + i] = "0:/K3.TXT"[i];
     EXPECT(rorthox_rename("0:/missing.txt", "0:/Fresh name.txt") == -ENOENT &&
-        rorthox_rename("0:/KEEP.TXT", span + 4096) == -EINVARG && rorthox_rename(span + 4096, "0:/K4.TXT") == -EINVARG,
-        "partial path ownership");
+               rorthox_rename("0:/KEEP.TXT", span + 4096) == -EFAULT && rorthox_rename(span + 4096, "0:/K4.TXT") == -EFAULT,
+           "partial path ownership");
     EXPECT(holds("0:/KEEP.TXT", "keep", 4) && listed_as("0:/", "KEEP.TXT") && absent("0:/Fresh name.txt") &&
         absent("0:/K2.TXT") && absent("0:/K3.TXT") && absent("0:/K4.TXT") && absent("0:/rodir/K.TXT") &&
         holds("0:/RO.TXT", "ro", 2) && holds("0:/rodir/R.TXT", "r", 1), "refused calls changed nothing");

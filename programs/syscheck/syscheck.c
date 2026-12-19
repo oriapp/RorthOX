@@ -53,20 +53,6 @@ static void expect(const char *name, int got, int want)
     tap_fail(name, reason);
 }
 
-/* One result: passed if <got> is an error (below 0). */
-static void expect_error(const char *name, int got)
-{
-    char reason[48];
-    if (got < 0)
-    {
-        tap_ok(true, name);
-        return;
-    }
-    strcpy(reason, "got ");
-    strcpy(reason + strlen(reason), itoa(got));
-    tap_fail(name, reason);
-}
-
 static int no_memory(void)
 {
     tap_fail("allocate memory", "malloc failed");
@@ -94,25 +80,25 @@ static int arguments_test(int argc, char **argv)
     tap_ok(arguments_ok(&zeroed, argc, argv), "arguments into a zeroed global");
     unsigned char before[16];
     for (int i = 0; i < 16; i++) before[i] = ((volatile unsigned char *)readonly)[i];
-    expect("read-only memory is refused", get_arguments((void *)readonly), -2);
+    expect("read-only memory is refused", get_arguments((void *)readonly), -EFAULT);
     tap_ok(same(readonly, before, 16), "read-only memory is unchanged");
     /* Memory the program doesn't own: syscall 8 must refuse it and write nothing. The program can't
        read it (a page fault), so the script reads its physical bytes at the two "# ready syscheck"
        markers around the call. */
     tap_ready("syscheck");
     rorthox_getkeyblock();
-    expect("unowned memory is refused", get_arguments((void *)0x800000), -2);
+    expect("unowned memory is refused", get_arguments((void *)0x800000), -EFAULT);
     tap_ready("syscheck");
     rorthox_getkeyblock();
     /* Only four of eight bytes are owned: refusal must not store argc first. */
     unsigned char *tiny = malloc(4);
     if (!tiny) return no_memory();
     memset(tiny, 0x5a, 4);
-    expect("four owned bytes are refused", get_arguments((void *)tiny), -2);
+    expect("four owned bytes are refused", get_arguments((void *)tiny), -EFAULT);
     int untouched = 1;
     for (int i = 0; i < 4; i++) untouched &= tiny[i] == 0x5a;
     tap_ok(untouched, "the four owned bytes are unchanged");
-    expect("syscall 8 into the end of the address space is refused", get_arguments((void *)0xfffffffcU), -2);
+    expect("syscall 8 into the end of the address space is refused", get_arguments((void *)0xfffffffcU), -EFAULT);
     tap_ok(arguments_ok(&stack, argc, argv), "arguments into the stack again");
     free(tiny); free(heap);
     return tap_done();
@@ -126,7 +112,7 @@ static int freed_arguments_test(int argc, char **argv)
     /* Keep the target in the second page, away from one-block print buffers. */
     unsigned int address = (unsigned int)(memory + 4096);
     free(memory);
-    expect("a freed target is refused", get_arguments((void *)address), -2);
+    expect("a freed target is refused", get_arguments((void *)address), -EFAULT);
     tap_ok(arguments_ok(&stack, argc, argv), "arguments into the stack afterwards");
     return tap_done();
 }
@@ -134,9 +120,9 @@ static int freed_arguments_test(int argc, char **argv)
 static struct command_argument data_node = { "child", 0 };
 static const struct command_argument read_node = { "child", 0 };
 
-static void rejected(const char *name, struct command_argument *root)
+static void rejected(const char *name, struct command_argument *root, int want)
 {
-    expect(name, rorthox_system(root), -2);
+    expect(name, rorthox_system(root), want);
 }
 
 /* The cases of syscall 7 that must be refused: results and the plan are written here. */
@@ -156,7 +142,7 @@ static int command_refused(const char *mode)
         free(memory);
         if (!strncmp(mode, "freenext", 9)) root.next = stale;
         int rc = rorthox_system(root.next ? &root : stale);
-        expect("freed memory is refused", rc, -2);
+        expect("freed memory is refused", rc, -EFAULT);
         free(guard);
         return tap_done();
     }
@@ -167,33 +153,38 @@ static int command_refused(const char *mode)
     strcpy(nodes[0].argument, "syscheck.elf");
     if (!strncmp(mode,"bad",4))
     {
-        rejected("a NULL list", 0);
-        rejected("an unowned list", (void *)0x800000);
-        rejected("a list at the end of the address space", (void *)0xffffff00U);
-        nodes[0].argument[0]=0; rejected("an empty program name", nodes);
-        memset(nodes[0].argument,'x',sizeof(nodes[0].argument)); rejected("an unterminated program name", nodes);
+        rejected("a NULL list", 0, -EFAULT);
+        rejected("an unowned list", (void *)0x800000, -EFAULT);
+        rejected("a list at the end of the address space", (void *)0xffffff00U, -EFAULT);
+        nodes[0].argument[0] = 0;
+        rejected("an empty program name", nodes, -EINVARG);
+        memset(nodes[0].argument, 'x', sizeof(nodes[0].argument));
+        rejected("an unterminated program name", nodes, -EINVARG);
         strcpy(nodes[0].argument,"syscheck.elf");
-        nodes[0].next=(void *)0x800000; rejected("an unowned next node", nodes);
+        nodes[0].next = (void *)0x800000;
+        rejected("an unowned next node", nodes, -EFAULT);
         nodes[0].next=&nodes[1];
-        memset(nodes[1].argument,'x',sizeof(nodes[1].argument)); rejected("an unterminated argument", nodes);
+        memset(nodes[1].argument, 'x', sizeof(nodes[1].argument));
+        rejected("an unterminated argument", nodes, -EINVARG);
         memset(nodes[1].argument,0,sizeof(nodes[1].argument));
         for(int i=0;i<RORTHOX_MAX_COMMAND_ARGUMENTS+1;i++)
         {
             if(i) strcpy(nodes[i].argument,"child");
             nodes[i].next=i<RORTHOX_MAX_COMMAND_ARGUMENTS?&nodes[i+1]:0;
         }
-        rejected("a list of one node too many", nodes);
+        rejected("a list of one node too many", nodes, -EINVARG);
         unsigned char *short_memory=malloc(4093+sizeof(struct command_argument)-1);
         if (!short_memory) return no_memory();
         struct command_argument *short_node=(void *)(short_memory+4093);
         memset(short_node,0,sizeof(*short_node)-1); strcpy(short_node->argument,"syscheck.elf");
-        rejected("a node one byte short of the page end", short_node); free(short_memory);
+        rejected("a node one byte short of the page end", short_node, -EFAULT);
+        free(short_memory);
     }
     else if (!strncmp(mode,"self",5) || !strncmp(mode,"two",4))
     {
         nodes[0].next = mode[0]=='s'?nodes:&nodes[1];
         strcpy(nodes[1].argument,"child"); nodes[1].next=nodes;
-        rejected(mode[0]=='s' ? "a list that points to itself" : "a list of two nodes in a cycle", nodes);
+        rejected(mode[0] == 's' ? "a list that points to itself" : "a list of two nodes in a cycle", nodes, -EINVARG);
     }
     else
     {
@@ -241,17 +232,19 @@ static int pointer_test(void)
     if (!freed || !end) return no_memory();
     strcpy(freed, "syscheck: stale\n");
     free(freed);
-    expect_error("freed string: syscall 1 (print)", print_result(freed));
-    expect_error("unowned string: syscall 1 (print)", print_result((void *)0x800000));
-    expect_error("unowned string: syscall 10 (printc)", printc_result((void *)0x800000, 2));
+    expect("freed string: syscall 1 (print)", print_result(freed), -EFAULT);
+    expect("unowned string: syscall 1 (print)", print_result((void *)0x800000), -EFAULT);
+    expect("unowned string: syscall 10 (printc)", printc_result((void *)0x800000, 2), -EFAULT);
+    expect("NULL string: syscall 1 (print)", print_result(0), -EFAULT);
+    expect("NULL string: syscall 10 (printc)", printc_result(0, 2), -EFAULT);
     /* Load returns 0 on every error, so this only shows that a freed path doesn't fault. */
     expect("freed string: syscall 6 (load) returns 0", load_result(freed), 0);
-    expect_error("freed string: syscall 26 (debug write)", rorthox_debug_write(freed));
-    expect_error("unowned string: syscall 26 (debug write)", rorthox_debug_write((void *)0x800000));
+    expect("freed string: syscall 26 (debug write)", rorthox_debug_write(freed), -EFAULT);
+    expect("unowned string: syscall 26 (debug write)", rorthox_debug_write((void *)0x800000), -EFAULT);
     memset(end, 'A', 4096);
     /* Nothing the program owns follows end: it was allocated after freed and is freed last. */
-    expect_error("unterminated string: syscall 1 (print)", print_result(end + 4096 - 8));
-    expect_error("unterminated string: syscall 26 (debug write)", rorthox_debug_write(end + 4096 - 8));
+    expect("unterminated string: syscall 1 (print)", print_result(end + 4096 - 8), -EFAULT);
+    expect("unterminated string: syscall 26 (debug write)", rorthox_debug_write(end + 4096 - 8), -EFAULT);
     expect("a valid string still prints", print_result("syscheck: valid print\n"), 0);
     free(end);
     /* 1100 bytes that cross a page edge: print copies at most 1023 of them, so the screen
@@ -375,11 +368,11 @@ static int registers_test(int argc, char **argv)
     /* A bad pointer in each argument position reaches that argument's check, and nothing changes. */
     struct raw_call bad = { .eax = SYSCALL_PRINT, .ebx = 0x800000U, .ecx = 0x55555555U, .edx = 0x66666666U,
                             .esi = 0x77777777U, .edi = 0x88888888U, .ebp = 0x99999999U, .esp = GOOD_ESP };
-    expect_kept("print with 0x800000 in ebx", &bad, -2);
+    expect_kept("print with 0x800000 in ebx", &bad, -EFAULT);
     bad.eax = SYSCALL_RENAME;
     bad.ebx = (uint32_t)"0:/blank.elf";
     bad.ecx = 0x100000U;
-    expect_kept("rename with 0x100000 in ecx", &bad, -2);
+    expect_kept("rename with 0x100000 in ecx", &bad, -EFAULT);
     int fd = rorthox_open("0:/blank.elf", RORTHOX_FILE_READ);
     tap_ok(fd > 0, "the old name still opens");
     if (fd > 0) rorthox_close(fd);
@@ -387,18 +380,18 @@ static int registers_test(int argc, char **argv)
     bad.ebx = (uint32_t)"0:/";
     bad.ecx = 0;
     bad.edx = 0xfffffffcU;
-    expect_kept("readdir with 0xfffffffc in edx", &bad, -2);
+    expect_kept("readdir with 0xfffffffc in edx", &bad, -EFAULT);
     unsigned char copy[16];
     for (int i = 0; i < 16; i++) copy[i] = ((volatile unsigned char *)readonly)[i];
     bad.edx = (uint32_t)readonly;
-    expect_kept("readdir into read-only memory in edx", &bad, -2);
+    expect_kept("readdir into read-only memory in edx", &bad, -EFAULT);
     tap_ok(same(readonly, copy, 16), "the read-only memory is unchanged");
     uint32_t cursor = 0;
     bad.eax = SYSCALL_KLOG_READ;
     bad.ebx = (uint32_t)&cursor;
     bad.ecx = 0x100000U;
     bad.edx = 64;
-    expect_kept("klog_read with 0x100000 in ecx", &bad, -2);
+    expect_kept("klog_read with 0x100000 in ecx", &bad, -EFAULT);
     expect("the klog cursor is unchanged", (int)cursor, 0);
 
     /* Syscall 8 with esp in a freed page writes argc and argv to the struct in ebx. */

@@ -111,8 +111,8 @@ The first program gets `PATH=` and the `DEFAULT_PATH` of `config.mk` (`0:/bin/;0
 because paths contain `:`; the read-only shipped programs come first). A program started with syscall 6 or 7 gets a
 copy of its starter's environment. The kernel checks an environment once, when it stores it
 (`kernel/task/environment.c`), and never changes it after: `get_environment` (syscall 37) copies the whole block
-and returns its length, or refuses (`-EINVARG`) a `size` of 0, a buffer the program can't write (all `size` bytes
-are checked) or one too small, and then writes nothing.
+and returns its length, or refuses a buffer the program can't write (`-EFAULT`; all `size` bytes are checked), a
+`size` of 0 or one too small (`-EINVARG`), and then writes nothing.
 
 The user library (`programs/stdlib/src/environment.c`) reads the block into a buffer of the program's own before
 `main`. `getenv(name)` reads that copy; `setenv(name, value)` adds or replaces an entry and `unsetenv(name)` removes
@@ -154,7 +154,7 @@ timer tick or when the caller waits. It takes:
 
 The child begins in the caller's current directory, with the caller's promises (pledge) and trace request, and
 its parent is the caller. The kernel copies the path and both blocks once and checks all of them before it loads
-anything; on any error (`-EINVARG`, `-ENOENT`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 12 slots are taken)
+anything; on any error (`-EFAULT` for a path or block it can't read, `-EINVARG`, `-ENOENT`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 12 slots are taken)
 nothing starts and nothing stays allocated. The argument block's parser is `kernel/task/args.c`.
 
 Limits for now: a background child keeps its slot until it ends, and nothing can end another process yet, so a
@@ -179,7 +179,7 @@ the parent's pid. A record is read once: a second `wait` for the same pid gets `
 wait for a pid that is not a living or unreaped spawned child of the caller (the caller itself, the shell, a
 stranger). The caller uses no CPU while it waits; any child that ends wakes it and it looks again. Flag bit 0,
 `RORTHOX_WAIT_NOHANG` (`include/rorthox/process.h`), returns 0 at once while the child still runs. `-EINVARG`
-for a pid below 1, an unknown flag or a `status` the caller can't write; that is checked before it waits, and the
+for a pid below 1 or an unknown flag, `-EFAULT` for a `status` the caller can't write; that is checked before it waits, and the
 record stays for a later `wait`.
 
 The keyboard goes back too: a process that ends while it has the keyboard hands it to the process it took it from
@@ -229,7 +229,8 @@ is still alive; otherwise to the process in the lowest slot, as before.
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or
   list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
-  a bad pointer can't crash the kernel. The call fails instead and the program carries on. A file read or write
+  a bad pointer can't crash the kernel. The call fails instead (`-EFAULT`, unless its row in
+  [the syscall reference](syscalls.md) says otherwise) and the program carries on. A file read or write
   checks the whole buffer before it touches the disk.
 - **Console:** 80x25 VGA text with colours, scrolling and backspace across rows, and a kernel `printf`. Programs can
   move the cursor back and forth across rows without changing the text (syscall 11); a move off the visible page is

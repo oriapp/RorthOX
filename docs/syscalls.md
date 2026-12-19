@@ -4,6 +4,7 @@ A program calls `int 0x80` with the syscall number in `eax` and argument words 1
 Every argument is one 32-bit word, except `int64_t` and `uint64_t`, which take two: the low half, then the high half (the order of Linux i386). The user function takes them from the stack in the same order, so a call has at most six words, and three 64-bit arguments leave no room for another. On x86-64 a word will be 64 bits and such an argument one register.
 A call that returns leaves the result in `eax`; every other general register comes back as it was.
 Unless a row says otherwise, a negative result is an error (see [the error codes](errors.md)).
+A pointer argument the process doesn't own, or can't write where the call writes, for the bytes the call would touch (NULL included) gives -EFAULT, and an `_In_z_` string longer than its limit gives -EINVARG, unless the row says otherwise.
 A call with the profile `all` exists in every build. Any other profile names a Kconfig option: the call exists only in builds that turn it on (`TEST_HOOKS`: the debug and test builds). A build without the call, and every build for a retired row (`none`), answers it with `-ENOSYS`, like a number outside the table.
 
 The annotations in front of an argument say what the kernel does with it. The names are the ones FreeBSD uses in `syscalls.master`, from Microsoft's SAL 2.0; `_In_z_(N)` and `_Addr_` are RorthOX's own. Every pointer has exactly one of these:
@@ -73,7 +74,7 @@ returns the sum of two integers
 
 ### 1 print
 
-prints a string (copied through a 1 KiB kernel buffer)
+prints a string (copied through a 1 KiB kernel buffer); a `message` the process can't read returns -EFAULT (was -EINVARG)
 
 ### 2 getkey
 
@@ -97,11 +98,11 @@ finds the program using [PROGRAM_SEARCH_PATHS](processes.md#program-lookup), loa
 
 ### 7 invoke_system_command
 
-runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](processes.md#program-lookup). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error
+runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](processes.md#program-lookup). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error: -EFAULT for a NULL list or a node the process can't read (was -EINVARG)
 
 ### 8 get_program_arguments
 
-writes `argc`/`argv` into a writable struct the process owns
+writes `argc`/`argv` into a writable struct the process owns; a struct the process can't write returns -EFAULT (was -EINVARG) and nothing is written
 
 ### 9 exit
 
@@ -109,7 +110,7 @@ ends the process with `status`, which the kernel writes to the kernel log and ke
 
 ### 10 printc
 
-prints a string in one of the 16 VGA colours
+prints a string in one of the 16 VGA colours; a colour above 15 returns -EINVARG, a `str` the process can't read -EFAULT (was -EINVARG)
 
 ### 11 terminal_move_cursor
 
@@ -121,15 +122,15 @@ blocks only this program for at least the requested milliseconds (rounded up to 
 
 ### 13 file_open
 
-opens a short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF. The path is absolute (`0:/A/B.TXT`), starts at the root (`/A`) or is relative to the current directory, with `.` and `..` resolved as for chdir; it has at most 107 characters before and after. -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT)
+opens a short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF. The path is absolute (`0:/A/B.TXT`), starts at the root (`/A`) or is relative to the current directory, with `.` and `..` resolved as for chdir; it has at most 107 characters before and after. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT)
 
 ### 14 file_read
 
-reads up to `count` bytes, at most 4096 per call; returns the number read (possibly short), 0 at end of file; loop to finish larger requests
+reads up to `count` bytes, at most 4096 per call; returns the number read (possibly short), 0 at end of file; loop to finish larger requests. -EFAULT for a `buffer` the process can't write (was -EINVARG)
 
 ### 15 file_write
 
-writes up to `count` bytes, at most 4096 per call; returns the number written (possibly short); loop to finish larger requests
+writes up to `count` bytes, at most 4096 per call; returns the number written (possibly short); loop to finish larger requests. -EFAULT for a `buffer` the process can't read (was -EINVARG)
 
 ### 16 file_seek
 
@@ -137,7 +138,7 @@ moves the position (RORTHOX_SEEK_SET/CUR/END, signed offset) within 0..filesize 
 
 ### 17 file_stat
 
-writes the file's size and flags (bit 0: read-only) into a `struct rorthox_file_stat`
+writes the file's size and flags (bit 0: read-only) into a `struct rorthox_file_stat`; -EFAULT for an `out` the process can't write (was -EINVARG)
 
 ### 18 file_close
 
@@ -149,31 +150,31 @@ returns delivered timer ticks since boot (nominally 100 Hz) as a uint32_t, wrapp
 
 ### 20 unlink
 
-removes a file (not a directory) by its short or ASCII long name and frees its clusters; refuses open files; returns 0. `path` is resolved like chdir's; -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`
+removes a file (not a directory) by its short or ASCII long name and frees its clusters; refuses open files; returns 0. `path` is resolved like chdir's; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`
 
 ### 21 rename
 
-renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Both paths are resolved like chdir's; a trailing `/` on either needs the old name to be a directory. -ENOTDIR for a file used as a directory in either path (was -EIO), or a file with a trailing `/` on either side. Not atomic: see [Writing files](filesystem.md#writing-files)
+renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Both paths are resolved like chdir's; a trailing `/` on either needs the old name to be a directory. -EFAULT for a path the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in either path (was -EIO), or a file with a trailing `/` on either side. Not atomic: see [Writing files](filesystem.md#writing-files)
 
 ### 22 mkdir
 
-creates one empty directory with a short or ASCII long name in an existing directory (no missing parents); returns 0. `path` is resolved like chdir's and may end in `/`; -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`
+creates one empty directory with a short or ASCII long name in an existing directory (no missing parents); returns 0. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`
 
 ### 23 rmdir
 
-removes an empty directory (only . and .. remain, never the root) by its short or ASCII long name and frees its clusters; returns 0. `path` is resolved like chdir's and may end in `/`; -ENOTDIR for a file (was -EINVARG), a file used as a directory in it (was -EIO) or a file with a trailing `/`
+removes an empty directory (only . and .. remain, never the root) by its short or ASCII long name and frees its clusters; returns 0. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file (was -EINVARG), a file used as a directory in it (was -EIO) or a file with a trailing `/`
 
 ### 24 readdir
 
-start at cursor 0; returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success. Errors and EOF leave out unchanged; restart at 0 after changing the directory. `path` is resolved like chdir's and may end in `/`; -ENOTDIR for a file (was -EINVARG), a file used as a directory in it (was -EIO) or a file with a trailing `/`
+start at cursor 0; returns the next raw-slot cursor, 0 at end, or a negative error; writes one directory entry on success. Errors and EOF leave out unchanged; restart at 0 after changing the directory. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read or an `out` it can't write (was -EINVARG); -ENOTDIR for a file (was -EINVARG), a file used as a directory in it (was -EIO) or a file with a trailing `/`
 
 ### 25 open_long
 
-opens an ASCII long name (path up to 259 characters before and after it is resolved like chdir's), returning a normal handle (1-16); creation may grow a subdirectory. Modes are the same as file_open. -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT)
+opens an ASCII long name (path up to 259 characters before and after it is resolved like chdir's), returning a normal handle (1-16); creation may grow a subdirectory. Modes are the same as file_open. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT)
 
 ### 26 debug_write
 
-writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (bad pointer, too long, other bytes, or a line the test harness could take for a kernel line: after leading spaces, `#` and a kernel line's word (`end`, `fault`, `exit`, `debug-exit`, `profile`, `pledge`) as the first two words, `Bail out!` in any case, or a kernel log level letter (`E`, `W`, `I`, `D`) followed by a word starting with `[`). The kernel's panic line starts with ESC, so no program can write one
+writes one line of at most 255 printable ASCII characters without a newline to the debug log (port 0xE9); the kernel adds the newline. Returns 0, or a negative error and writes nothing (-EFAULT for a `line` the process can't read, was -EINVARG; otherwise too long, other bytes, or a line the test harness could take for a kernel line: after leading spaces, `#` and a kernel line's word (`end`, `fault`, `exit`, `debug-exit`, `profile`, `pledge`) as the first two words, `Bail out!` in any case, or a kernel log level letter (`E`, `W`, `I`, `D`) followed by a word starting with `[`). The kernel's panic line starts with ESC, so no program can write one
 
 ### 27 debug_exit
 
@@ -181,11 +182,11 @@ logs `# debug-exit <code> <path>`, then ends QEMU through its isa-debug-exit dev
 
 ### 28 klog_read
 
-copies whole kernel log lines, starting at `*cursor` (a byte count since boot; 0 at first, until 4 GiB of log text have been written, and a cursor whose lines were dropped or that never was valid starts at the oldest kept line), into `buf` with a NUL after them, at most 256 bytes or `len` including the NUL; moves `*cursor` past them. Returns the bytes copied without the NUL, 0 at the end of the log; a line longer than the buffer is cut and its cursor moves past the whole line. Returns -EINVARG and writes nothing for an unreadable or unwritable cursor, an unwritable buffer or `len` below 2. Any program can read the whole log
+copies whole kernel log lines, starting at `*cursor` (a byte count since boot; 0 at first, until 4 GiB of log text have been written, and a cursor whose lines were dropped or that never was valid starts at the oldest kept line), into `buf` with a NUL after them, at most 256 bytes or `len` including the NUL; moves `*cursor` past them. Returns the bytes copied without the NUL, 0 at the end of the log; a line longer than the buffer is cut and its cursor moves past the whole line. Returns -EFAULT (was -EINVARG) for a cursor the process can't read and write or a buffer it can't write, -EINVARG for a `len` below 2, and then writes nothing. Any program can read the whole log
 
 ### 29 trace
 
-from now on traces the programs this process starts, directly or through the programs they start, whose file name (the part after the last `/`, in any case) is `program`; `""` stops it. Their syscalls go to the kernel log with decoded arguments and results, where any program can read them. Returns 0, or -EINVARG for an unreadable name or one longer than 31 characters
+from now on traces the programs this process starts, directly or through the programs they start, whose file name (the part after the last `/`, in any case) is `program`; `""` stops it. Their syscalls go to the kernel log with decoded arguments and results, where any program can read them. Returns 0; -EFAULT for a name the process can't read (was -EINVARG), -EINVARG for one longer than 31 characters
 
 ### 30 pledge
 
@@ -197,7 +198,7 @@ makes the kernel fault on purpose, to test how it reports one. Kind 1 overwrites
 
 ### 32 get_time
 
-writes the date and time of the CMOS clock into a `struct rorthox_time` (year 2000-2099, month 1-12, day 1-31, hour 0-23, minute and second 0-59; the clock's own time, no time zone). Returns 0; -EINVARG for a buffer the process can't write, -EIO when the clock can't be read (it lost power, an update never ends or two reads never agree, or it holds an invalid value), and then nothing is written
+writes the date and time of the CMOS clock into a `struct rorthox_time` (year 2000-2099, month 1-12, day 1-31, hour 0-23, minute and second 0-59; the clock's own time, no time zone). Returns 0; -EFAULT for a buffer the process can't write (was -EINVARG), -EIO when the clock can't be read (it lost power, an update never ends or two reads never agree, or it holds an invalid value), and then nothing is written
 
 ### 33 getkey_wait
 
@@ -205,19 +206,19 @@ next key from the process's keyboard queue, like getkey, but waits for one inste
 
 ### 34 irq_counts
 
-writes how many interrupts each line of the two PICs has had since boot into `counts`: one uint32_t per line, IRQ 0 first, each wrapping modulo 2^32. Writes min(size / 4, 16) whole counters (`RORTHOX_IRQ_LINES` in `include/rorthox/irq.h`), never more than 64 bytes whatever `size` says, all from one instant. Returns 16, the number of counters there are; -EINVARG for a `size` below 4 (no query with size 0) or a buffer the process can't write, and then nothing is written. A spurious IRQ 7 or 15 counts in neither line. The counts are global: any program sees how often every device interrupted, the keyboard included
+writes how many interrupts each line of the two PICs has had since boot into `counts`: one uint32_t per line, IRQ 0 first, each wrapping modulo 2^32. Writes min(size / 4, 16) whole counters (`RORTHOX_IRQ_LINES` in `include/rorthox/irq.h`), never more than 64 bytes whatever `size` says, all from one instant. Returns 16, the number of counters there are; -EINVARG for a `size` below 4 (no query with size 0), -EFAULT for a buffer the process can't write (was -EINVARG), and then nothing is written. A spurious IRQ 7 or 15 counts in neither line. The counts are global: any program sees how often every device interrupted, the keyboard included
 
 ### 35 chdir
 
-makes the directory `path` names the process's current directory. `path` is absolute (`0:/a`), starts at the root (`/a`) or is relative to the current directory (`a`, `../b`); `.` and `..` work in it (`..` at the root stays there), and it may end in `/` (`a/`). Programs the process starts (6, 7) begin in its current directory, the first program in `0:/`. Returns 0; -EINVARG for an unreadable path, one of more than 259 characters before or after `.` and `..` are resolved, or one the long-name rules refuse (an empty component, as in `a//b` or `a//`), -ENOENT when there is no such directory, -ENOTDIR for a file or a file in the middle of the path (was -EIO), -EIO when a doubled name is in the middle of the path or the disk fails; then nothing changes. Syscalls 13, 20-25 and spawn resolve their paths the same way; 6 and 7 don't
+makes the directory `path` names the process's current directory. `path` is absolute (`0:/a`), starts at the root (`/a`) or is relative to the current directory (`a`, `../b`); `.` and `..` work in it (`..` at the root stays there), and it may end in `/` (`a/`). Programs the process starts (6, 7) begin in its current directory, the first program in `0:/`. Returns 0; -EFAULT for a path the process can't read (was -EINVARG), -EINVARG for one of more than 259 characters before or after `.` and `..` are resolved, or one the long-name rules refuse (an empty component, as in `a//b` or `a//`), -ENOENT when there is no such directory, -ENOTDIR for a file or a file in the middle of the path (was -EIO), -EIO when a doubled name is in the middle of the path or the disk fails; then nothing changes. Syscalls 13, 20-25 and spawn resolve their paths the same way; 6 and 7 don't
 
 ### 36 getcwd
 
-copies the process's current directory (absolute, normal: `0:/` or `0:/a/b`, at most 260 bytes with the NUL) and its NUL into `buf`. Returns the bytes written including the NUL; -EINVARG for a `size` of 0, a buffer the process can't write (all `size` bytes are checked) or a `size` below what it needs, and then nothing is written
+copies the process's current directory (absolute, normal: `0:/` or `0:/a/b`, at most 260 bytes with the NUL) and its NUL into `buf`. Returns the bytes written including the NUL; -EFAULT for a buffer the process can't write (all `size` bytes are checked; was -EINVARG), -EINVARG for a `size` of 0 or below what it needs, and then nothing is written
 
 ### 37 get_environment
 
-copies the process's environment into `buf`: its `NAME=VALUE` entries, each with its NUL, at most `ENVIRONMENT_SIZE` (config.mk, 1024) bytes ([Environment](processes.md#environment)). The first program gets `PATH=` and the `DEFAULT_PATH` of config.mk, a program started with 6 or 7 a copy of its starter's; it never changes while the process runs (the user library's `setenv` changes the program's own copy). Returns the length in bytes, 0 for an empty environment; -EINVARG for a `size` of 0, a buffer the process can't write (all `size` bytes are checked, also for an empty environment) or a `size` below the length, and then nothing is written
+copies the process's environment into `buf`: its `NAME=VALUE` entries, each with its NUL, at most `ENVIRONMENT_SIZE` (config.mk, 1024) bytes ([Environment](processes.md#environment)). The first program gets `PATH=` and the `DEFAULT_PATH` of config.mk, a program started with 6 or 7 a copy of its starter's; it never changes while the process runs (the user library's `setenv` changes the program's own copy). Returns the length in bytes, 0 for an empty environment; -EFAULT for a buffer the process can't write (all `size` bytes are checked, also for an empty environment; was -EINVARG), -EINVARG for a `size` of 0 or below the length, and then nothing is written
 
 ### 38 getpid
 
@@ -225,8 +226,8 @@ returns the process id of the caller, 1 or more. Pids are unique among the proce
 
 ### 39 spawn
 
-loads the ELF program `path` names, resolved like chdir's path against the current directory (no search: a caller that wants one goes through PATH itself), and starts it as the caller's child with the argument block `argv` and the environment `env` ([Starting programs](processes.md#starting-programs)): `argv_len` bytes (1-4096) of 1 to 32 words, each 1-511 bytes and its NUL, word 0 the program's name; `env_len` bytes (0 = empty, at most `ENVIRONMENT_SIZE`) of `NAME=VALUE` entries as get_environment returns them. The child begins in the caller's current directory with the caller's promises. Flag bit 0 (`RORTHOX_SPAWN_BACKGROUND`, `include/rorthox/process.h`) leaves the keyboard with the caller; without it the child gets the keys, as with 6 and 7, but only from a caller that has them: a caller in the background always starts a background child. The caller is not switched away. Returns the child's pid; -EINVARG for an unreadable path or block, a bad block, an unknown flag, a resolved path of 108 bytes or more or one the long-name rules refuse (an empty component, a trailing `/`, a non-printable or reserved character), -ENOENT for a missing file, -ENOTDIR for a file used as a directory in the path (was -EIO), -EINFORMAT for a file that is not ELF (spawn never runs raw binaries), -EISTKN when every process slot is taken, the load errors of 6 and 7 otherwise; then nothing is started
+loads the ELF program `path` names, resolved like chdir's path against the current directory (no search: a caller that wants one goes through PATH itself), and starts it as the caller's child with the argument block `argv` and the environment `env` ([Starting programs](processes.md#starting-programs)): `argv_len` bytes (1-4096) of 1 to 32 words, each 1-511 bytes and its NUL, word 0 the program's name; `env_len` bytes (0 = empty, at most `ENVIRONMENT_SIZE`) of `NAME=VALUE` entries as get_environment returns them. The child begins in the caller's current directory with the caller's promises. Flag bit 0 (`RORTHOX_SPAWN_BACKGROUND`, `include/rorthox/process.h`) leaves the keyboard with the caller; without it the child gets the keys, as with 6 and 7, but only from a caller that has them: a caller in the background always starts a background child. The caller is not switched away. Returns the child's pid; -EFAULT for a path or block the process can't read (was -EINVARG), -EINVARG for a bad block, an unknown flag, a resolved path of 108 bytes or more or one the long-name rules refuse (an empty component, a trailing `/`, a non-printable or reserved character), -ENOENT for a missing file, -ENOTDIR for a file used as a directory in the path (was -EIO), -EINFORMAT for a file that is not ELF (spawn never runs raw binaries), -EISTKN when every process slot is taken, the load errors of 6 and 7 otherwise; then nothing is started
 
 ### 40 wait
 
-waits until the caller's child `pid`, one it started with spawn, has ended, writes its exit status to `*status` (unless `status` is NULL) and returns `pid` ([Waiting for a child](processes.md#waiting-for-a-child)). The status is what the child passed to exit, -EPERM if a pledge ended it or -EFAULT if a CPU exception did. The kernel keeps the status of a spawned child that ended until its parent waits for it, at most one per process slot for each parent (a full set drops the oldest); children of 6 and 7 leave none. Flag bit 0 (`RORTHOX_WAIT_NOHANG`, `include/rorthox/process.h`) returns 0 at once if the child still runs. The caller uses no CPU while it waits. Returns `pid`; -EINVARG for a `pid` below 1, an unknown flag or a `status` the process can't write (checked before it waits; the status stays for a later wait), -ECHILD when `pid` is not a child of the caller started with spawn that runs or whose status is still kept (a second wait for the same child, the caller itself, any other process)
+waits until the caller's child `pid`, one it started with spawn, has ended, writes its exit status to `*status` (unless `status` is NULL) and returns `pid` ([Waiting for a child](processes.md#waiting-for-a-child)). The status is what the child passed to exit, -EPERM if a pledge ended it or -EFAULT if a CPU exception did. The kernel keeps the status of a spawned child that ended until its parent waits for it, at most one per process slot for each parent (a full set drops the oldest); children of 6 and 7 leave none. Flag bit 0 (`RORTHOX_WAIT_NOHANG`, `include/rorthox/process.h`) returns 0 at once if the child still runs. The caller uses no CPU while it waits. Returns `pid`; -EINVARG for a `pid` below 1 or an unknown flag, -EFAULT for a `status` the process can't write (was -EINVARG; checked before it waits; the status stays for a later wait), -ECHILD when `pid` is not a child of the caller started with spawn that runs or whose status is still kept (a second wait for the same child, the caller itself, any other process)

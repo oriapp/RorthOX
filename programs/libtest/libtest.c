@@ -102,7 +102,7 @@
  *     sleep(1100) a second call shows a time 1 to 10 seconds later and not after the latest, and
  *     a pointer that is NULL, in the kernel at 0x100000, at the end of the address space, in a
  *     read-only string, in freed memory, across the end of the stack or across the end of a 16-byte
- *     allocation gives -EINVARG and writes nothing (the last 8 bytes of the allocation work).
+ *     allocation gives -EFAULT and writes nothing (the last 8 bytes of the allocation work).
  *     A call after the refused ones works, then the plan.
  *
  * libtest.elf irqs
@@ -113,7 +113,7 @@
  *     write as many whole counters as fit, at most 16, and nothing around them (the buffer sits in a
  *     guarded arena, also at odd addresses); sizes 0 to 3 give -EINVARG at any address. A NULL,
  *     kernel, end-of-address-space, read-only, freed, across-the-end-of-the-stack and
- *     across-the-end-of-an-allocation buffer gives -EINVARG and writes nothing; a call after them
+ *     across-the-end-of-an-allocation buffer gives -EFAULT and writes nothing; a call after them
  *     works. Then the plan.
  */
 #include "rorthox.h"
@@ -923,7 +923,7 @@ static int get_time_checks(int argc, char **argv)
     tap_ok(second >= first + 1 && second <= first + 10, "after a 1.1 s sleep the clock is 1 to 10 seconds later");
     tap_ok(second <= latest, "the second time is not later than the latest");
 
-    // Pointers the program does not own for 8 bytes: -EINVARG and nothing written
+    // Pointers the program does not own for 8 bytes: -EFAULT and nothing written
     char *freed = malloc(4096);
     char *block = malloc(16);
     tap_ok(freed != 0 && block != 0, "malloc");
@@ -939,12 +939,12 @@ static int get_time_checks(int argc, char **argv)
     {
         stack_before[i] = stack_top[i];
     }
-    result_is("get_time at NULL", 0, rorthox_get_time(0), -EINVARG);
-    result_is("get_time in the kernel", 0x100000, rorthox_get_time((void *)0x100000), -EINVARG);
-    result_is("get_time at the end of the address space", 0xfffffffc, rorthox_get_time((void *)0xfffffffc), -EINVARG);
-    result_is("get_time in read-only memory", 0, rorthox_get_time((void *)"constant string"), -EINVARG);
-    result_is("get_time in freed memory", 0, rorthox_get_time((void *)freed), -EINVARG);
-    result_is("get_time across the end of the stack", 4, rorthox_get_time((void *)stack_top), -EINVARG);
+    result_is("get_time at NULL", 0, rorthox_get_time(0), -EFAULT);
+    result_is("get_time in the kernel", 0x100000, rorthox_get_time((void *)0x100000), -EFAULT);
+    result_is("get_time at the end of the address space", 0xfffffffc, rorthox_get_time((void *)0xfffffffc), -EFAULT);
+    result_is("get_time in read-only memory", 0, rorthox_get_time((void *)"constant string"), -EFAULT);
+    result_is("get_time in freed memory", 0, rorthox_get_time((void *)freed), -EFAULT);
+    result_is("get_time across the end of the stack", 4, rorthox_get_time((void *)stack_top), -EFAULT);
     bool stack_same = true;
     for (int i = 0; i < 4; i++)
     {
@@ -954,7 +954,7 @@ static int get_time_checks(int argc, char **argv)
     if (block)
     {
         // 16 bytes: the last 8 are the result's, one byte further is across the end
-        result_is("get_time across the end of an allocation", 9, rorthox_get_time((void *)(block + 9)), -EINVARG);
+        result_is("get_time across the end of an allocation", 9, rorthox_get_time((void *)(block + 9)), -EFAULT);
         bool block_same = true;
         for (int i = 0; i < 16; i++)
         {
@@ -1078,7 +1078,7 @@ static int irq_checks(void)
         result_is("irq_counts small size at NULL", small[i], rorthox_irq_counts(0, small[i]), -EINVARG);
     }
 
-    // Buffers the program can't write for the bytes that would be written: -EINVARG, nothing written
+    // Buffers the program can't write for the bytes that would be written: -EFAULT, nothing written
     char *freed = malloc(4096);
     char *block = malloc(64);
     tap_ok(freed != 0 && block != 0, "malloc");
@@ -1094,9 +1094,9 @@ static int irq_checks(void)
     {
         stack_before[i] = stack_top[i];
     }
-    result_is("irq_counts at NULL", 0, rorthox_irq_counts(0, 64), -EINVARG);
-    result_is("irq_counts in the kernel", 0x100000, rorthox_irq_counts((void *)0x100000, 64), -EINVARG);
-    result_is("irq_counts at the end of the address space", 0xfffffffc, rorthox_irq_counts((void *)0xfffffffc, 64), -EINVARG);
+    result_is("irq_counts at NULL", 0, rorthox_irq_counts(0, 64), -EFAULT);
+    result_is("irq_counts in the kernel", 0x100000, rorthox_irq_counts((void *)0x100000, 64), -EFAULT);
+    result_is("irq_counts at the end of the address space", 0xfffffffc, rorthox_irq_counts((void *)0xfffffffc, 64), -EFAULT);
     // Read back through volatile: the compiler may not assume a const array still holds its bytes
     static const uint8_t irq_rodata[64] = {1, 2, 3, 4, 5, 6, 7, 8};
     const volatile uint8_t *rodata = irq_rodata;
@@ -1105,16 +1105,16 @@ static int irq_checks(void)
     {
         rodata_before[i] = rodata[i];
     }
-    result_is("irq_counts in read-only memory", 0, rorthox_irq_counts((void *)irq_rodata, 64), -EINVARG);
+    result_is("irq_counts in read-only memory", 0, rorthox_irq_counts((void *)irq_rodata, 64), -EFAULT);
     bool rodata_same = true;
     for (int i = 0; i < 64; i++)
     {
         rodata_same &= rodata[i] == rodata_before[i];
     }
     tap_ok(rodata_same, "nothing written into the read-only memory");
-    result_is("irq_counts in freed memory", 0, rorthox_irq_counts((void *)freed, 64), -EINVARG);
+    result_is("irq_counts in freed memory", 0, rorthox_irq_counts((void *)freed, 64), -EFAULT);
     // 60 bytes are the stack's, the last 4 of the 64 are not: nothing may be written, not even the 60
-    result_is("irq_counts across the end of the stack", 60, rorthox_irq_counts((void *)stack_top, 64), -EINVARG);
+    result_is("irq_counts across the end of the stack", 60, rorthox_irq_counts((void *)stack_top, 64), -EFAULT);
     bool stack_same = true;
     for (int i = 0; i < 60; i++)
     {
@@ -1123,7 +1123,7 @@ static int irq_checks(void)
     tap_ok(stack_same, "nothing written at the end of the stack");
     if (block)
     {
-        result_is("irq_counts across the end of an allocation", 4, rorthox_irq_counts((void *)(block + 4), 64), -EINVARG);
+        result_is("irq_counts across the end of an allocation", 4, rorthox_irq_counts((void *)(block + 4), 64), -EFAULT);
         bool block_same = true;
         for (int i = 0; i < 64; i++)
         {

@@ -367,7 +367,7 @@ static int errors_mode(void)
     CHECK(raw_file_call(SYSCALL_FILE_READ, fd, (uint32_t)buf, 0x80000000U) == -EINVARG,
           "read with count 0x80000000 in edx", 0);
     CHECK(raw_file_call(SYSCALL_FILE_SEEK, fd, 0, 7) == -EINVARG, "seek with origin 7 in edx", 0);
-    CHECK(raw_file_call(SYSCALL_FILE_STAT, fd, 0x100000, 0xdead0004U) == -EINVARG,
+    CHECK(raw_file_call(SYSCALL_FILE_STAT, fd, 0x100000, 0xdead0004U) == -EFAULT,
           "stat with buffer 0x100000 in ecx", 0);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_CUR) == 0, "position moved", 0);
     int wfd = rorthox_open("0:/SCRATCH.TXT", RORTHOX_FILE_WRITE);
@@ -385,8 +385,8 @@ static int errors_mode(void)
     // Paths.
     char *path = malloc(256);
     CHECK(path != 0, "malloc", 0);
-    CHECK(rorthox_open(0, RORTHOX_FILE_READ) == -EINVARG, "NULL path", 0);
-    CHECK(rorthox_open((const char *)0x100000, RORTHOX_FILE_READ) == -EINVARG, "kernel path", 0);
+    CHECK(rorthox_open(0, RORTHOX_FILE_READ) == -EFAULT, "NULL path", 0);
+    CHECK(rorthox_open((const char *)0x100000, RORTHOX_FILE_READ) == -EFAULT, "kernel path", 0);
     CHECK(rorthox_open("0:/KEEP.TXT", 3) == -EINVARG, "mode 3", 0);
     deep_path(path, 40);
     CHECK(rorthox_open(path, RORTHOX_FILE_WRITE) == -EINVARG, "a path without NUL in 108 bytes", 0);
@@ -412,7 +412,7 @@ static int errors_mode(void)
     CHECK(k > 0, "a path ending at the end of an allocation", k);
     rorthox_close(k);
     memset(p + 4096 - 11, 'K', 11);
-    CHECK(rorthox_open(p + 4096 - 11, RORTHOX_FILE_READ) == -EINVARG, "a path unterminated at the end of an allocation", 0);
+    CHECK(rorthox_open(p + 4096 - 11, RORTHOX_FILE_READ) == -EFAULT, "a path unterminated at the end of an allocation", 0);
     CHECK(rorthox_open("0:/NOPE.TXT", RORTHOX_FILE_READ) == -ENOENT, "missing file", 0);
     CHECK(rorthox_open("0:/NODIR/X.TXT", RORTHOX_FILE_WRITE) == -ENOENT, "missing parent", 0);
     CHECK(rorthox_open("0:/TOOLONGNAME.TXT", RORTHOX_FILE_WRITE) == -EINVARG, "long name", 0);
@@ -429,34 +429,36 @@ static int errors_mode(void)
     free(freed);
     memset(p, 'Z', 4096);
     int got = rorthox_read(fd, p, 4097);
-    CHECK(got == -EINVARG, "read past the end of an allocation", got);
+    CHECK(got == -EFAULT, "read past the end of an allocation", got);
     CHECK(p[0] == 'Z' && p[4095] == 'Z', "a failed read wrote", 0);
-    CHECK(rorthox_read(fd, (void *)"constant", 4) == -EINVARG, "read into read-only memory", 0);
-    CHECK(rorthox_read(fd, (void *)0x100000, 4) == -EINVARG, "read into the kernel", 0);
-    CHECK(rorthox_read(fd, freed, 4) == -EINVARG, "read into freed memory", 0);
-    CHECK(rorthox_read(fd, 0, 1) == -EINVARG, "read into NULL", 0);
+    CHECK(rorthox_read(fd, (void *)"constant", 4) == -EFAULT, "read into read-only memory", 0);
+    CHECK(rorthox_read(fd, (void *)0x100000, 4) == -EFAULT, "read into the kernel", 0);
+    CHECK(rorthox_read(fd, freed, 4) == -EFAULT, "read into freed memory", 0);
+    CHECK(rorthox_read(fd, 0, 1) == -EFAULT, "read into NULL", 0);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_CUR) == 0, "a failed read moved", 0);
-    CHECK(rorthox_stat(fd, (void *)"constant") == -EINVARG && rorthox_stat(fd, (void *)freed) == -EINVARG &&
-          rorthox_stat(fd, (void *)0x100000) == -EINVARG, "stat into bad memory", 0);
+    CHECK(rorthox_stat(fd, (void *)"constant") == -EFAULT && rorthox_stat(fd, (void *)freed) == -EFAULT &&
+              rorthox_stat(fd, (void *)0x100000) == -EFAULT,
+          "stat into bad memory", 0);
     CHECK(rorthox_stat(fd, &st) == 0 && st.filesize == 5, "stat", st.filesize);
     // A buffer may span two allocations (and the page edge between them).
     CHECK(rorthox_read(fd, r1 - 2, 5) == 5 && same(r1 - 2, "keep\n", 5), "read across two allocations", 0);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_SET) == 0, "seek", 0);
-    CHECK(rorthox_write(wfd, p, 4097) == -EINVARG, "write past the end of an allocation", 0);
-    CHECK(rorthox_write(wfd, freed, 10) == -EINVARG && rorthox_write(wfd, (void *)0x100000, 1) == -EINVARG &&
-          rorthox_write(wfd, 0, 1) == -EINVARG, "write from bad memory", 0);
+    CHECK(rorthox_write(wfd, p, 4097) == -EFAULT, "write past the end of an allocation", 0);
+    CHECK(rorthox_write(wfd, freed, 10) == -EFAULT && rorthox_write(wfd, (void *)0x100000, 1) == -EFAULT &&
+              rorthox_write(wfd, 0, 1) == -EFAULT,
+          "write from bad memory", 0);
     CHECK(rorthox_write(wfd, p, 0x80000000U) == -EINVARG, "count above INT32_MAX", 0);
     // The stack's last page is owned; the page after it is supervisor-only.
-    CHECK(rorthox_write(wfd, (void *)(RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START - 4096), 4097) == -EINVARG,
+    CHECK(rorthox_write(wfd, (void *)(RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START - 4096), 4097) == -EFAULT,
           "write past the end of the stack", 0);
     // Both pages are user-mapped, but the tail is outside exact allocation ownership.
     char *tail = malloc(4097);
     CHECK(tail != 0, "malloc", 0);
     memset(tail, 'Z', 4097);
-    CHECK(rorthox_read(fd, tail, 4098) == -EINVARG, "read into mapped but unowned padding", 0);
+    CHECK(rorthox_read(fd, tail, 4098) == -EFAULT, "read into mapped but unowned padding", 0);
     CHECK(tail[0] == 'Z' && tail[4096] == 'Z', "a refused padding read wrote", 0);
     CHECK(rorthox_seek(fd, 0, RORTHOX_SEEK_CUR) == 0, "a refused padding read moved", 0);
-    CHECK(rorthox_write(wfd, tail, 4098) == -EINVARG, "write from mapped but unowned padding", 0);
+    CHECK(rorthox_write(wfd, tail, 4098) == -EFAULT, "write from mapped but unowned padding", 0);
     free(tail);
     CHECK(rorthox_stat(wfd, &st) == 0 && st.filesize == 0, "a failed write wrote", st.filesize);
     CHECK(rorthox_write(wfd, "const", 5) == 5, "write from read-only memory", 0);

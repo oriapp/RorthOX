@@ -295,7 +295,10 @@ static inline int user_ptr_is_null(struct user_ptr p)
     return p.addr == 0;
 }
 
-// Checked copies require kernel CR3, IF=0 and a kernel-owned buffer.
+// Checked copies require kernel CR3, IF=0 and a kernel-owned buffer. They return 0; -EFAULT for
+// memory the process can't use for this access; -EINVARG for a size of 0, a string without its NUL
+// within its limit (path copy) or a kernel argument error. On a user memory or length error the
+// string copies leave an empty string in out.
 int task_copy_from_user(struct task *task, void *destination, struct user_ptr source, uint32_t size);
 int task_copy_to_user(struct task *task, struct user_ptr destination, const void *source, uint32_t size);
 int task_validate_user_span(struct task *task, struct user_ptr address, uint32_t size, int write);

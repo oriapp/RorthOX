@@ -23,7 +23,7 @@
  *                            gives 0 while a child runs and its pid once it ended; a second wait,
  *                            the caller itself, the shell (pid 1, the first program) and a pid
  *                            nobody has give -ECHILD; a NULL status reaps; a status the caller
- *                            can't write is -EINVARG and the status stays; the caller blocks while
+ *                            can't write is -EFAULT and the status stays; the caller blocks while
  *                            a child sleeps 300 ms; then a foreground child ends and the keyboard
  *                            comes back: a key sent after "# ready spawntst" must reach it
  *   spchild.elf code <n>     ends with status n
@@ -279,16 +279,16 @@ static int refusals(void)
     env[1024] = 0;
     expect("an environment of 1025 bytes", rorthox_spawn(target, args, n, env, 1025, 0), -EINVARG);
 
-    expect("NULL path", rorthox_spawn(0, args, n, 0, 0, 0), -EINVARG);
-    expect("kernel path", rorthox_spawn((const char *)0x100000, args, n, 0, 0, 0), -EINVARG);
-    expect("NULL argv", rorthox_spawn(target, 0, n, 0, 0, 0), -EINVARG);
-    expect("kernel argv", rorthox_spawn(target, (const void *)0x100000, n, 0, 0, 0), -EINVARG);
-    expect("kernel environment", rorthox_spawn(target, args, n, (const void *)0x100000, 4, 0), -EINVARG);
+    expect("NULL path", rorthox_spawn(0, args, n, 0, 0, 0), -EFAULT);
+    expect("kernel path", rorthox_spawn((const char *)0x100000, args, n, 0, 0, 0), -EFAULT);
+    expect("NULL argv", rorthox_spawn(target, 0, n, 0, 0, 0), -EFAULT);
+    expect("kernel argv", rorthox_spawn(target, (const void *)0x100000, n, 0, 0, 0), -EFAULT);
+    expect("kernel environment", rorthox_spawn(target, args, n, (const void *)0x100000, 4, 0), -EFAULT);
     char *end = env + PAGE - 4;
     memcpy(end, (void *)"x\0y\0", 4);
-    expect("argv past the end of owned memory", rorthox_spawn(target, end, 8, 0, 0, 0), -EINVARG);
+    expect("argv past the end of owned memory", rorthox_spawn(target, end, 8, 0, 0, 0), -EFAULT);
     memcpy(end, (void *)"X=1\0", 4);
-    expect("an environment past the end of owned memory", rorthox_spawn(target, args, n, end, 8, 0), -EINVARG);
+    expect("an environment past the end of owned memory", rorthox_spawn(target, args, n, end, 8, 0), -EFAULT);
 
     expect("an empty path", rorthox_spawn("", args, n, 0, 0, 0), -EINVARG);
     expect("an empty component", rorthox_spawn("0:/taptest.elf//x", args, n, 0, 0, 0), -EINVARG);
@@ -385,7 +385,7 @@ static int waits(void)
     // find it (a consumed record would give -ECHILD).
     pid = spawn_words("0:/spchild.elf", "spchild.elf code 5", 0, RORTHOX_SPAWN_BACKGROUND);
     sleep(500);
-    expect("a status in kernel memory", rorthox_wait(pid, (int *)0x100000, 0), -EINVARG);
+    expect("a status in kernel memory", rorthox_wait(pid, (int *)0x100000, 0), -EFAULT);
     status = 0;
     expect("the status stayed for a later wait", rorthox_wait(pid, &status, 0), pid);
     expect("with the status 5", status, 5);

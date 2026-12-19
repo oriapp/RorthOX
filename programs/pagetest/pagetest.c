@@ -98,7 +98,7 @@ static unsigned char *reuse(int blocks, unsigned int request, const char *name)
 // The last requested byte is owned, the byte after it (page padding) is not.
 static int exact(int fd, unsigned char *ptr, unsigned int request)
 {
-    if (rorthox_read(fd, ptr + request - 1, 2) != -EINVARG)
+    if (rorthox_read(fd, ptr + request - 1, 2) != -EFAULT)
     {
         return fail("padding accepted by read, size", (int)request);
     }

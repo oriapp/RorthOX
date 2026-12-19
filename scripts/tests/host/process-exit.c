@@ -31,11 +31,11 @@
  * checked through wait alone:
  *   records  13 children end with statuses 100..112: the first is dropped (-ECHILD); wait takes one
  *            from the middle once (pid and status); a NULL status reaps; a status the caller
- *            doesn't own is -EINVARG and the record stays; once the set is full again, each new
+ *            doesn't own is -EFAULT and the record stays; once the set is full again, each new
  *            end drops the oldest record left, in the order the children ended, and every other
  *            record keeps its status
  *   live     wait for a running child: NOHANG gives 0 and writes nothing; pid 0, -1, an unknown
- *            flag and a status the caller doesn't own are -EINVARG (checked before anything else),
+ *            flag are -EINVARG and a status the caller doesn't own -EFAULT (checked before anything else),
  *            the caller itself and a pid nobody has -ECHILD; once it ended with 3, wait gives its pid
  *            and 3, once
  *   woken    a blocking wait for A that B's end wakes blocks again, and gives A's status once A ends
@@ -573,7 +573,7 @@ static int records_case(int unused, int unused2)
         return 1;
     }
     // A status the caller can't write: refused before anything else, the record stays.
-    if (expect_wait("records: an unowned status", wait_for(pids[2], 0x100000, 0), -EINVARG) ||
+    if (expect_wait("records: an unowned status", wait_for(pids[2], 0x100000, 0), -EFAULT) ||
         expect_status("records: then with a good status", box, at, pids[2], 102, 0))
     {
         return 1;
@@ -629,7 +629,7 @@ static int live_case(int unused, int unused2)
         expect_wait("live: pid 0", wait_for(0, at, RORTHOX_WAIT_NOHANG), -EINVARG) ||
         expect_wait("live: pid -1", wait_for(-1, at, RORTHOX_WAIT_NOHANG), -EINVARG) ||
         expect_wait("live: flag 2", wait_for(pid, at, 2), -EINVARG) ||
-        expect_wait("live: an unowned status", wait_for(pid, 0x100000, RORTHOX_WAIT_NOHANG), -EINVARG) ||
+        expect_wait("live: an unowned status", wait_for(pid, 0x100000, RORTHOX_WAIT_NOHANG), -EFAULT) ||
         expect_wait("live: the caller itself", wait_for(caller->pid, at, RORTHOX_WAIT_NOHANG), -ECHILD) ||
         expect_wait("live: a pid nobody has", wait_for(pid + 100, at, RORTHOX_WAIT_NOHANG), -ECHILD))
     {

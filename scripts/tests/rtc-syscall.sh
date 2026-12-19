@@ -7,7 +7,7 @@
 # libtest.elf time <earliest> <latest> reports every check as a TAP result on the debug log (programs/libtest):
 # the call returns 0 with every field in range, nothing is written around the result, the time is
 # between the two arguments (seconds since 1970, UTC), a second call after a 1.1 s sleep is 1 to 10 seconds
-# later, and a NULL, kernel, read-only, freed, end-of-stack or end-of-allocation buffer gives -EINVARG and
+# later, and a NULL, kernel, read-only, freed, end-of-stack or end-of-allocation buffer gives -EFAULT and
 # writes nothing. Two boots, each with a clock of its own (-rtc base=...,clock=vm: the CMOS clock runs with the
 # guest from the base):
 #   mid-year   2026-11-15T01:02:00: the range is the base and the next 15 minutes

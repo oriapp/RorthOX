@@ -7,7 +7,7 @@
 # child modes). "spawntst.elf wait" spawns children that end with 0, 3, -1, by a page fault and by
 # breaking a pledge and reports the statuses wait gives (-EFAULT for the fault, -EPERM for the
 # pledge), NOHANG before and after a child ends,
-# every -ECHILD and -EINVARG case, a NULL status, a refused status that leaves the record for a later
+# every -ECHILD, -EINVARG and -EFAULT case, a NULL status, a refused status that leaves the record for a later
 # wait, and that wait blocks while a child sleeps 300 ms. Last a foreground child ends: the key sent
 # after spawntst's ready marker must reach spawntst (the keyboard came back), not the shell. The
 # kernel heap has as many free blocks at the prompt after the run as before. Before wait every call

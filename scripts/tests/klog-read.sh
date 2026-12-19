@@ -3,7 +3,7 @@
 # Syscall 28, klog_read: a program reads the kernel log with a cursor it keeps. Boots a copy of
 # bin/os.bin with programs/klogtest added and runs klogtest.elf, whose TAP lines on the debug
 # log are the result: whole lines from cursor 0 up to the end (0 returned), refusals of buffers,
-# cursors and lengths (-EINVARG, nothing written), a tiny buffer, cursors a program made up
+# cursors (-EFAULT) and lengths (-EINVARG), nothing written, a tiny buffer, cursors a program made up
 # (past the end, 0xFFFFFFFF, mid-line) and the ring after it wrapped, when the log is full of
 # a program's refused loads. The shell also runs dmesg.elf before and after: each run must end
 # with status 0 (it reads to the end of the log), and the shell still starts a program.

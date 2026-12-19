@@ -23,7 +23,7 @@
 # to the debug log as "# entry <cursor> <size> <attributes> <name> | <short name>" (the listings must
 # equal mdir's; fstest checks each entry's fields and the count it was given) and makes the same
 # bad-pointer calls through the real checked copies (fstest.elf bad: at cursor 0 and at the end,
-# each -EINVARG and nothing written). Each run's TAP lines (programs/stdlib/src/tap.h) have no
+# -EFAULT for a bad pointer, -EINVARG for an unterminated path, nothing written). Each run's TAP lines (programs/stdlib/src/tap.h) have no
 # "not ok", and its exit status is 0. bin/os.bin must not change.
 #
 # Needs python3, mtools, fsck.fat. Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=60

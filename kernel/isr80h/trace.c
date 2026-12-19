@@ -498,9 +498,10 @@ SYSCALL_DEFINE1(trace, struct user_ptr, program_address)
     char program[PROCESS_TRACE_PROGRAM_SIZE];
     _Static_assert(sizeof(program) == SYSCALL_STRMAX_trace_program, "trace: buffer differs from syscalls.tbl");
     // A name that doesn't fit with its NUL is refused, not cut.
-    if (task_copy_path_from_user(task, program_address, program, sizeof(program)) < 0)
+    int res = task_copy_path_from_user(task, program_address, program, sizeof(program));
+    if (res < 0)
     {
-        return -EINVARG;
+        return res;
     }
 
     strncpy(task->process->trace_program, program, sizeof(task->process->trace_program));

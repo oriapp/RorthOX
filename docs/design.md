@@ -239,6 +239,5 @@ Each of these fits better later, when something needs it:
 - **Splitting the VFS into volume and per-file operations**: the old and the byte-level
   calls return different results, so it is done together with relative paths.
 - **Renaming `kernel/isr80h` or moving code under `arch/`**: do it once, together.
-- **`-EFAULT` and POSIX error numbers**: they would change results programs already see.
 - **Syscall tracing, a syscall fuzzer**: they need a debug build
   profile; the table already gives them the names and argument counts.

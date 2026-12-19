@@ -198,7 +198,7 @@ void process_close_files(struct process *process);
 int process_map_memory(struct process *process);
 // Copies a path of at most <size> bytes with its NUL (the syscall row's limit, at most
 // RORTHOX_FS_PATH_MAX) from user memory, once, and resolves it against the task's current
-// directory into <out> (<size> bytes, path_resolve). 0 or -EINVARG.
+// directory into <out> (<size> bytes, path_resolve). 0, -EFAULT or -EINVARG.
 int process_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size);
 // Makes <path> (absolute and normal) the process's current directory.
 void process_set_cwd(struct process *process, const char *path);

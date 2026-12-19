@@ -35,8 +35,8 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 - **Handles** are 1 to 16, per process. 0 is never a handle; there's no stdin or stdout. The lowest free number is
   used, a 17th open gives `-EMFILE` (and truncates nothing), and a child process doesn't inherit its parent's
   handles. When a process exits or is ended by a fault, the kernel closes everything it left open.
-- **Open-25 error order:** the mode and the bounded user-path copy come first. Bad pointers
-  or an unterminated 260-byte path give `-EINVARG` even with all handles in use. A path ending in `/` is then looked
+- **Open-25 error order:** the mode and the bounded user-path copy come first. A bad pointer gives `-EFAULT`
+  and an unterminated 260-byte path `-EINVARG`, even with all handles in use. A path ending in `/` is then looked
   up (see Paths). Then a handle is reserved: the 17th
   open gives `-EMFILE` for either a valid or a malformed copied path without a trailing `/`. With a free handle, complete path syntax is
   checked before filesystem lookup. A failed open releases its reserved slot and never truncates on `-EMFILE`.
@@ -44,7 +44,7 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
   its long-name records, and frees its clusters in both FATs. It refuses a directory or the root (`-EINVARG`), a
   read-only file or a file in a read-only directory (`-ERDONLY`), and a file that is open through any handle of any
   process, by either name (`-EISTKN`); the volume label is not a file (`-ENOENT`). A file whose long-name records
-  are damaged or not ASCII is `-EIO`. Error order: a bad pointer or an unterminated 260-byte path is `-EINVARG`, then
+  are damaged or not ASCII is `-EIO`. Error order: a bad pointer is `-EFAULT`, an unterminated 260-byte path `-EINVARG`, then
   the path syntax (`.` and `..` are never names), then the lookup and the checks above, then the disk.
 - **Mkdir (syscall 22)** takes the same paths as 25 and creates one directory (never missing parents), with a long
   name and an 8.3 alias chosen like 25 does for files, attribute 0x10, size 0, and one zeroed cluster that holds
@@ -92,7 +92,7 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 | Error | Value | When |
 |---|---|---|
 | `EIO` | -1 | disk error, broken or inconsistent FAT data, unlink of a file with a damaged long name, rmdir of a directory with damaged entries, or writing after an earlier write error |
-| `EINVARG` | -2 | bad path, mode, origin, pointer or count; a directory where a file is needed; a seek outside the file; a rename of a directory into itself or below itself |
+| `EINVARG` | -2 | bad path, mode, origin or count; a directory where a file is needed; a seek outside the file; a rename of a directory into itself or below itself |
 | `ENOMEM` | -3 | the kernel heap is full |
 | `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25 or 22, unlink of a read-only file or rmdir of a read-only directory (or in a read-only directory), rename of a read-only file or directory (or in or into a read-only directory), or the disk can't be written |
 | `EISTKN` | -8 | the requested short alias is occupied by a volume label, unlink of a file that is open, mkdir of a name that exists, rmdir of a directory that isn't empty, or rename to a name that exists or of an open file or directory |
@@ -102,6 +102,7 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 | `EMFILE` | -13 | the process already has 16 open files |
 | `EFBIG` | -14 | the file would pass 2 GiB - 1 |
 | `ENOTDIR` | -17 | a path that goes through a file (`0:/OLD.BIN/X`, also as the parent of a new directory), a file with a trailing `/`, or a file given to rmdir or readdir |
+| `EFAULT` | -19 | a path, buffer or result pointer the process doesn't own or can't write where the call writes (NULL included) |
 
 ## Listing directories
 

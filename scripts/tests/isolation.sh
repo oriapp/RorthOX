@@ -32,7 +32,7 @@
 #       process or task structures or page tables)
 #   f*: "fault.elf owner" keeps a page with a known pattern live, right next to the probe's own
 #       pages (same PDE), while its probe reads it, writes it, and hands it to print, write, read
-#       and stat (each must return -EINVARG: four TAP results); the owner then finds its page
+#       and stat (each must return -EFAULT: four TAP results); the owner then finds its page
 #       unchanged (its own TAP result). The write opens (creates) ISO.TXT before its refused write:
 #       afterwards mtools shows it empty and fsck.fat finds nothing on the image
 #       (scripts/tests/lib/legacy-fat-image.py labelled).

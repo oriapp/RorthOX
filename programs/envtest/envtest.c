@@ -62,12 +62,12 @@ static void kernel_block(const char *what)
 }
 
 // get_environment(buf, size) must return want and write nothing into the first <watch> bytes of buf.
-static void refused(const char *what, char *buf, unsigned int size, unsigned int watch)
+static void refused(const char *what, char *buf, unsigned int size, unsigned int watch, int want)
 {
     if (watch)
         memset(buf, MARK, watch);
     int res = rorthox_get_environment(buf, size);
-    bool ok = res == -EINVARG && marked(buf, 0, watch);
+    bool ok = res == want && marked(buf, 0, watch);
     tap_ok(ok, what);
     if (!ok)
         tap_note("get_environment", res);
@@ -110,14 +110,14 @@ static int parent(void)
     memset(got, MARK, BIG);
     int res = rorthox_get_environment(got, expect_length);
     tap_ok(res == expect_length && memcmp(got, expect, expect_length) == 0, "exact fit");
-    refused("size one short", got, expect_length - 1, BIG);
-    refused("size 1", got, 1, BIG);
-    refused("size 0", got, 0, BIG);
-    refused("NULL buffer", 0, 64, 0);
-    refused("kernel buffer", (char *)0x100000, 64, 0);
-    refused("read-only buffer", (char *)"read-only 0123456789 0123456789 0123456789", 40, 0);
+    refused("size one short", got, expect_length - 1, BIG, -EINVARG);
+    refused("size 1", got, 1, BIG, -EINVARG);
+    refused("size 0", got, 0, BIG, -EINVARG);
+    refused("NULL buffer", 0, 64, 0, -EFAULT);
+    refused("kernel buffer", (char *)0x100000, 64, 0, -EFAULT);
+    refused("read-only buffer", (char *)"read-only 0123456789 0123456789 0123456789", 40, 0, -EFAULT);
     // all size bytes must be writable, also the ones the block doesn't use: 64 owned bytes, size 65
-    refused("buffer 1 byte too short for its size", rest, 65, 64);
+    refused("buffer 1 byte too short for its size", rest, 65, 64, -EFAULT);
 
     // The library's copy.
     tap_ok(library_is(expect, expect_length), "the library holds the same block");

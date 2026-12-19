@@ -522,15 +522,10 @@ static int task_user_fragment(struct task *task, uint32_t address, uint32_t rema
     int write, void **physical, uint32_t *size)
 {
     uint32_t available = 0;
-    int res = process_user_span(task->process, address, write, &available);
-    if (res < 0)
+    if (process_user_span(task->process, address, write, &available) < 0 ||
+        paging_user_translate(task->page_directory->directory_entry, address, write, physical) < 0)
     {
-        return res;
-    }
-    res = paging_user_translate(task->page_directory->directory_entry, address, write, physical);
-    if (res < 0)
-    {
-        return res;
+        return -EFAULT;
     }
 
     uint32_t page_remaining = PAGING_PAGE_SIZE - (address & (PAGING_PAGE_SIZE - 1));
@@ -549,10 +544,13 @@ static int task_user_fragment(struct task *task, uint32_t address, uint32_t rema
 // Kernel CR3 and IF=0 keep ownership and mappings stable across both passes.
 static int task_copy_user(struct task *task, uint32_t address, void *buffer, uint32_t size, int write)
 {
-    if (!task || !task->process || !task->page_directory || !buffer || !address || !size ||
-        size - 1 > UINT32_MAX - address)
+    if (!task || !task->process || !task->page_directory || !buffer || !size)
     {
         return -EINVARG;
+    }
+    if (!address || size - 1 > UINT32_MAX - address)
+    {
+        return -EFAULT;
     }
 
     // Preflight every byte before changing either destination.
@@ -597,19 +595,21 @@ static int task_copy_user(struct task *task, uint32_t address, void *buffer, uin
 int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t size, int write)
 {
     uint32_t address = user.addr;
-    if (!task || !task->process || !task->page_directory || !address || !size ||
-        size - 1 > UINT32_MAX - address)
+    if (!task || !task->process || !task->page_directory || !size)
     {
         return -EINVARG;
+    }
+    if (!address || size - 1 > UINT32_MAX - address)
+    {
+        return -EFAULT;
     }
 
     while (size)
     {
         uint32_t available = 0;
-        int res = process_user_span(task->process, address, write, &available);
-        if (res < 0)
+        if (process_user_span(task->process, address, write, &available) < 0)
         {
-            return res;
+            return -EFAULT;
         }
         if (available > size)
         {
@@ -618,10 +618,9 @@ int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t si
         while (available)
         {
             void *physical = 0;
-            res = paging_user_translate(task->page_directory->directory_entry, address, write, &physical);
-            if (res < 0)
+            if (paging_user_translate(task->page_directory->directory_entry, address, write, &physical) < 0)
             {
-                return res;
+                return -EFAULT;
             }
             uint32_t fragment = PAGING_PAGE_SIZE - (address & (PAGING_PAGE_SIZE - 1));
             if (fragment > available)
@@ -643,9 +642,15 @@ int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t si
 int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
 {
     uint32_t address = user.addr;
-    if (!task || !task->process || !task->page_directory || !address || !out || !size)
+    if (!task || !task->process || !task->page_directory || !out || !size)
     {
         return -EINVARG;
+    }
+    char *start = out;
+    if (!address)
+    {
+        *start = 0;
+        return -EFAULT;
     }
 
     while (size)
@@ -655,6 +660,7 @@ int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out,
         int res = task_user_fragment(task, address, size, 0, &physical, &fragment);
         if (res < 0)
         {
+            *start = 0;
             return res;
         }
         const char *in = physical;
@@ -669,11 +675,13 @@ int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out,
         size -= fragment;
         if (fragment > UINT32_MAX - address)
         {
-            return -EINVARG;
+            *start = 0;
+            return -EFAULT;
         }
         address += fragment;
         out += fragment;
     }
+    *start = 0;
     return -EINVARG;
 }
 
@@ -693,9 +701,15 @@ int task_copy_to_user(struct task *task, struct user_ptr destination, const void
 int task_copy_string_from_user(struct task *task, struct user_ptr user, char *out, int max)
 {
     uint32_t address = user.addr;
-    if (!task || !task->process || !task->page_directory || !out || max <= 0 || !address)
+    if (!task || !task->process || !task->page_directory || !out || max <= 0)
     {
         return -EINVARG;
+    }
+    char *start = out;
+    if (!address)
+    {
+        *start = 0;
+        return -EFAULT;
     }
 
     uint32_t remaining = (uint32_t)max - 1;
@@ -706,7 +720,7 @@ int task_copy_string_from_user(struct task *task, struct user_ptr user, char *ou
         int res = task_user_fragment(task, address, remaining, 0, &physical, &fragment);
         if (res < 0)
         {
-            *out = 0;
+            *start = 0;
             return res;
         }
 
@@ -722,7 +736,8 @@ int task_copy_string_from_user(struct task *task, struct user_ptr user, char *ou
 
         if (fragment > UINT32_MAX - address)
         {
-            break;
+            *start = 0;
+            return -EFAULT;
         }
         out += fragment;
         address += fragment;

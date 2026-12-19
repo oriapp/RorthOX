@@ -5,8 +5,10 @@
  *   1. file_open of a missing file           (fails with -ENOENT)
  *   2. file_open, file_write, file_close     (creates TRACE.TXT holding DATA)
  *   3. file_open, file_read of 64 bytes      (reads DATA back: the out buffer after the call)
- *   4. file_open of the bad pointer BAD      (fails with -EINVARG: the pointer shows as bad)
- *   5. get_ticks
+ *   4. file_open of the bad pointer BAD      (fails with -EFAULT: the pointer shows as bad)
+ *   5. trace of the bad pointer BAD          (fails with -EFAULT)
+ *   6. trace of a 32-character name          (fails with -EINVARG: one too long for the call)
+ *   7. get_ticks
  * The exit status is 0 when every call gave what it should, else the number of the first step
  * that didn't.
  */
@@ -41,9 +43,19 @@ int main(int argc, char const **argv)
         return 3;
     }
 
-    if (rorthox_open(BAD, RORTHOX_FILE_READ) != -EINVARG)
+    if (rorthox_open(BAD, RORTHOX_FILE_READ) != -EFAULT)
     {
         return 4;
+    }
+
+    if (rorthox_trace(BAD) != -EFAULT)
+    {
+        return 5;
+    }
+
+    if (rorthox_trace("abcdefghijklmnopqrstuvwxyz012345") != -EINVARG)
+    {
+        return 6;
     }
 
     rorthox_get_ticks();

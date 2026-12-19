@@ -36,7 +36,7 @@ static int one(int mode)
         int rc = (int)HOST_SYSCALL(get_program_arguments, (unsigned long)(outside+3));
         int changed = 0; for (int i=0;i<32;i++) changed |= outside[i] != 0x5a;
         printf("unowned target: result=%d changed=%d\n",rc,changed);
-        return rc != -EINVARG || changed;
+        return rc != -EFAULT || changed;
     }
     if (!process_user_span || !task_copy_to_user || !task_copy_from_user)
     { printf("copy/ownership API absent (separate from behavioural case 0)\n"); return 1; }
@@ -105,7 +105,7 @@ static int one(int mode)
     {
         unsigned char result[8]; memset(result,0x33,sizeof(result));
         int rc=task_copy_from_user(p->task,result,user_ptr_from_word(target),sizeof(result));
-        int bad=rc!=(mode==12?0:-EINVARG);
+        int bad = rc != (mode == 12 ? 0 : -EFAULT);
         for(int i=0;i<8;i++) bad |= result[i]!=(mode==12?0x5a:0x33);
         return bad;
     }
@@ -119,7 +119,7 @@ static int one(int mode)
     int good=mode==2 || mode==6 || mode==10;
     unsigned char expected[sizeof(struct process_arguments)];
     struct process_arguments result={17,(void *)0x123456}; memcpy(expected,&result,sizeof(result));
-    int bad=rc!=(good?0:-EINVARG) || host_snapshot_compare(&before,&after,msg,sizeof(msg));
+    int bad = rc != (good ? 0 : -EFAULT) || host_snapshot_compare(&before, &after, msg, sizeof(msg));
     for(int i=0;i<4096;i++)
     {
         unsigned char va=good && i>=4092?expected[i-4092]:0x5a;

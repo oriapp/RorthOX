@@ -102,7 +102,7 @@ static struct command_argument *isr80h_copy_command_arguments(struct task *task,
 {
     if (user_ptr_is_null(address))
     {
-        return ERR_PTR(-EINVARG);
+        return ERR_PTR(-EFAULT);
     }
 
     struct command_argument *arguments = kzalloc(RORTHOX_MAX_COMMAND_ARGUMENTS * sizeof(struct command_argument));

@@ -156,7 +156,7 @@ static void tagged(char *out, const char *what, const char *tag)
     out[n] = 0;
 }
 
-// Hands the target to syscalls as a buffer; each must refuse it (-EINVARG) without touching it.
+// Hands the target to syscalls as a buffer; each must refuse it (-EFAULT) without touching it.
 static void probe_syscalls(const char *tag, void *target)
 {
     int printed = print_result((const char *)target);
@@ -188,10 +188,10 @@ static void probe_syscalls(const char *tag, void *target)
     out[n++] = '\n';
     out[n] = 0;
     print(out);
-    tap_ok(printed == -EINVARG, "print refuses the page");
-    tap_ok(written == -EINVARG, "write refuses the page");
-    tap_ok(read == -EINVARG, "read refuses the page");
-    tap_ok(stat == -EINVARG, "stat refuses the page");
+    tap_ok(printed == -EFAULT, "print refuses the page");
+    tap_ok(written == -EFAULT, "write refuses the page");
+    tap_ok(read == -EFAULT, "read refuses the page");
+    tap_ok(stat == -EFAULT, "stat refuses the page");
 }
 
 static int probe(const char *tag, volatile uint32_t *box, uint32_t freed)
