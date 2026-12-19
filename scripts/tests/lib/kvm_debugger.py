@@ -220,9 +220,11 @@ def main():
                 wrong.append("at %#x %s" % (eip, dis.get(eip, ("", "?"))[1]))
                 break
             want = step_targets(r, dis, eip)
-            if dis[eip][1].startswith("call") and dis[eip][2].endswith("<task_kernel_stack_check_slot>"):
+            if dis[eip][1].startswith("call") and dis[eip][2].endswith(">") and \
+                    dis[eip][2].rsplit("<", 1)[-1].startswith("task_kernel_stack_check"):
                 # The canary band scan is thousands of instructions long; run it to the instruction
-                # after the call and count the call as one step.
+                # after the call and count the call as one step. -O2 inlines the scan into either
+                # task_kernel_stack_check function, so any of them is run over.
                 after = dis[eip][0]
                 r.add_breakpoint(after)
                 stop = r.cont(10)

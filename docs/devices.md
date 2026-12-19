@@ -53,7 +53,8 @@ most 100,000 status reads.
 - One update at a time. A lock key pressed during an update only changes what is wanted; when the keyboard ACKs
   the LED byte and the lock states have changed since, the driver sends them once more.
 - RESEND for either byte starts the update again at 0xED, as the keyboard's specification asks for the LED byte;
-  after 3 RESENDs it gives up until the next lock key.
+  after 3 RESENDs it gives up until the next lock key. If the keyboard ACKed 0xED in the update it gave up, it may
+  still wait for the LED byte, so the next update is followed by one more full one.
 - A keyboard that doesn't answer within 50 timer ticks (half a second) counts as stuck: the next lock key starts a
   new update. Because the keyboard may still be waiting for the LED byte then (QEMU would take the new 0xED as the
   LED byte), such an update is followed by one more full one. The same happens after a byte the controller never

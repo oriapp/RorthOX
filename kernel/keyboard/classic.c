@@ -139,6 +139,7 @@ static struct
     // The keyboard may be out of step (an update restarted without an answer, or a byte that
     // couldn't be written): run one more full update when this one ends
     uint8_t resync;
+    uint8_t command_acked; // the keyboard ACKed 0xED in this update: it may wait for the LED byte
     uint32_t tick; // when the last byte went out
 } keyboard_leds;
 
@@ -173,14 +174,15 @@ static void led_send(uint8_t byte, enum ps2_led_phase phase)
 static void led_start(void)
 {
     keyboard_leds.resends = 0;
+    keyboard_leds.command_acked = 0;
     led_send(PS2_KEYBOARD_SET_LEDS, PS2_LED_WAIT_COMMAND_ACK);
 }
 
-// The update ended, with an ACK for the LED byte or by giving up
-static void led_finish(int acked)
+// The update ended with an ACK for the LED byte
+static void led_finish(void)
 {
     keyboard_leds.phase = PS2_LED_IDLE;
-    if (keyboard_leds.resync || (acked && keyboard_leds.sent != keyboard_leds.wanted))
+    if (keyboard_leds.resync || keyboard_leds.sent != keyboard_leds.wanted)
     {
         keyboard_leds.resync = 0;
         led_start();
@@ -218,18 +220,25 @@ static void led_answer(uint8_t answer)
     {
         if (keyboard_leds.phase == PS2_LED_WAIT_COMMAND_ACK)
         {
+            keyboard_leds.command_acked = 1;
             keyboard_leds.sent = keyboard_leds.wanted;
             led_send(keyboard_leds.sent, PS2_LED_WAIT_DATA_ACK);
         }
         else
         {
-            led_finish(1);
+            led_finish();
         }
         return;
     }
     if (keyboard_leds.resends >= PS2_LED_RESENDS)
     {
-        led_finish(0);
+        // Give up until the next lock key. After an ACK of 0xED the keyboard may still wait for
+        // the LED byte, so the next update runs once more at its end.
+        keyboard_leds.phase = PS2_LED_IDLE;
+        if (keyboard_leds.command_acked)
+        {
+            keyboard_leds.resync = 1;
+        }
         return;
     }
     // RESEND for either byte starts again at 0xED: for a bad LED byte the keyboard wants the

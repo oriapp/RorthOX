@@ -173,6 +173,20 @@ static void case_resend(void)
     BYTES(6, "the next lock key starts a new update", 0xed, 0x02);
     expect_leds(0x02, "after giving up, the next update works");
     expect_rules("resend: rules kept");
+
+    // The LED byte gets RESEND, then 0xED three times: the driver gives up while the keyboard
+    // still waits for the LED byte, so the next update must run once more to bring it in step
+    for (int profile = PS2_QEMU; profile <= PS2_IBM; profile++)
+    {
+        ps2_boot(profile, 0, 0);
+        ps2.resend_next = 4;
+        ps2_pump(1000);
+        BYTES(0, "RESEND of the LED byte and 0xED: it gives up", 0xed, 0x02, 0xed, 0xed, 0xed);
+        expect(ps2.wait_led, "the keyboard still waits for the LED byte");
+        press(0x45);
+        expect_leds(0x00, "giving up after the ACK of 0xED: the next update shows Num Lock off");
+        expect_rules("resend after the ACK of 0xED: rules kept");
+    }
 }
 
 static void case_toggle(void)
