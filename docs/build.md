@@ -234,9 +234,10 @@ name-y := name.o helper.asm.o
 image := test
 ```
 
-`image := main` installs the ELF in the FAT16 image, marks it read-only and
-builds it in every profile. `image := test` builds it only in the test profile;
-tests can copy it into their own image. Program ELF files are in
+`image := main` installs the ELF in the FAT16 image root; `image := bin` installs
+it in `0:/bin/`. Both build in every profile and are marked read-only.
+`image := test` builds it only in the test profile; tests can copy it into
+their own image. Program ELF files are in
 `programs/name/build/` for the test profile and
 `out/<profile>/programs/name/build/` otherwise. The library is built once in
 `programs/stdlib/stdlib.elf` (or its profile directory) and linked into each

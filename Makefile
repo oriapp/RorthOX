@@ -420,7 +420,7 @@ image_files_check: $(PROGRAM_TARGETS)
 
 $(BUILD)/config/image-files.sha256: image_files_check
 	@mkdir -p $(BUILD)/config
-	@sha256sum $(IMAGE_FILES) > $@.tmp
+	@sha256sum $(IMAGE_FILES) $(IMAGE_BIN_FILES) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 
 $(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha256
@@ -435,8 +435,15 @@ $(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha
 	# A matching root label is required for a clean fsck.fat check.
 	printf 'RORTHOX    \010' | dd of=$@ bs=$(SECTOR_SIZE) seek=$(ROOT_SECTOR) conv=notrunc status=none
 	SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-946684800} mcopy -i $@ $(IMAGE_FILES) ::
+	SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-946684800} mmd -i $@ ::bin
+	@if [ -n "$(strip $(IMAGE_BIN_FILES))" ]; then \
+		SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-946684800} mcopy -i $@ $(IMAGE_BIN_FILES) ::bin/; \
+	fi
 	# The shipped programs are read-only, so the file syscalls can't overwrite them.
 	mattrib -i $@ +r $(addprefix ::,$(notdir $(IMAGE_FILES)))
+	@if [ -n "$(strip $(IMAGE_BIN_FILES))" ]; then \
+		mattrib -i $@ +r $(addprefix ::bin/,$(notdir $(IMAGE_BIN_FILES))); \
+	fi
 	mdir -i $@ ::
 
 cmd_cc = $(CROSS_COMPILE)gcc $(INCLUDES) $(KBUILD_OBJ_FLAGS_$@) $(KBUILD_CFLAGS) $(KBUILD_OBJ_CFLAGS_$@) -std=gnu99 -c $(srctree)/kernel/$*.c -o $@

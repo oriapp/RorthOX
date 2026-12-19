@@ -79,8 +79,8 @@ valid, including values with the high bit set: this call does not return errors.
   directory that has the file wins. Only "not found" moves on to the next directory; a name that is there but can't
   be loaded (a directory, a broken ELF file, an empty or too big raw program) stops the lookup with an error. A name with a `/`
   or `:` is tried once, relative to `0:/` (`bin/x.elf` means `0:/bin/x.elf`; a drive prefix like `0:/x.elf` isn't
-  understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path. The image
-  the build makes has no `bin/` directory: `shell.elf`, `blank.elf` and `dmesg.elf` are in the root.
+  understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path.
+  `shell.elf`, `blank.elf` and `dmesg.elf` are in the root; programs marked `image := bin` are in `0:/bin/`.
 - **Program lookup.** The search list of 6 and 7 is fixed when the kernel is built, and neither the current
   directory nor the environment's `PATH` changes it. The shell doesn't use it: it searches `PATH` itself and
   starts programs with `spawn` (see "Shell" under [What works](#what-works)).

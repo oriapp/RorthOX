@@ -8,6 +8,7 @@
 #include "../../../include/rorthox/time.h"
 #include "../../../include/rorthox/irq.h"
 #include "../../../include/rorthox/process.h"
+#include "../../../include/rorthox/console.h"
 
 // A linked list of arguments
 struct command_argument
@@ -67,6 +68,10 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
                                        struct rorthox_history *history);
 
 int rorthox_system_run(const char *command);
+
+// Scrolls the whole page blank with RORTHOX_CONSOLE_ROWS newlines and puts the cursor at the top
+// left. Returns 0, or the error of the cursor move (syscall 11).
+int rorthox_clear_screen(void);
 
 // Builds spawn's argument block (include/rorthox/process.h) from the NULL-terminated <words> in
 // <out>: returns its length in bytes, or -EINVARG for no word, more than

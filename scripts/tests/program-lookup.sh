@@ -77,7 +77,7 @@ cp bin/os.bin "$IMAGE"
 mcopy -i "$IMAGE" "$LOOKTEST" ::looktest.elf
 mcopy -i "$IMAGE" "$BLANK" ::pick.elf
 mcopy -i "$IMAGE" "$OUT/files/brk.elf" "$OUT/files/empty.elf" "$OUT/files/big.elf" ::
-mmd -i "$IMAGE" ::bin
+mdir -i "$IMAGE" ::bin > /dev/null 2>&1 || mmd -i "$IMAGE" ::bin   # the image already has bin/
 for name in binonly pick brk empty big; do
     mcopy -i "$IMAGE" "$LOOKTEST" "::bin/$name.elf"
 done

@@ -14,6 +14,10 @@
 
 #include "include/kernel/tty.h"
 #include "include/kernel/vga.h"
+#include "../../../include/rorthox/console.h"
+
+_Static_assert(VGA_WIDTH == RORTHOX_CONSOLE_COLUMNS, "tty width differs from the console programs see");
+_Static_assert(VGA_HEIGHT == RORTHOX_CONSOLE_ROWS, "tty height differs from the console programs see");
 
 int terminal_count = 0;
 static int cursor_pos;
