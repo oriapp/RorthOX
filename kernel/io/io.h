@@ -11,6 +11,8 @@ unsigned short insw(unsigned short port);
 
 void outb(unsigned short port, unsigned char val);
 void outw(unsigned short port, unsigned short val);
+void insw_string(unsigned short port, void *buf, unsigned int words);
+void outsw_string(unsigned short port, const void *buf, unsigned int words);
 
 #ifdef __cplusplus
 }

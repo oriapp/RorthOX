@@ -4,6 +4,8 @@ global insb
 global insw
 global outb
 global outw
+global insw_string
+global outsw_string
 
 insb:       ; input byte string from port
     push ebp
@@ -46,5 +48,32 @@ outw:
     mov edx, [ebp+8]
     out dx, ax
 
+    pop ebp
+    ret
+; read edx=port, edi=buffer, ecx=words (cdecl); stores through ES:EDI
+insw_string:
+    push ebp
+    mov ebp, esp
+    push edi
+    mov edx, [ebp+8]
+    mov edi, [ebp+12]
+    mov ecx, [ebp+16]
+    cld
+    rep insw
+    pop edi
+    pop ebp
+    ret
+
+; write edx=port, esi=buffer, ecx=words (cdecl); loads through DS:ESI
+outsw_string:
+    push ebp
+    mov ebp, esp
+    push esi
+    mov edx, [ebp+8]
+    mov esi, [ebp+12]
+    mov ecx, [ebp+16]
+    cld
+    rep outsw
+    pop esi
     pop ebp
     ret

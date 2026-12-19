@@ -900,3 +900,23 @@ int main(void)
     fflush(0);
     return failed ? 1 : 0;
 }
+
+// The string transfers go word by word through the model's own ports, low byte first,
+// so the model still checks DRQ and the word count on every word.
+void insw_string(unsigned short port, void *buf, unsigned int words)
+{
+    unsigned short *p = buf;
+    for (unsigned int i = 0; i < words; i++)
+    {
+        p[i] = insw(port);
+    }
+}
+
+void outsw_string(unsigned short port, const void *buf, unsigned int words)
+{
+    const unsigned char *p = buf;
+    for (unsigned int i = 0; i < words; i++)
+    {
+        outw(port, (unsigned short)(p[2 * i] | (p[2 * i + 1] << 8)));
+    }
+}

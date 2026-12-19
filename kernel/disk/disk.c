@@ -393,11 +393,8 @@ static int ata_read_sectors(unsigned int lba, int total, void *buf)
         }
 
         // Copy from hard disk to memory
-        for (int i = 0; i < RORTHOX_SECTOR_SIZE / 2; i++)
-        {
-            *ptr = insw(ATA_DATA); // Reading a word
-            ptr++;
-        }
+        insw_string(ATA_DATA, ptr, RORTHOX_SECTOR_SIZE / 2);
+        ptr += RORTHOX_SECTOR_SIZE / 2;
         ata_pause();
     }
 
@@ -558,11 +555,8 @@ static int ata_write_sectors(unsigned int lba, int total, const void *buf)
         }
 
         // The first byte goes in the low half of each word, like insw reads it
-        for (int i = 0; i < RORTHOX_SECTOR_SIZE / 2; i++)
-        {
-            outw(ATA_DATA, (unsigned short)(ptr[0] | (ptr[1] << 8)));
-            ptr += 2;
-        }
+        outsw_string(ATA_DATA, ptr, RORTHOX_SECTOR_SIZE / 2);
+        ptr += RORTHOX_SECTOR_SIZE;
         ata_pause();
     }
 
