@@ -200,7 +200,7 @@ SYSCALL_DEFINE1(chdir, struct user_ptr, path_address)
 }
 
 // All of size is checked, also when the directory needs less: a buffer the process can't write
-// is refused whatever the directory is.
+// is refused whatever the directory is (-EFAULT); a writable one that is too short is -ERANGE.
 SYSCALL_DEFINE2(getcwd, struct user_ptr, buf, unsigned int, size)
 {
     struct task *task = task_current();
@@ -217,7 +217,7 @@ SYSCALL_DEFINE2(getcwd, struct user_ptr, buf, unsigned int, size)
     uint32_t length = strnlen(cwd, sizeof(task->process->cwd)) + 1;
     if (size < length)
     {
-        return -EINVARG;
+        return -ERANGE;
     }
     res = task_copy_to_user(task, buf, cwd, length);
     if (res < 0)

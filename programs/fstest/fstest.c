@@ -127,12 +127,16 @@ static int open_long_test(void)
     EXPECT(rorthox_open_long(unterminated, 0) == -EINVARG, "unterminated path");
     EXPECT(rorthox_open_long(0, 0) == -EFAULT && rorthox_open_long((char *)0x100000, 0) == -EFAULT, "bad path pointers");
     EXPECT(rorthox_open_long("0:/Mixed.txt", 3) == -EINVARG && rorthox_open_long("0:/Mixed.txt", -1) == -EINVARG, "bad modes");
-    EXPECT(rorthox_open_long("0://bad", 0) == -EINVARG && rorthox_open_long("0:/missing.txt", 0) == -ENOENT, "failed opens");
-    for (int mode = 0; mode <= 2; mode++) EXPECT(rorthox_open_long("0:/full", mode) == -EINVARG, "directory refused");
-    for (int mode = 0; mode <= 2; mode++) EXPECT(rorthox_open_long("0:/d", mode) == -EINVARG && rorthox_open_long("0:/", mode) == -EINVARG, "directory or root refused");
+    EXPECT(rorthox_open_long("0://bad", 0) == -EINVARG && rorthox_open_long("1:/", 0) == -EINVARG &&
+               rorthox_open_long("0:/missing.txt", 0) == -ENOENT,
+           "failed opens");
+    for (int mode = 0; mode <= 2; mode++)
+        EXPECT(rorthox_open_long("0:/full", mode) == -EISDIR, "directory refused");
+    for (int mode = 0; mode <= 2; mode++)
+        EXPECT(rorthox_open_long("0:/d", mode) == -EISDIR && rorthox_open_long("0:/", mode) == -EISDIR, "directory or root refused");
     // The volume label is not a file: nothing opens or creates a file under its name.
     EXPECT(rorthox_open_long("0:/RORTHOX", RORTHOX_FILE_READ) == -ENOENT && rorthox_open_long("0:/rorthox", RORTHOX_FILE_READ) == -ENOENT, "label read");
-    EXPECT(rorthox_open_long("0:/RORTHOX", RORTHOX_FILE_WRITE) == -EISTKN && rorthox_open_long("0:/rorthox", RORTHOX_FILE_APPEND) == -EISTKN, "label create");
+    EXPECT(rorthox_open_long("0:/RORTHOX", RORTHOX_FILE_WRITE) == -EEXIST && rorthox_open_long("0:/rorthox", RORTHOX_FILE_APPEND) == -EEXIST, "label create");
     EXPECT(rorthox_open_long("0:/RO.TXT", RORTHOX_FILE_WRITE) == -ERDONLY &&
         rorthox_open_long("0:/RO.TXT", RORTHOX_FILE_APPEND) == -ERDONLY, "read-only target");
     span = malloc(4097);
@@ -211,15 +215,14 @@ static int unlink_test(void)
     EXPECT(rorthox_close(fd) == 0, "busy long close");
     fd = 0;
     EXPECT(rorthox_unlink("0:/BUSY.TXT") == 0 && absent("0:/BUSY.TXT"), "busy file after close");
-    EXPECT(rorthox_unlink("0:/d") == -EINVARG && rorthox_unlink("0:/rodir") == -EINVARG && rorthox_unlink("0:/d/.") == -EINVARG &&
-               rorthox_unlink("0:/d/") == -EINVARG,
+    EXPECT(rorthox_unlink("0:/d") == -EISDIR && rorthox_unlink("0:/rodir") == -EISDIR && rorthox_unlink("0:/d/.") == -EISDIR &&
+               rorthox_unlink("0:/d/") == -EISDIR,
            "directory refused");
     EXPECT(rorthox_unlink("0:/KEEP.TXT/") == -ENOTDIR && rorthox_unlink("0:/KEEP.TXT/x") == -ENOTDIR, "file as parent");
     EXPECT(rorthox_unlink("0:/missing.txt") == -ENOENT && rorthox_unlink("0:/nodir/x.txt") == -ENOENT, "missing");
     EXPECT(rorthox_unlink("0:/RORTHOX") == -ENOENT && rorthox_unlink("0:/rorthox") == -ENOENT, "volume label");
-    EXPECT(rorthox_unlink("0:/") == -EINVARG &&
-               rorthox_unlink("0:/d/..") == -EINVARG && rorthox_unlink("0://x") == -EINVARG,
-           "path syntax");
+    EXPECT(rorthox_unlink("0:/") == -EISDIR && rorthox_unlink("0:/d/..") == -EISDIR, "root refused");
+    EXPECT(rorthox_unlink("0://x") == -EINVARG && rorthox_unlink("0:/bad?") == -EINVARG && rorthox_unlink("1:/") == -EINVARG, "path syntax");
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_unlink(unterminated) == -EINVARG, "unterminated path");
     EXPECT(rorthox_unlink(0) == -EFAULT && rorthox_unlink((char *)0x100000) == -EFAULT, "bad path pointers");
@@ -299,17 +302,20 @@ static int mkdir_test(void)
     EXPECT(rorthox_mkdir("0:/grow/The 63rd entry") == 0 && empty_dir("0:/grow/The 63rd entry") &&
         empty_dir("0:/grow/D61"), "grow past one cluster");
     // Existing names, in either namespace and any case: files, directories, aliases and the label.
-    EXPECT(rorthox_mkdir("0:/NEWDIR") == -EISTKN && rorthox_mkdir("0:/newdir") == -EISTKN, "existing directory");
-    EXPECT(rorthox_mkdir("0:/a LONG directory name for MKDIR") == -EISTKN &&
-        rorthox_mkdir("0:/ALONGD~1") == -EISTKN, "existing long name and alias");
-    EXPECT(rorthox_mkdir("0:/KEEP.TXT") == -EISTKN && rorthox_mkdir("0:/d") == -EISTKN, "existing file");
-    EXPECT(rorthox_mkdir("0:/RORTHOX") == -EISTKN && rorthox_mkdir("0:/rorthox") == -EISTKN, "volume label");
+    EXPECT(rorthox_mkdir("0:/NEWDIR") == -EEXIST && rorthox_mkdir("0:/newdir") == -EEXIST, "existing directory");
+    EXPECT(rorthox_mkdir("0:/a LONG directory name for MKDIR") == -EEXIST &&
+               rorthox_mkdir("0:/ALONGD~1") == -EEXIST,
+           "existing long name and alias");
+    EXPECT(rorthox_mkdir("0:/KEEP.TXT") == -EEXIST && rorthox_mkdir("0:/d") == -EEXIST, "existing file");
+    EXPECT(rorthox_mkdir("0:/RORTHOX") == -EEXIST && rorthox_mkdir("0:/rorthox") == -EEXIST, "volume label");
     EXPECT(rorthox_mkdir("0:/nodir/x") == -ENOENT && rorthox_mkdir("0:/nodir/y/z") == -ENOENT, "missing parent");
     EXPECT(rorthox_mkdir("0:/KEEP.TXT/x") == -ENOTDIR && rorthox_mkdir("0:/KEEP.TXT/") == -ENOTDIR, "file as parent");
     EXPECT(rorthox_mkdir("0:/rodir/x") == -ERDONLY, "read-only parent");
-    EXPECT(rorthox_mkdir("0:/") == -EINVARG && rorthox_mkdir("0:/NEWDIR//") == -EINVARG &&
-               rorthox_mkdir("0:/NEWDIR/..") == -EINVARG && rorthox_mkdir("0://x") == -EINVARG &&
-               rorthox_mkdir("0:/d/../..") == -EINVARG && rorthox_mkdir("0:/bad?") == -EINVARG,
+    EXPECT(rorthox_mkdir("0:/") == -EEXIST && rorthox_mkdir("0:/NEWDIR/..") == -EEXIST &&
+               rorthox_mkdir("0:/d/../..") == -EEXIST,
+           "root exists");
+    EXPECT(rorthox_mkdir("0:/NEWDIR//") == -EINVARG && rorthox_mkdir("0://x") == -EINVARG && rorthox_mkdir("0:/bad?") == -EINVARG &&
+               rorthox_mkdir("1:/") == -EINVARG,
            "path syntax");
     for (int i = 0; i < (int)sizeof(unterminated); i++) unterminated[i] = 'a';
     EXPECT(rorthox_mkdir(unterminated) == -EINVARG, "unterminated path");
@@ -346,9 +352,9 @@ static int rmdir_test(void)
     EXPECT(rorthox_rmdir("0:/grown") == 0 && absent("0:/grown"), "grown, deleted slots only");
     EXPECT(rorthox_rmdir("0:/deleted") == 0 && absent("0:/deleted"), "deleted long-name slots");
     // Not empty: a file, a hidden file with a dot-prefixed long name, a subdirectory.
-    EXPECT(rorthox_rmdir("0:/live") == -EISTKN, "live file");
-    EXPECT(rorthox_rmdir("0:/hidden") == -EISTKN, "hidden file");
-    EXPECT(rorthox_rmdir("0:/sub") == -EISTKN, "subdirectory");
+    EXPECT(rorthox_rmdir("0:/live") == -ENOTEMPTY, "live file");
+    EXPECT(rorthox_rmdir("0:/hidden") == -ENOTEMPTY, "hidden file");
+    EXPECT(rorthox_rmdir("0:/sub") == -ENOTEMPTY, "subdirectory");
     EXPECT(rorthox_rmdir("0:/sub/child") == 0 && rorthox_rmdir("0:/sub") == 0 && absent("0:/sub"), "emptied");
     EXPECT(rorthox_rmdir("0:/orphan") == -EIO, "orphan long-name record");
     EXPECT(rorthox_rmdir("0:/rodir") == -ERDONLY && rorthox_rmdir("0:/rop/child") == -ERDONLY, "read-only");
@@ -360,7 +366,7 @@ static int rmdir_test(void)
                rorthox_rmdir("0:/live/..") == -EINVARG && rorthox_rmdir("0://x") == -EINVARG &&
                rorthox_rmdir("0:/live//") == -EINVARG,
            "path syntax");
-    EXPECT(rorthox_rmdir("0:/live/.") == -EISTKN && rorthox_rmdir("0:/live/") == -EISTKN, "non-empty by a dot or a slash");
+    EXPECT(rorthox_rmdir("0:/live/.") == -ENOTEMPTY && rorthox_rmdir("0:/live/") == -ENOTEMPTY, "non-empty by a dot or a slash");
     // Made through 22 and removed again, also after it grew past one cluster.
     EXPECT(rorthox_mkdir("0:/Made and removed") == 0 && rorthox_rmdir("0:/made and REMOVED") == 0 &&
         absent("0:/Made and removed"), "made by mkdir");
@@ -372,7 +378,7 @@ static int rmdir_test(void)
         path[10] = '0' + i % 10;
         EXPECT(rorthox_mkdir(path) == 0, "made entry");
     }
-    EXPECT(rorthox_rmdir("0:/made") == -EISTKN, "made, not empty");
+    EXPECT(rorthox_rmdir("0:/made") == -ENOTEMPTY, "made, not empty");
     for (int i = 0; i < 63; i++)
     {
         path[9] = '0' + i / 10;
@@ -472,9 +478,9 @@ static int rename_test(void)
         rorthox_rename("0:/keep.txt", "0:/K2.TXT") == -EISTKN && rorthox_close(fd) == 0, "open file");
     fd = 0;
     // Refusals; KEEP.TXT must stay where it is after every one of them.
-    EXPECT(rorthox_rename("0:/KEEP.TXT", "0:/RO.TXT") == -EISTKN && rorthox_rename("0:/KEEP.TXT", "0:/deep") == -EISTKN &&
-        rorthox_rename("0:/d", "0:/DEEP") == -EISTKN && rorthox_rename("0:/KEEP.TXT", "0:/d/ANESTE~1.TXT") == -EISTKN,
-        "existing target");
+    EXPECT(rorthox_rename("0:/KEEP.TXT", "0:/RO.TXT") == -EEXIST && rorthox_rename("0:/KEEP.TXT", "0:/deep") == -EEXIST &&
+               rorthox_rename("0:/d", "0:/DEEP") == -EEXIST && rorthox_rename("0:/KEEP.TXT", "0:/d/ANESTE~1.TXT") == -EEXIST,
+           "existing target");
     EXPECT(rorthox_rename("0:/missing.txt", "0:/x.txt") == -ENOENT && rorthox_rename("0:/nodir/x", "0:/x.txt") == -ENOENT &&
         rorthox_rename("0:/KEEP.TXT", "0:/nodir/x.txt") == -ENOENT && absent("0:/x.txt"), "missing source or parent");
     EXPECT(rorthox_rename("0:/KEEP.TXT", "0:/RO.TXT/x") == -ENOTDIR && rorthox_rename("0:/KEEP.TXT", "0:/x/") == -ENOTDIR, "file as parent");
@@ -486,8 +492,9 @@ static int rename_test(void)
                rorthox_rename("0:/KEEP.TXT", "0://x") == -EINVARG && rorthox_rename("0:/KEEP.TXT", "0:/x//") == -EINVARG &&
                rorthox_rename("0:/KEEP.TXT", "1:/x") == -EINVARG,
            "root, dot and bad paths");
-    EXPECT(rorthox_rename("0:/RORTHOX", "0:/x") == -ENOENT && rorthox_rename("0:/KEEP.TXT", "0:/RORTHOX") == -EISTKN &&
-        rorthox_rename("0:/KEEP.TXT", "0:/rorthox") == -EISTKN, "volume label");
+    EXPECT(rorthox_rename("0:/RORTHOX", "0:/x") == -ENOENT && rorthox_rename("0:/KEEP.TXT", "0:/RORTHOX") == -EEXIST &&
+               rorthox_rename("0:/KEEP.TXT", "0:/rorthox") == -EEXIST,
+           "volume label");
     EXPECT(rorthox_rename("0:/RO.TXT", "0:/RO2.TXT") == -ERDONLY && rorthox_rename("0:/rodir/R.TXT", "0:/R.TXT") == -ERDONLY &&
         rorthox_rename("0:/KEEP.TXT", "0:/rodir/K.TXT") == -ERDONLY && rorthox_rename("0:/rodir", "0:/d/rodir") == -ERDONLY,
         "read-only");

@@ -1239,7 +1239,8 @@ static int fat16_alias_slots(struct disk *disk, int first)
 // IF=0, kernel addresses only. No disk writes; release all alias state before publication.
 // A name that isn't a direct 8.3 name gets a tail that is free among the aliases and long names
 // of <parent>; whether <name> itself exists is not checked here, so a caller resolves existing
-// names first and chooses an alias only for a name that is free.
+// names first and chooses an alias only for a name that is free. A direct 8.3 name already used as
+// an alias or a label is -EEXIST.
 static int fat16_choose_alias(struct disk *disk, int parent, const char *name, uint8_t alias[11], int *lfn_count)
 {
     if (!disk || !disk->fs_private || !alias || !lfn_count)
@@ -1311,7 +1312,7 @@ static int fat16_choose_alias(struct disk *disk, int parent, const char *name, u
             if (istrncmp((char *)raw, (char *)candidate, 11) == 0 ||
                 (supported && istrncmp(lfn.name, spelling, 256) == 0))
             {
-                res = -EISTKN;
+                res = -EEXIST;
                 goto out;
             }
         }
@@ -1431,7 +1432,7 @@ static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_p
     }
     if (record.entry.attribute & FAT_FILE_SUBDIRECTORY)
     {
-        return ERR_PTR(-EINVARG);
+        return ERR_PTR(-EISDIR);
     }
     if (writing)
     {
@@ -1497,7 +1498,7 @@ static void *fat16_open_core(struct disk *disk, struct path_part *path, FILE_MOD
     {
         if (descriptor->item->type != FAT_ITEM_TYPE_FILE)
         {
-            err_code = -EINVARG;
+            err_code = -EISDIR;
             goto err_out;
         }
         if (descriptor->item->item->attribute & FAT_FILE_READ_ONLY)
@@ -1579,7 +1580,7 @@ int fat16_stat(struct disk *disk, void *private, struct file_stat *stat)
     struct fat_item *desc_item = descriptor->item;
     if (desc_item->type != FAT_ITEM_TYPE_FILE)
     {
-        res = -EINVARG;
+        res = -EISDIR;
         goto out;
     }
 
@@ -2606,7 +2607,7 @@ static int fat16_record_removable(struct disk *disk, struct fat_record *record, 
 }
 
 // IF=0, kernel addresses only; nothing is written. Finds the file (or, for rmdir, the directory) to
-// remove and refuses the wrong type (a directory to unlink -EINVARG, a file to rmdir -ENOTDIR), a
+// remove and refuses the wrong type (a directory to unlink -EISDIR, a file to rmdir -ENOTDIR), a
 // damaged long-name set, a read-only target or parent and a busy target.
 static int fat16_removal_target(struct disk *disk, struct path_part *path, int directory,
                                 struct fat_record *record, int *parent)
@@ -2619,7 +2620,7 @@ static int fat16_removal_target(struct disk *disk, struct path_part *path, int d
     }
     if (!(record->entry.attribute & FAT_FILE_SUBDIRECTORY) != !directory)
     {
-        return directory ? -ENOTDIR : -EINVARG;
+        return directory ? -ENOTDIR : -EISDIR;
     }
     return fat16_record_removable(disk, record, *parent, &parent_record);
 }
@@ -2634,7 +2635,7 @@ static int fat16_dot_record(struct fat_directory_item *item, int dotdot, int clu
 
 // IF=0, kernel addresses only. Every slot of the directory's whole chain is read, also past a 0x00 end
 // mark: only `.` (itself) and `..` (its parent, 0 for the root) in the first two slots, then deleted
-// or free slots. Another live record is -EISTKN; bad dot records, an orphan long-name run or a live
+// or free slots. Another live record is -ENOTEMPTY; bad dot records, an orphan long-name run or a live
 // record behind a 0x00 end mark are -EIO. Nothing is written.
 static int fat16_directory_empty(struct disk *disk, int cluster, int parent)
 {
@@ -2689,7 +2690,7 @@ static int fat16_directory_empty(struct disk *disk, int cluster, int parent)
             continue;
         }
         // A label or another dot record can't be a child here.
-        return (item.attribute & FAT_FILE_VOLUME_LABEL) || raw[0] == '.' ? -EIO : -EISTKN;
+        return (item.attribute & FAT_FILE_VOLUME_LABEL) || raw[0] == '.' ? -EIO : -ENOTEMPTY;
     }
     return lfn ? -EIO : 0;
 }
@@ -2842,7 +2843,7 @@ static int fat16_rename(struct disk *disk, struct path_part *source, struct path
     res = fat16_lookup_extended(disk, destination, &other, &found);
     if (res != -ENOENT)
     {
-        return res < 0 ? res : (found.pos == record.pos ? 0 : -EISTKN);
+        return res < 0 ? res : (found.pos == record.pos ? 0 : -EEXIST);
     }
     res = fat16_record_removable(disk, &record, parent, &parent_record);
     if (res == 0 && target && (target_record.entry.attribute & FAT_FILE_READ_ONLY))
@@ -2957,7 +2958,7 @@ static int fat16_mkdir(struct disk *disk, struct path_part *path)
     int res = fat16_lookup_extended(disk, path, &parent, &record);
     if (res != -ENOENT)
     {
-        return res < 0 ? res : -EISTKN;
+        return res < 0 ? res : -EEXIST;
     }
     res = fat16_lookup_extended_core(disk, path, &parent, &record, 0, 1, 0);
     if (res < 0)

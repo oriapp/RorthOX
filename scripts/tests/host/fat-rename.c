@@ -335,12 +335,12 @@ int main(int argc, char **argv)
     CHECK(call("0:/RORTHOX", "0:/NEW.TXT") == -ENOENT && call("0:/rorthox", "0:/d/NEW") == -ENOENT);
     CHECK(call("0:/KEEP.TXT", "0:/nodir/NEW.TXT") == -ENOENT && call("0:/KEEP.TXT", "0:/SHORT.TXT/x") == -ENOTDIR);
     // Existing destinations, by short name, long name, alias and any case; file onto directory and back.
-    CHECK(call("0:/KEEP.TXT", "0:/SHORT.TXT") == -EISTKN && call("0:/KEEP.TXT", "0:/short.txt") == -EISTKN);
-    CHECK(call("0:/KEEP.TXT", "0:/a FILE with a long NAME.TXT") == -EISTKN && call("0:/KEEP.TXT", "0:/afilew~1.txt") == -EISTKN);
-    CHECK(call("0:/KEEP.TXT", "0:/d") == -EISTKN && call("0:/d", "0:/KEEP.TXT") == -EISTKN);
-    CHECK(call("0:/d/inner", "0:/D") == -EISTKN && call("0:/d/NESTED.TXT", "0:/d/INNER") == -EISTKN);
+    CHECK(call("0:/KEEP.TXT", "0:/SHORT.TXT") == -EEXIST && call("0:/KEEP.TXT", "0:/short.txt") == -EEXIST);
+    CHECK(call("0:/KEEP.TXT", "0:/a FILE with a long NAME.TXT") == -EEXIST && call("0:/KEEP.TXT", "0:/afilew~1.txt") == -EEXIST);
+    CHECK(call("0:/KEEP.TXT", "0:/d") == -EEXIST && call("0:/d", "0:/KEEP.TXT") == -EEXIST);
+    CHECK(call("0:/d/inner", "0:/D") == -EEXIST && call("0:/d/NESTED.TXT", "0:/d/INNER") == -EEXIST);
     // D5: the label's name as a destination exists; as a source it is not found.
-    CHECK(call("0:/KEEP.TXT", "0:/RORTHOX") == -EISTKN && call("0:/d", "0:/rorthox") == -EISTKN);
+    CHECK(call("0:/KEEP.TXT", "0:/RORTHOX") == -EEXIST && call("0:/d", "0:/rorthox") == -EEXIST);
     // Ancestry by cluster identity: the directory itself, case and alias variants, deeper levels.
     CHECK(call("0:/d", "0:/d/x") == -EINVARG && call("0:/d", "0:/D/INNER/x") == -EINVARG);
     CHECK(call("0:/d", "0:/d/inner/deep/x") == -EINVARG && call("0:/d/inner", "0:/D/Inner/DEEP/x") == -EINVARG);
@@ -388,8 +388,8 @@ int main(int argc, char **argv)
         int n = snprintf(lp, sizeof(lp), "0:/d");
         while (n + 22 < 250) n += snprintf(lp + n, sizeof(lp) - n, "/inner/deep/up");
         snprintf(lp + n, sizeof(lp) - n, "/NESTED.TXT");
-        crafted("a record loop as deep as a path goes", up_loop, "0:/KEEP.TXT", lp, -EISTKN);
-        crafted("a record loop as deep as a path goes (directory)", up_loop, "0:/full", lp, -EISTKN);
+        crafted("a record loop as deep as a path goes", up_loop, "0:/KEEP.TXT", lp, -EEXIST);
+        crafted("a record loop as deep as a path goes (directory)", up_loop, "0:/full", lp, -EEXIST);
     }
 
     // Every allocation on the way fails in turn: -ENOMEM, nothing written, nothing left; then it works.

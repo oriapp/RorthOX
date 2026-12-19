@@ -420,7 +420,8 @@ static int errors_mode(void)
     int rel = rorthox_open("KEEP.TXT", RORTHOX_FILE_READ);
     CHECK(rel > 0, "relative path opens like the absolute one", rel);
     rorthox_close(rel);
-    CHECK(rorthox_open("0:/SUB", RORTHOX_FILE_READ) == -EINVARG && rorthox_open("0:/SUB", RORTHOX_FILE_WRITE) == -EINVARG, "directory", 0);
+    CHECK(rorthox_open("0:/SUB", RORTHOX_FILE_READ) == -EISDIR && rorthox_open("0:/SUB", RORTHOX_FILE_WRITE) == -EISDIR, "directory", 0);
+    CHECK(rorthox_open("0:/", RORTHOX_FILE_READ) == -EISDIR && rorthox_open("0:/", RORTHOX_FILE_WRITE) == -EISDIR, "root", 0);
     CHECK(rorthox_open("0:/RO.TXT", RORTHOX_FILE_WRITE) == -ERDONLY && rorthox_open("0:/RO.TXT", RORTHOX_FILE_APPEND) == -ERDONLY, "read-only file", 0);
     CHECK(rorthox_open("0:/shell.elf", RORTHOX_FILE_WRITE) == -ERDONLY && rorthox_open("0:/blank.elf", RORTHOX_FILE_APPEND) == -ERDONLY, "shipped programs are read-only", 0);
 

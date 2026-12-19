@@ -112,7 +112,7 @@ because paths contain `:`; the read-only shipped programs come first). A program
 copy of its starter's environment. The kernel checks an environment once, when it stores it
 (`kernel/task/environment.c`), and never changes it after: `get_environment` (syscall 37) copies the whole block
 and returns its length, or refuses a buffer the program can't write (`-EFAULT`; all `size` bytes are checked), a
-`size` of 0 or one too small (`-EINVARG`), and then writes nothing.
+`size` of 0 (`-EINVARG`) or a writable buffer that is too small (`-ERANGE`), and then writes nothing.
 
 The user library (`programs/stdlib/src/environment.c`) reads the block into a buffer of the program's own before
 `main`. `getenv(name)` reads that copy; `setenv(name, value)` adds or replaces an entry and `unsetenv(name)` removes
@@ -140,7 +140,8 @@ timer tick or when the caller waits. It takes:
 - **path:** resolved like `chdir`'s against the caller's current directory (absolute, from the root, or relative,
   with `.` and `..`). There is no search: the caller looks through `PATH` itself if it wants one. The result must
   fit 107 characters (programs load by 8.3 paths, like 6 and 7) and pass the long-name rules (no empty part, no
-  trailing `/`, only printable characters, none of `"*:<>?\|`), else `-EINVARG`. It must be an ELF file: `spawn`
+  trailing `/`, only printable characters, none of `"*:<>?\|`), else `-EINVARG`. A directory or the root is
+  `-EISDIR`. It must be an ELF file: `spawn`
   never runs a raw binary (`-EINFORMAT`), so a data file a program wrote can't be started as code.
 - **argv, argv_len:** the argument block: 1-4096 bytes (`RORTHOX_ARGUMENT_BLOCK_SIZE` in
   `include/rorthox/process.h`) of 1 to 32 words, each 1-511 bytes (any byte but NUL) and its NUL, nothing after
@@ -154,7 +155,7 @@ timer tick or when the caller waits. It takes:
 
 The child begins in the caller's current directory, with the caller's promises (pledge) and trace request, and
 its parent is the caller. The kernel copies the path and both blocks once and checks all of them before it loads
-anything; on any error (`-EFAULT` for a path or block it can't read, `-EINVARG`, `-ENOENT`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 12 slots are taken)
+anything; on any error (`-EFAULT` for a path or block it can't read, `-EINVARG`, `-ENOENT`, `-EISDIR`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 12 slots are taken)
 nothing starts and nothing stays allocated. The argument block's parser is `kernel/task/args.c`.
 
 Limits for now: a background child keeps its slot until it ends, and nothing can end another process yet, so a

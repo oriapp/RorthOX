@@ -8,7 +8,8 @@
 #                  about 1100 paths (every byte at four places in a name, the 8.3 lengths, 104-112
 #                  characters around the 108-byte limit, bad drives, separators, dots, spaces); it
 #                  must equal scripts/tests/host/fs-path-legacy.txt byte for byte, the matrix of
-#                  the code before the extended paths, with nothing leaked and no crash;
+#                  the code before the extended paths, with nothing leaked and no crash (one line
+#                  changed since: file_open of the root "0:/" is -EISDIR, mode 3 still -EINVARG);
 #   extended       scripts/tests/host/fs-path.c checks pathparser_parse_extended and the open
 #                  policies: 260 bytes with the NUL, components of 1-255 characters, at most 128,
 #                  no empty, "." or ".." components, the character rules for every byte, inputs

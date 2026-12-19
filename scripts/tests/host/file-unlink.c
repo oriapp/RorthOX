@@ -208,9 +208,13 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/ROOT.TXT") == -EINVARG && copies == 1);
     fail_copy = 0;
-    const char *syntax[] = {"0:/", "0://ROOT.TXT", "0:/d/..", "0:/nodir//x", "1:/ROOT.TXT", "0:/ROOT.TXT//", "0:/a\x01", "",
-                            "/", "..", "d//"};
+    const char *syntax[] = {"0://ROOT.TXT", "0:/nodir//x", "1:/ROOT.TXT", "0:/ROOT.TXT//", "0:/a\x01", "",
+                            "d//"};
     for (unsigned i = 0; i < sizeof(syntax) / sizeof(syntax[0]); i++) CHECK(call(syntax[i]) == -EINVARG);
+    // The root is a directory, however it is written: refused by name alone, before any lookup.
+    const char *root[] = {"0:/", "0:/d/..", "/", ".."};
+    for (unsigned i = 0; i < sizeof(root) / sizeof(root[0]); i++)
+        CHECK(call(root[i]) == -EISDIR);
     CHECK(fimg_counts.reads == 0 && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
     char path[300];
     memcpy(path, "0:/d/", 5);
@@ -223,10 +227,10 @@ int main(int argc, char **argv)
 
     // Refusals: nothing written, nothing left allocated.
     fimg_reset_counts();
-    CHECK(call("0:/d") == -EINVARG && call("0:/RODIR") == -EINVARG);
+    CHECK(call("0:/d") == -EISDIR && call("0:/RODIR") == -EISDIR);
     CHECK(call("0:/RORTHOX") == -ENOENT && call("0:/rorthox") == -ENOENT && call("0:/d/RORTHOX") == -ENOENT);
     // A directory named by a dot, a trailing slash or a relative name is still a directory; a file with a slash is not one.
-    CHECK(call("0:/d/.") == -EINVARG && call("0:/d/") == -EINVARG && call("d") == -EINVARG && call("./d/") == -EINVARG);
+    CHECK(call("0:/d/.") == -EISDIR && call("0:/d/") == -EISDIR && call("d") == -EISDIR && call("./d/") == -EISDIR);
     CHECK(call("0:/nodir/.") == -ENOENT && call("nodir/") == -ENOENT && call("nodir/x.txt") == -ENOENT);
     CHECK(call("0:/ROOT.TXT/") == -ENOTDIR && call("ROOT.TXT/") == -ENOTDIR);
     CHECK(call("0:/missing.txt") == -ENOENT && call("0:/nodir/x.txt") == -ENOENT && call("0:/ROOT.TXT/x") == -ENOTDIR);
@@ -248,7 +252,7 @@ int main(int argc, char **argv)
     // A directory can't be opened through 13 by a process, but the kernel's own fopen can hold a
     // READ handle on one: a handle of another type. Its record is the directory's own, so unlink
     // still refuses the directory by its type (nothing written), and the files inside are not busy.
-    CHECK(process_open_file(&process, "0:/d", RORTHOX_FILE_READ) == -EINVARG);
+    CHECK(process_open_file(&process, "0:/d", RORTHOX_FILE_READ) == -EISDIR);
     fimg_reset_counts();
     fflush(0);
     pid_t dpid = fork();
@@ -257,15 +261,15 @@ int main(int argc, char **argv)
         int before = failures;
         int dfd = fopen_status("0:/d", "r");
         CHECK(dfd > 0);
-        CHECK(call("0:/d") == -EINVARG && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
+        CHECK(call("0:/d") == -EISDIR && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
         CHECK(call("0:/d/NESTED.TXT") == 0);
-        CHECK(call("0:/d") == -EINVARG && fclose(dfd) == 0);
+        CHECK(call("0:/d") == -EISDIR && fclose(dfd) == 0);
         fflush(0); _exit(failures != before ? 1 : 0);
     }
     int dstatus;
     waitpid(dpid, &dstatus, 0);
     CHECK(WIFEXITED(dstatus) && WEXITSTATUS(dstatus) == 0);
-    CHECK(call("0:/d") == -EINVARG && call("0:/RODIR") == -EINVARG);
+    CHECK(call("0:/d") == -EISDIR && call("0:/RODIR") == -EISDIR);
     CHECK(fimg_counts.writes == 0 && fimg_counts.flushes == 0 && kalloc_live() == live);
 
     // A long-name set that doesn't decode (bad checksum): -EIO, nothing written.

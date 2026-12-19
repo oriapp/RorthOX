@@ -422,6 +422,11 @@ __attribute__((weak)) int path_resolve(const char *cwd, const char *in, char *ou
 {
     return -EINVARG;
 }
+// kernel/isr80h/process.c's spawn refuses the root by name before it parses the path (kernel/fs/file.c).
+__attribute__((weak)) int file_path_is_root(const char *path)
+{
+    return 0;
+}
 // kernel/task/task.h's user pointer: one word, passed by value.
 struct user_ptr
 {

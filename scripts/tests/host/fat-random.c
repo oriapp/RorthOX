@@ -185,7 +185,7 @@ static int m_children(int dir)
     return n;
 }
 
-// The alias a new <name> would get in <dir>: -EISTKN for a direct name that is taken, else 0.
+// The alias a new <name> would get in <dir>: -EEXIST for a direct name that is taken, else 0.
 static int m_alias(int dir, const char *name, char *alias, int *lfn_slots)
 {
     struct basis b;
@@ -196,7 +196,7 @@ static int m_alias(int dir, const char *name, char *alias, int *lfn_slots)
         spell(&b, 0, alias);
         for (int i = 1; i < MAXN; i++)
             if (nodes[i].used && nodes[i].parent == dir && (seqi(nodes[i].alias, alias) || seqi(nodes[i].name, alias)))
-                return -EISTKN;
+                return -EEXIST;
         return 0;
     }
     for (int tail = 1; tail < 1000000; tail++)
@@ -338,7 +338,8 @@ static int m_open(const char *path, int mode, int policy, int *node, int *dir, c
     int f = m_find(*dir, *last);
     if (f >= 0)
     {
-        if (nodes[f].isdir) return -EINVARG;
+        if (nodes[f].isdir)
+            return -EISDIR;
         if (mode != FILE_MODE_READ && nodes[f].ro) return -ERDONLY;
         *node = f;
         return E_FD;
@@ -635,7 +636,8 @@ static int exec_op(const struct op *o)
         int expected;
         res = m_lookup(o->a, &node, &dir, &last);
         if (res < 0) expected = res;
-        else if (nodes[node].isdir) expected = -EINVARG;
+        else if (nodes[node].isdir)
+            expected = -EISDIR;
         else if (nodes[node].ro) expected = -ERDONLY;
         else if (m_busy(node)) expected = -EISTKN;
         else expected = 0;
@@ -649,7 +651,8 @@ static int exec_op(const struct op *o)
     {
         int expected;
         res = m_lookup(o->a, &node, &dir, &last);
-        if (res == 0) expected = -EISTKN;
+        if (res == 0)
+            expected = -EEXIST;
         else if (res != -ENOENT) expected = res;
         else
         {
@@ -681,7 +684,8 @@ static int exec_op(const struct op *o)
         else if (!nodes[node].isdir)
             expected = -ENOTDIR;
         else if (nodes[node].ro) expected = -ERDONLY;
-        else if (m_children(node)) expected = -EISTKN;
+        else if (m_children(node))
+            expected = -ENOTEMPTY;
         else expected = 0;
         int got = file_rmdir(o->a);
         if (got != expected) { why_expected = expected; why_got = got; FAIL("rmdir %s returned %d, expected %d", o->a, got, expected); }
@@ -702,7 +706,8 @@ static int exec_op(const struct op *o)
             else
             {
                 found = m_find(ddir, dlast);
-                if (found >= 0) expected = found == src ? 0 : -EISTKN;
+                if (found >= 0)
+                    expected = found == src ? 0 : -EEXIST;
                 else if (nodes[src].ro || m_busy(src)) { open_file = !nodes[src].ro; expected = nodes[src].ro ? -ERDONLY : -EISTKN; }
                 else
                 {
@@ -721,7 +726,8 @@ static int exec_op(const struct op *o)
         {
             COUNT(refusals);
             if (open_file) COUNT(busy);                          // refused because the source is open
-            else if (expected == -EISTKN) COUNT(existing);       // refused because the target name is taken
+            else if (expected == -EEXIST)
+                COUNT(existing); // refused because the target name is taken
             return 0;
         }
         char alias[13];

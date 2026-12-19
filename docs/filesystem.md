@@ -22,10 +22,12 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 - **Open paths (syscall 13)** are short (8.3) paths (`0:/NOTES.TXT`, `0:/DIR/A.TXT`), up to 107 characters. Every part is
   an ASCII 8.3 name: 1-8 characters, optionally a dot and 1-3 more, printable ASCII without spaces or
   `" * + , : ; < = > ? [ \ ] |`. Lower case is fine: names are matched without regard to case, and new files are
-  stored in upper case. Anything else is `-EINVARG` before the disk is touched.
+  stored in upper case. Anything else is `-EINVARG` before the disk is touched. A directory, or the root `0:/`, is
+  `-EISDIR` in every mode.
 - **Extended open (syscall 25)** takes the same modes, but accepts paths of up to 259 characters
   (260 bytes including NUL), with components of 1-255 characters. It uses the ASCII name rules described under
-  [Listing directories](#listing-directories), except that root and all other directories are refused in every mode.
+  [Listing directories](#listing-directories), except that root and all other directories are refused in every mode
+  (`-EISDIR`, as for 13).
   Matching ignores ASCII case. Creation preserves spelling in an LFN where needed and assigns a unique 8.3 alias;
   syscall 13 can reopen the file through that alias. Handles work with the same calls 14-18.
 - **Modes (13 and 25):** `RORTHOX_FILE_READ` (0) opens an existing file for reading. `RORTHOX_FILE_WRITE` (1) creates the file
@@ -41,7 +43,7 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
   open gives `-EMFILE` for either a valid or a malformed copied path without a trailing `/`. With a free handle, complete path syntax is
   checked before filesystem lookup. A failed open releases its reserved slot and never truncates on `-EMFILE`.
 - **Unlink (syscall 20)** takes the same paths as 25 and removes one file, by its long name or its 8.3 alias, with
-  its long-name records, and frees its clusters in both FATs. It refuses a directory or the root (`-EINVARG`), a
+  its long-name records, and frees its clusters in both FATs. It refuses a directory or the root (`-EISDIR`), a
   read-only file or a file in a read-only directory (`-ERDONLY`), and a file that is open through any handle of any
   process, by either name (`-EISTKN`); the volume label is not a file (`-ENOENT`). A file whose long-name records
   are damaged or not ASCII is `-EIO`. Error order: a bad pointer is `-EFAULT`, an unterminated 260-byte path `-EINVARG`, then
@@ -49,28 +51,28 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 - **Mkdir (syscall 22)** takes the same paths as 25 and creates one directory (never missing parents), with a long
   name and an 8.3 alias chosen like 25 does for files, attribute 0x10, size 0, and one zeroed cluster that holds
   its `.` and `..` entries. Its parent can grow like with 25 (not the root). A name that exists as a file or a
-  directory, by its long name or its alias in any letter case, or whose alias is the volume label's, is `-EISTKN`;
-  a missing parent is `-ENOENT`, a file used as a parent `-ENOTDIR`, a read-only parent `-ERDONLY`, the root, `.`,
-  `..` and other bad paths `-EINVARG`, and no free cluster (or no room for the parent to grow) `-ENOSPC`. Error
+  directory, by its long name or its alias in any letter case, or whose alias is the volume label's, is `-EEXIST`,
+  and so is the root; a missing parent is `-ENOENT`, a file used as a parent `-ENOTDIR`, a read-only parent
+  `-ERDONLY`, a bad path (an empty component, a bad character, no such drive) `-EINVARG`, and no free cluster (or no room for the parent to grow) `-ENOSPC`. Error
   order as for 20: pointer and copy, then path syntax, then the lookup and the checks above, then the disk.
 - **Rmdir (syscall 23)** takes the same paths as 25 and removes one empty directory, by its long name or its 8.3
   alias, with its long-name records, and frees all of its clusters in both FATs. Empty means: `.` (the directory
   itself) and `..` (its parent, 0 for the root) in the first two slots and only deleted or free slots after them,
   checked over every slot of the whole chain, also past the end mark. A directory with any other entry (a file, a
-  hidden or system file, a subdirectory, a long name with its entry) is `-EISTKN`, and so is one that is open through
-  any handle; damaged `.` or `..` entries, long-name records without their entry, a live entry behind the end mark,
-  or a broken chain are `-EIO`. A file is `-ENOTDIR`; the root, `.`, `..` and other bad paths are `-EINVARG`; a missing
+  hidden or system file, a subdirectory, a long name with its entry) is `-ENOTEMPTY`; one that is open through any
+  handle is `-EISTKN`; damaged `.` or `..` entries, long-name records without their entry, a live entry behind the end mark,
+  or a broken chain are `-EIO`. A file is `-ENOTDIR`; the root and other bad paths are `-EINVARG`; a missing
   directory or the volume label is `-ENOENT`; a read-only directory or one in a read-only directory is `-ERDONLY`.
   Error order as for 20: pointer and copy, then path syntax, then the lookup and the checks above, then the disk.
 - **Rename (syscall 21)** takes two paths like 25, the old name and the complete new name (not a directory to move
   into), and renames or moves one file or directory, by its long name or its 8.3 alias, within the volume. Both
   paths are copied into the kernel before anything is looked up, so a bad second pointer changes nothing. The file's
   or directory's clusters stay where they are; a moved directory's `..` points at its new parent. A new name that
-  exists (file or directory, by long name or alias in any letter case) is `-EISTKN`, except when both names lead to
+  exists (file or directory, by long name or alias in any letter case) is `-EEXIST`, except when both names lead to
   the same entry: then the call returns 0 and changes nothing, not even the spelling. There is no replacing, no move
   between volumes and no renaming of the root. A directory moved into itself or below itself is `-EINVARG`, and so
   are the root, `.`, `..` and other bad paths on either side; a missing old name or new parent, or the volume label
-  as the old name, is `-ENOENT`, and a new name whose alias is the label's is `-EISTKN`; a file used as a parent is
+  as the old name, is `-ENOENT`, and a new name whose alias is the label's is `-EEXIST`; a file used as a parent is
   `-ENOTDIR`; a read-only file or directory, one in a read-only directory, or a read-only new parent is `-ERDONLY`; a
   file or directory that is open through any handle is `-EISTKN` (files inside a moved directory may stay open and
   keep working); no room in the new parent (a full root, or growth past 2 MiB) is `-ENOSPC`. Error order: both
@@ -92,10 +94,10 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 | Error | Value | When |
 |---|---|---|
 | `EIO` | -1 | disk error, broken or inconsistent FAT data, unlink of a file with a damaged long name, rmdir of a directory with damaged entries, or writing after an earlier write error |
-| `EINVARG` | -2 | bad path, mode, origin or count; a directory where a file is needed; a seek outside the file; a rename of a directory into itself or below itself |
+| `EINVARG` | -2 | bad path, mode, origin or count; a seek outside the file; a rename of a directory into itself or below itself; rmdir or rename of the root |
 | `ENOMEM` | -3 | the kernel heap is full |
 | `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25 or 22, unlink of a read-only file or rmdir of a read-only directory (or in a read-only directory), rename of a read-only file or directory (or in or into a read-only directory), or the disk can't be written |
-| `EISTKN` | -8 | the requested short alias is occupied by a volume label, unlink of a file that is open, mkdir of a name that exists, rmdir of a directory that isn't empty, or rename to a name that exists or of an open file or directory |
+| `EISTKN` | -8 | unlink, rmdir or rename of a file or directory that is open through a handle |
 | `ENOENT` | -10 | the file (for reading), the old name of a rename or a parent directory doesn't exist |
 | `EBADF` | -11 | not an open handle of this process, or the wrong kind of handle |
 | `ENOSPC` | -12 | no free 2 KiB cluster left on the default image, a full directory through 13, a full fixed root, or directory growth past 2 MiB through 25, 22 or 21 |
@@ -103,6 +105,9 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 | `EFBIG` | -14 | the file would pass 2 GiB - 1 |
 | `ENOTDIR` | -17 | a path that goes through a file (`0:/OLD.BIN/X`, also as the parent of a new directory), a file with a trailing `/`, or a file given to rmdir or readdir |
 | `EFAULT` | -19 | a path, buffer or result pointer the process doesn't own or can't write where the call writes (NULL included) |
+| `EEXIST` | -21 | mkdir of a name that exists (also the root), rename to a name that exists, or a new name whose short alias is taken (by the volume label or another name's alias) |
+| `EISDIR` | -22 | a directory or the root where a file is needed: open (13, 25) in any mode, unlink, or a program to load |
+| `ENOTEMPTY` | -23 | rmdir of a directory that still has entries |
 
 ## Listing directories
 

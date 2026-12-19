@@ -254,9 +254,13 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/NEW") == -EINVARG && copies == 1);
     fail_copy = 0;
-    const char *syntax[] = {"0:/", "0://NEW", "0:/d/..", "0:/nodir//x", "1:/NEW", "0:/NEW//", "0:/a\x01", "",
-                            "0:/bad?", "0:/trailing.", "0:/ lead", "0:/d/../..", "d//", "..", "."};
+    const char *syntax[] = {"0://NEW", "0:/nodir//x", "1:/NEW", "0:/NEW//", "0:/a\x01", "",
+                            "0:/bad?", "0:/trailing.", "0:/ lead", "d//"};
     for (unsigned i = 0; i < sizeof(syntax) / sizeof(syntax[0]); i++) CHECK(call(syntax[i]) == -EINVARG);
+    // The root exists, however it is written: refused by name alone, before any lookup.
+    const char *root[] = {"0:/", "0:/d/..", "0:/d/../..", "..", "."};
+    for (unsigned i = 0; i < sizeof(root) / sizeof(root[0]); i++)
+        CHECK(call(root[i]) == -EEXIST);
     CHECK(fimg_counts.reads == 0 && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
     char path[300];
     memcpy(path, "0:/nodir/", 9);
@@ -269,12 +273,12 @@ int main(int argc, char **argv)
 
     // Refusals: nothing written, nothing left allocated.
     fimg_reset_counts();
-    CHECK(call("0:/d") == -EISTKN && call("0:/D") == -EISTKN && call("0:/rodir") == -EISTKN);
-    CHECK(call("0:/KEEP.TXT") == -EISTKN && call("0:/keep.txt") == -EISTKN && call("0:/full/F00.TXT") == -EISTKN);
-    CHECK(call("0:/RORTHOX") == -EISTKN && call("0:/rorthox") == -EISTKN);
+    CHECK(call("0:/d") == -EEXIST && call("0:/D") == -EEXIST && call("0:/rodir") == -EEXIST);
+    CHECK(call("0:/KEEP.TXT") == -EEXIST && call("0:/keep.txt") == -EEXIST && call("0:/full/F00.TXT") == -EEXIST);
+    CHECK(call("0:/RORTHOX") == -EEXIST && call("0:/rorthox") == -EEXIST);
     CHECK(call("0:/nodir/x") == -ENOENT && call("0:/nodir/y/z") == -ENOENT && call("0:/KEEP.TXT/x") == -ENOTDIR);
     // Dots and one trailing slash resolve first: they name an existing directory, or a file as a parent.
-    CHECK(call("0:/d/.") == -EISTKN && call("0:/d/") == -EISTKN && call("d") == -EISTKN && call("./d/") == -EISTKN);
+    CHECK(call("0:/d/.") == -EEXIST && call("0:/d/") == -EEXIST && call("d") == -EEXIST && call("./d/") == -EEXIST);
     CHECK(call("0:/KEEP.TXT/") == -ENOTDIR && call("KEEP.TXT/") == -ENOTDIR && call("0:/KEEP.TXT/.") == -ENOTDIR);
     CHECK(call("0:/nodir/./x") == -ENOENT && call("nodir/x") == -ENOENT && call("0:/d/../nodir/x") == -ENOENT);
     CHECK(call("0:/rodir/x") == -ERDONLY && call("0:/rodir/A long name") == -ERDONLY);
@@ -390,7 +394,7 @@ int main(int argc, char **argv)
     int final;
     CHECK(invariant(&grown, &final) && final);
     CHECK(fat(0, full) >= 2 && fat(0, full) < 0xFFF8 && fat(0, fat(0, full)) >= 0xFFF8);
-    CHECK(call(GROWN) == -EISTKN && call("0:/full/GROWND~1") == -EISTKN && call("0:/FULL/grown DIRECTORY") == -EISTKN);
+    CHECK(call(GROWN) == -EEXIST && call("0:/full/GROWND~1") == -EEXIST && call("0:/FULL/grown DIRECTORY") == -EEXIST);
 
     // A long name in the root, its set crossing a root sector.
     fimg_ledger_reset();
@@ -426,7 +430,7 @@ int main(int argc, char **argv)
     char text[8] = {0};
     CHECK(fd == 1 && file_read(process_file_descriptor(&process, fd), text, 7) == 6 && strncmp(text, "inside", 7) == 0);
     CHECK(process_close_file(&process, fd) == 0);
-    CHECK(call("0:/ALONGD~1/INNER") == -EISTKN && call("0:/ALONGD~1/inner") == -EISTKN);
+    CHECK(call("0:/ALONGD~1/INNER") == -EEXIST && call("0:/ALONGD~1/inner") == -EEXIST);
 
     CHECK(kalloc_live() == live && kalloc_bad_frees() == 0);
     view = fimg_view_live();
@@ -465,7 +469,7 @@ int main(int argc, char **argv)
     CHECK(fat(1, small) == free3[0] && fat(1, free3[0]) == free3[1] && fat(1, free3[1]) >= 0xFFF8);
     CHECK(wt.first == free3[2] && fat(0, wt.first) >= 0xFFF8 && fat(1, wt.first) >= 0xFFF8);
     CHECK(slot_of(small, 47) >= 0 && slot_of(small, 48) < 0);
-    CHECK(call(name) == -EISTKN && kalloc_live() == live && kalloc_bad_frees() == 0);
+    CHECK(call(name) == -EEXIST && kalloc_live() == live && kalloc_bad_frees() == 0);
     CHECK(fimg_export(view, argv[4]) == 0);
     for (int c = 2; c < total_clusters + 2; c++) if (fat(0, c) != fat(1, c)) { CHECK(!"FAT copies differ (512)"); break; }
 

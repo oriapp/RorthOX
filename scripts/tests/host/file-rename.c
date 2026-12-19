@@ -157,7 +157,7 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/KEEP.TXT", "0:/K2.TXT") == -EINVARG && copies == 2 && copy_order[0] == 0 && copy_order[1] == 1);
     CHECK(call("0:/missing.txt", "0:/K2.TXT") == -EINVARG && copies == 2);
-    CHECK(call("0:/SHORT.TXT", "0:/KEEP.TXT") == -EINVARG && copies == 2);   // not -EISTKN: the copy failed first
+    CHECK(call("0:/SHORT.TXT", "0:/KEEP.TXT") == -EINVARG && copies == 2); // not -EEXIST: the copy failed first
     fail_copy = -1;
     CHECK(fimg_counts.reads == 0 && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
     CHECK(unchanged() && kalloc_live() == heap && !live(0, "FRESHN~1TXT"));
@@ -194,15 +194,15 @@ int main(int argc, char **argv)
     CHECK(call("0:/KEEP.TXT/", "0:/x.txt") == -ENOTDIR && call("KEEP.TXT/", "x") == -ENOTDIR);
     CHECK(call("0:/KEEP.TXT", "0:/x/") == -ENOTDIR && call("KEEP.TXT", "x/") == -ENOTDIR && call("0:/KEEP.TXT/", "0:/x/") == -ENOTDIR);
     CHECK(call("0:/KEEP.TXT", "0:/KEEP.TXT/y") == -ENOTDIR);
-    CHECK(call("0:/d/.", "0:/KEEP.TXT") == -EISTKN);
-    // The volume label is no source and no destination (-EISTKN: its alias is taken).
+    CHECK(call("0:/d/.", "0:/KEEP.TXT") == -EEXIST);
+    // The volume label is no source and no destination (-EEXIST: its alias is taken).
     CHECK(call("0:/RORTHOX", "0:/x.txt") == -ENOENT && call("0:/rorthox", "0:/x.txt") == -ENOENT);
-    CHECK(call("0:/KEEP.TXT", "0:/RORTHOX") == -EISTKN && call("0:/KEEP.TXT", "0:/rorthox") == -EISTKN);
+    CHECK(call("0:/KEEP.TXT", "0:/RORTHOX") == -EEXIST && call("0:/KEEP.TXT", "0:/rorthox") == -EEXIST);
     // An existing name is never replaced: short, other case, long, alias; file and directory.
-    CHECK(call("0:/KEEP.TXT", "0:/SHORT.TXT") == -EISTKN && call("0:/KEEP.TXT", "0:/short.txt") == -EISTKN);
-    CHECK(call("0:/KEEP.TXT", "0:/a FILE with a long NAME.txt") == -EISTKN && call("0:/KEEP.TXT", "0:/AFILEW~1.TXT") == -EISTKN);
-    CHECK(call("0:/KEEP.TXT", "0:/d") == -EISTKN && call("0:/SHORT.TXT", "0:/d/NESTED.TXT") == -EISTKN);
-    CHECK(call("0:/d/NESTED.TXT", "0:/KEEP.TXT") == -EISTKN && call("0:/open", "0:/d") == -EISTKN);
+    CHECK(call("0:/KEEP.TXT", "0:/SHORT.TXT") == -EEXIST && call("0:/KEEP.TXT", "0:/short.txt") == -EEXIST);
+    CHECK(call("0:/KEEP.TXT", "0:/a FILE with a long NAME.txt") == -EEXIST && call("0:/KEEP.TXT", "0:/AFILEW~1.TXT") == -EEXIST);
+    CHECK(call("0:/KEEP.TXT", "0:/d") == -EEXIST && call("0:/SHORT.TXT", "0:/d/NESTED.TXT") == -EEXIST);
+    CHECK(call("0:/d/NESTED.TXT", "0:/KEEP.TXT") == -EEXIST && call("0:/open", "0:/d") == -EEXIST);
     // Read-only objects, as source, in a read-only directory and into one.
     CHECK(call("0:/RO.TXT", "0:/RO2.TXT") == -ERDONLY && call("0:/rodir/R.TXT", "0:/R.TXT") == -ERDONLY);
     CHECK(call("0:/KEEP.TXT", "0:/rodir/K.TXT") == -ERDONLY && call("0:/rodir", "0:/d/rodir") == -ERDONLY);

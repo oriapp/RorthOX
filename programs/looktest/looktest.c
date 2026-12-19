@@ -95,11 +95,13 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strncmp(argv[1], "neg", 4))
     {
-        // The first three have a valid copy in 0:/bin/ that must not start; nosuch.elf is nowhere.
-        const char *names[] = { "brk.elf", "empty.elf", "big.elf", "nosuch.elf" };
-        const char *what[] = { "syscall 7: a broken ELF file in the root is refused", "syscall 7: an empty file in the root is refused",
-                               "syscall 7: a file over the raw program limit in the root is refused", "syscall 7: a name found nowhere" };
-        const int want[] = { -2, -2, -2, -1 };
+        // The first three have a valid copy in 0:/bin/ that must not start; nosuch.elf is nowhere; bin is a
+        // directory in the root (the lookup stops there, it doesn't go on to 0:/bin/bin).
+        const char *names[] = {"brk.elf", "empty.elf", "big.elf", "nosuch.elf", "bin"};
+        const char *what[] = {"syscall 7: a broken ELF file in the root is refused", "syscall 7: an empty file in the root is refused",
+                              "syscall 7: a file over the raw program limit in the root is refused", "syscall 7: a name found nowhere",
+                              "syscall 7: a directory is refused"};
+        const int want[] = {-2, -2, -2, -1, -EISDIR};
         for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         {
             int res = system_with_tag(names[i], "x");

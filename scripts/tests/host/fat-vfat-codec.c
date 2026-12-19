@@ -346,7 +346,7 @@ static void case_lookup(void)
     root->first->next = NULL;
     int live = kalloc_live();
     struct fat_item *item = fat16_get_extended_file(disk_get(0), root->first, 0);
-    CHECK(item == ERR_PTR(-EINVARG), "the directory gave %p", (void *)item);
+    CHECK(item == ERR_PTR(-EISDIR), "the directory gave %p", (void *)item);
     CHECK(kalloc_live() == live, "%d allocations left", kalloc_live() - live);
     root->first->next = NULL;
     pathparser_free_extended(root);

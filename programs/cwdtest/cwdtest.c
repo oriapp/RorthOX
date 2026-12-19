@@ -107,10 +107,13 @@ static int tree(void)
     go("below the root", "SUB/DEEP", 0, "0:/SUB/DEEP");
     unsigned int len = strlen("0:/SUB/DEEP");
     bad_getcwd("size 0", buf, 0, -EINVARG, 16);
-    bad_getcwd("size one short of the NUL", buf, len, -EINVARG, 16);
-    bad_getcwd("size 1", buf, 1, -EINVARG, 16);
+    bad_getcwd("size one short of the NUL", buf, len, -ERANGE, 16);
+    bad_getcwd("size 1", buf, 1, -ERANGE, 16);
     bad_getcwd("NULL buffer", 0, 64, -EFAULT, 0);
     bad_getcwd("kernel buffer", (char *)0x100000, 64, -EFAULT, 0);
+    // an unowned buffer is -EFAULT even when the size is too small for the answer: the pointer is checked first
+    bad_getcwd("NULL buffer, size below the length", 0, len, -EFAULT, 0);
+    bad_getcwd("kernel buffer, size 1", (char *)0x100000, 1, -EFAULT, 0);
     bad_getcwd("read-only buffer", (char *)"read-only 0123456789 0123456789 0123456789", 40, -EFAULT, 0);
     // all size bytes must be writable, also the ones the answer does not use: 64 owned bytes, size 65
     bad_getcwd("buffer 1 byte too short for its size", rest, 65, -EFAULT, 64);

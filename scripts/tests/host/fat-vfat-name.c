@@ -15,7 +15,7 @@
  *              known answers; the tail numbers 1 to 999999 and what is not a candidate; bad names
  *   choose     on collision.img: the first free tail when aliases of both kinds of record are
  *              taken (a live short entry, a long name with another alias, a volume label with a
- *              long name before it); an untailed name whose alias is taken is -EISTKN; direct
+ *              long name before it); an untailed name whose alias is taken is -EEXIST; direct
  *              names allocate nothing, the others one bitmap; an allocation failure gives
  *              -ENOMEM and leaves the outputs alone; a tail far above the bitmap (L~999999.TXT, a
  *              long name lon~5000.txt) sets no bit outside it (the bitmap has guard pages)
@@ -262,10 +262,10 @@ static void case_choose(void)
     choose(0, "longfilename.txt", "LONGFI~4TXT", 0, 2, 1);
     CHECK(kalloc_guard_call(), "the root bitmap was not the 129 bytes with guard pages");
     choose(0, "LongFilename.txt", "LONGFI~4TXT", 0, 2, 1);
-    choose(0, "Longfi~2.txt", 0, -EISTKN, 0, 0);       // its alias is the long name's lookalike: the name exists
-    choose(0, "LONGFI~1.TXT", 0, -EISTKN, 0, 0);
-    choose(0, "LONGFI~3.TXT", 0, -EISTKN, 0, 0);       // the label's 11 bytes
-    choose(0, "RORTHOX", 0, -EISTKN, 0, 0);            // mkfs's label
+    choose(0, "Longfi~2.txt", 0, -EEXIST, 0, 0); // its alias is the long name's lookalike: the name exists
+    choose(0, "LONGFI~1.TXT", 0, -EEXIST, 0, 0);
+    choose(0, "LONGFI~3.TXT", 0, -EEXIST, 0, 0); // the label's 11 bytes
+    choose(0, "RORTHOX", 0, -EEXIST, 0, 0);      // mkfs's label
     choose(0, "NEW.TXT", "NEW     TXT", 0, 0, 0);
     choose(0, "New.txt", "NEW     TXT", 0, 1, 0);
     choose(0, "new.txt", "NEW     TXT", 0, 1, 0);

@@ -8,6 +8,7 @@
 #include "task/args.h"
 #include "task/environment.h"
 #include "fs/pparser.h"
+#include "fs/file.h"
 #include "status.h"
 #include "config.h"
 #include "../../include/rorthox/process.h"
@@ -196,7 +197,8 @@ SYSCALL_DEFINE1(get_program_arguments, struct user_ptr, destination)
 }
 
 // All of size is checked, also when the environment needs less or is empty: a buffer the process
-// can't write is refused whatever the environment is. Never writes part of it.
+// can't write is refused whatever the environment is (-EFAULT); a writable one that is too short
+// is -ERANGE. Never writes part of it.
 SYSCALL_DEFINE2(get_environment, struct user_ptr, buf, unsigned int, size)
 {
     struct task *task = task_current();
@@ -213,7 +215,7 @@ SYSCALL_DEFINE2(get_environment, struct user_ptr, buf, unsigned int, size)
     uint32_t length = process->environment_size;
     if (size < length)
     {
-        return -EINVARG;
+        return -ERANGE;
     }
     if (length > 0)
     {
@@ -260,6 +262,11 @@ SYSCALL_DEFINE6(spawn, struct user_ptr, path_address, struct user_ptr, argv, uns
     if (strnlen(path, sizeof(path)) >= RORTHOX_MAX_PATH)
     {
         return -EINVARG;
+    }
+    // A directory is no program: the root here, any other directory when the loader opens it.
+    if (file_path_is_root(path))
+    {
+        return -EISDIR;
     }
     struct path_root *root = pathparser_parse_extended(path, 0);
     if (IS_ERR(root))

@@ -25,3 +25,7 @@ A number keeps its name for good (`include/rorthox/abi.lock`); new codes are app
 | 17 | `ENOTDIR` | not a directory |
 | 18 | `ECHILD` | no such child process |
 | 19 | `EFAULT` | bad address |
+| 20 | `ERANGE` | buffer too small for the result |
+| 21 | `EEXIST` | already exists |
+| 22 | `EISDIR` | is a directory |
+| 23 | `ENOTEMPTY` | directory not empty |

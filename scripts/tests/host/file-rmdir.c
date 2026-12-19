@@ -338,11 +338,11 @@ int main(int argc, char **argv)
     CHECK(call("0:/RORTHOX") == -ENOENT && call("0:/rorthox") == -ENOENT && call("0:/d/RORTHOX") == -ENOENT);
     CHECK(call("0:/missing") == -ENOENT && call("0:/nodir/x") == -ENOENT && call("0:/KEEP.TXT/x") == -ENOTDIR);
     // Dots, a trailing slash and relative names resolve first; a file with a slash is not a directory.
-    CHECK(call("0:/d/.") == -EISTKN && call("0:/d/") == -EISTKN && call("d") == -EISTKN && call("./d/") == -EISTKN);
+    CHECK(call("0:/d/.") == -ENOTEMPTY && call("0:/d/") == -ENOTEMPTY && call("d") == -ENOTEMPTY && call("./d/") == -ENOTEMPTY);
     CHECK(call("0:/nodir/.") == -ENOENT && call("nodir/") == -ENOENT && call("nodir/x") == -ENOENT);
     CHECK(call("0:/KEEP.TXT/") == -ENOTDIR && call("KEEP.TXT/") == -ENOTDIR && call("0:/d/NESTED.TXT/") == -ENOTDIR);
-    CHECK(call("0:/live") == -EISTKN && call("0:/LIVE") == -EISTKN && call("0:/hidden") == -EISTKN);
-    CHECK(call("0:/sub") == -EISTKN && call("0:/d") == -EISTKN);
+    CHECK(call("0:/live") == -ENOTEMPTY && call("0:/LIVE") == -ENOTEMPTY && call("0:/hidden") == -ENOTEMPTY);
+    CHECK(call("0:/sub") == -ENOTEMPTY && call("0:/d") == -ENOTEMPTY);
     CHECK(call("0:/orphan") == -EIO);
     CHECK(call("0:/rodir") == -ERDONLY && call("0:/rop/child") == -ERDONLY && call("0:/ROP/CHILD") == -ERDONLY);
     // A handle on the directory itself (a kernel READ open through the legacy path) pins its record.
@@ -350,7 +350,7 @@ int main(int argc, char **argv)
     CHECK(kfd > 0 && call("0:/EMPTY") == -EISTKN && call("0:/empty") == -EISTKN && fclose(kfd) == 0);
     // A file open inside a directory: it isn't empty anyway.
     int fd = process_open_file(&process, "0:/live/F.TXT", RORTHOX_FILE_READ);
-    CHECK(fd == 1 && call("0:/live") == -EISTKN && process_close_file(&process, fd) == 0);
+    CHECK(fd == 1 && call("0:/live") == -ENOTEMPTY && process_close_file(&process, fd) == 0);
     CHECK(fimg_counts.writes == 0 && fimg_counts.flushes == 0 && kalloc_live() == live);
 
     // Crafted metadata: never removed, never written.
@@ -364,12 +364,12 @@ int main(int argc, char **argv)
     crafted("a third dot record", extra_dot, "0:/EMPTY", -EIO);
     crafted("a dot-prefixed short record", dot_prefixed, "0:/EMPTY", -EIO);
     crafted("a volume label inside", label_inside, "0:/EMPTY", -EIO);
-    crafted("a live file", live_file, "0:/EMPTY", -EISTKN);
-    crafted("a hidden system file", hidden_system, "0:/EMPTY", -EISTKN);
+    crafted("a live file", live_file, "0:/EMPTY", -ENOTEMPTY);
+    crafted("a hidden system file", hidden_system, "0:/EMPTY", -ENOTEMPTY);
     crafted("a live record after the 0x00 end mark", after_end, "0:/EMPTY", -EIO);
     crafted("a live record in the last slot of the third cluster", after_end_far, "0:/grown", -EIO);
     crafted("an orphan long-name record before a deleted slot", orphan_then_deleted, "0:/EMPTY", -EIO);
-    crafted("a long-name record with its short record", lfn_with_child, "0:/EMPTY", -EISTKN);
+    crafted("a long-name record with its short record", lfn_with_child, "0:/EMPTY", -ENOTEMPTY);
     crafted("a chain loop", chain_loop, "0:/grown", -EIO);
     crafted("a chain into a bad cluster", chain_bad, "0:/grown", -EIO);
     crafted("a nested `..` pointing at the root", child_dotdot_root, "0:/sub/child", -EIO);
@@ -494,7 +494,7 @@ int main(int argc, char **argv)
 
     fimg_ledger_reset();
     CHECK(call("d/INNER") == 0 && call("EMPTY/") == 0 && call("0:/deleted") == 0);
-    CHECK(call("0:/sub") == -EISTKN && call("/sub/child") == 0 && call("sub/.") == 0);
+    CHECK(call("0:/sub") == -ENOTEMPTY && call("/sub/child") == 0 && call("sub/.") == 0);
     view = fimg_view_live();
     CHECK(invariant(&et, &final) && final && invariant(&it, &final) && final);
     CHECK(byte_at(st.pos) == 0xE5 && !fat(0, st.first) && !fat(1, st.first) && !fat(0, ct.first) && !fat(1, ct.first));
@@ -516,7 +516,7 @@ int main(int argc, char **argv)
     view = fimg_view_live();
     struct target mt;
     CHECK(find(0, "MADE       ", &mt) && mt.clusters == 2);
-    CHECK(call("0:/made") == -EISTKN);
+    CHECK(call("0:/made") == -ENOTEMPTY);
     for (int i = 0; i < 63; i++)
     {
         child[9] = '0' + i / 10;

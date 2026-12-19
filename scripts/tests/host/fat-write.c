@@ -1165,10 +1165,42 @@ static int c_root_cache(void)
 static int c_names(void)
 {
     static const char *bad[] = {
-        "0:/ABCDEFGHI.TXT", "0:/ABC.TXTX", "0:/LONGNAMEX.TXT", "0:/LONGNAME.TXTX", "0:/A..B", "0:/.A", "0:/A.",
-        "0:/A B", "0:/A*B", "0:/A?B", "0:/A+B", "0:/A,B", "0:/A;B", "0:/A=B", "0:/A[B", "0:/A]B", "0:/A|B",
-        "0:/A\"B", "0:/A<B", "0:/A>B", "0:/A:B", "0:/A\\B", "0:/", "0:/DIR//X", "0:/X/", "1:/X", "0:X", "/X",
-        "0:/.", "0:/..", "0:/DIR/../X", "0:/A.B.C", "0:/\x01", "0:/A\x7f", "0:/\x80", "0:/\xe5X", "",
+        "0:/ABCDEFGHI.TXT",
+        "0:/ABC.TXTX",
+        "0:/LONGNAMEX.TXT",
+        "0:/LONGNAME.TXTX",
+        "0:/A..B",
+        "0:/.A",
+        "0:/A.",
+        "0:/A B",
+        "0:/A*B",
+        "0:/A?B",
+        "0:/A+B",
+        "0:/A,B",
+        "0:/A;B",
+        "0:/A=B",
+        "0:/A[B",
+        "0:/A]B",
+        "0:/A|B",
+        "0:/A\"B",
+        "0:/A<B",
+        "0:/A>B",
+        "0:/A:B",
+        "0:/A\\B",
+        "0:/DIR//X",
+        "0:/X/",
+        "1:/X",
+        "0:X",
+        "/X",
+        "0:/.",
+        "0:/..",
+        "0:/DIR/../X",
+        "0:/A.B.C",
+        "0:/\x01",
+        "0:/A\x7f",
+        "0:/\x80",
+        "0:/\xe5X",
+        "",
     };
     for (unsigned int i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
     {
@@ -1176,6 +1208,9 @@ static int c_names(void)
         CHECK(fd == -EINVARG, "\"%s\": open returned %d, expected %d", bad[i], fd, -EINVARG);
         CHECK(fopen_status(bad[i], "w") < 0, "\"%s\": fopen w accepted", bad[i]);
     }
+    // The root is a directory: refused by name alone, in every opening function.
+    CHECK(file_open("0:/", FILE_MODE_WRITE) == -EISDIR && file_open("0:/", FILE_MODE_READ) == -EISDIR, "the root");
+    CHECK(fopen_status("0:/", "w") < 0, "the root: fopen w accepted");
     char longpath[200];
     memset(longpath, 0, sizeof(longpath));
     memcpy(longpath, "0:/DIR", 6);
@@ -1211,8 +1246,8 @@ static int c_targets(void)
 {
     CHECK(file_open("0:/RO.TXT", FILE_MODE_WRITE) == -ERDONLY, "WRITE on a read-only file");
     CHECK(file_open("0:/RO.TXT", FILE_MODE_APPEND) == -ERDONLY, "APPEND on a read-only file");
-    CHECK(file_open("0:/DIR", FILE_MODE_WRITE) == -EINVARG, "WRITE on a directory");
-    CHECK(file_open("0:/DIR", FILE_MODE_READ) == -EINVARG, "READ on a directory");
+    CHECK(file_open("0:/DIR", FILE_MODE_WRITE) == -EISDIR, "WRITE on a directory");
+    CHECK(file_open("0:/DIR", FILE_MODE_READ) == -EISDIR, "READ on a directory");
     CHECK(file_open("0:/NODIR/X", FILE_MODE_WRITE) == -ENOENT, "missing parent");
     CHECK(file_open("0:/OLD.BIN/X", FILE_MODE_WRITE) < 0, "a file as parent");
     CHECK(file_open("0:/NOPE.TXT", FILE_MODE_READ) == -ENOENT, "READ of a missing file");

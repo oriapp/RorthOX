@@ -14,8 +14,8 @@
 #    of looktest.elf named binonly.elf, pick.elf, brk.elf, empty.elf and big.elf; started that way,
 #    looktest.elf writes "# payload <argc>" and "# argv <i> <word>" notes to the debug log. One
 #    session; which file each program ran from is the kernel's "# end <path>" line:
-#      neg       looktest.elf asks syscall 7 for brk.elf, empty.elf, big.elf (refused, -2) and
-#                nosuch.elf (-1), and syscall 6 for brk.elf and nosuch.elf (0): looktest.elf's
+#      neg       looktest.elf asks syscall 7 for brk.elf, empty.elf, big.elf (refused, -2), nosuch.elf (-1)
+#                and the directory bin (-EISDIR), and syscall 6 for brk.elf and nosuch.elf (0): looktest.elf's
 #                results, and no copy in bin/ runs
 #      s6 root   syscall 6 starts pick.elf: blank.elf from the root runs, not the bin/ copy
 #      s6 bin    syscall 6 starts binonly.elf from bin/

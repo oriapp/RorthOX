@@ -98,7 +98,7 @@ finds the program using [PROGRAM_SEARCH_PATHS](processes.md#program-lookup), loa
 
 ### 7 invoke_system_command
 
-runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](processes.md#program-lookup). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error: -EFAULT for a NULL list or a node the process can't read (was -EINVARG)
+runs a command from a list of at most 32 arguments including the program name; the first word uses [PROGRAM_SEARCH_PATHS](processes.md#program-lookup). `arguments` is the first node: the kernel follows the `next` pointers itself, so `_In_` describes one node of the list. On success the caller resumes and the call returns 7; on failure a negative error: -EFAULT for a NULL list or a node the process can't read (was -EINVARG), -EISDIR for a program name that names a directory (was -EINVARG)
 
 ### 8 get_program_arguments
 
@@ -122,7 +122,7 @@ blocks only this program for at least the requested milliseconds (rounded up to 
 
 ### 13 file_open
 
-opens a short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF. The path is absolute (`0:/A/B.TXT`), starts at the root (`/A`) or is relative to the current directory, with `.` and `..` resolved as for chdir; it has at most 107 characters before and after. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT)
+opens a short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF. The path is absolute (`0:/A/B.TXT`), starts at the root (`/A`) or is relative to the current directory, with `.` and `..` resolved as for chdir; it has at most 107 characters before and after. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT); -EISDIR for a directory or the root `0:/` in any mode (was -EINVARG)
 
 ### 14 file_read
 
@@ -150,19 +150,19 @@ returns delivered timer ticks since boot (nominally 100 Hz) as a uint32_t, wrapp
 
 ### 20 unlink
 
-removes a file (not a directory) by its short or ASCII long name and frees its clusters; refuses open files; returns 0. `path` is resolved like chdir's; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`
+removes a file (not a directory) by its short or ASCII long name and frees its clusters; refuses open files; returns 0. `path` is resolved like chdir's; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`; -EISDIR for a directory or the root (was -EINVARG)
 
 ### 21 rename
 
-renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Both paths are resolved like chdir's; a trailing `/` on either needs the old name to be a directory. -EFAULT for a path the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in either path (was -EIO), or a file with a trailing `/` on either side. Not atomic: see [Writing files](filesystem.md#writing-files)
+renames or moves a file or directory to the complete new name `newpath` (never onto an existing name); returns 0. Both paths are resolved like chdir's; a trailing `/` on either needs the old name to be a directory. -EFAULT for a path the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in either path (was -EIO), or a file with a trailing `/` on either side; -EEXIST when `newpath` already names another file or directory, or its 8.3 form is taken (the volume label, another name's alias; was -EISTKN). Not atomic: see [Writing files](filesystem.md#writing-files)
 
 ### 22 mkdir
 
-creates one empty directory with a short or ASCII long name in an existing directory (no missing parents); returns 0. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`
+creates one empty directory with a short or ASCII long name in an existing directory (no missing parents); returns 0. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in it (was -EIO) or a file with a trailing `/`; -EEXIST when the name already exists, also the root (was -EISTKN, the root -EINVARG), or its 8.3 form is taken (the volume label, another name's alias; was -EISTKN)
 
 ### 23 rmdir
 
-removes an empty directory (only . and .. remain, never the root) by its short or ASCII long name and frees its clusters; returns 0. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file (was -EINVARG), a file used as a directory in it (was -EIO) or a file with a trailing `/`
+removes an empty directory (only . and .. remain, never the root) by its short or ASCII long name and frees its clusters; returns 0. `path` is resolved like chdir's and may end in `/`; -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file (was -EINVARG), a file used as a directory in it (was -EIO) or a file with a trailing `/`; -ENOTEMPTY for a directory that still has entries (was -EISTKN)
 
 ### 24 readdir
 
@@ -170,7 +170,7 @@ start at cursor 0; returns the next raw-slot cursor, 0 at end, or a negative err
 
 ### 25 open_long
 
-opens an ASCII long name (path up to 259 characters before and after it is resolved like chdir's), returning a normal handle (1-16); creation may grow a subdirectory. Modes are the same as file_open. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT)
+opens an ASCII long name (path up to 259 characters before and after it is resolved like chdir's), returning a normal handle (1-16); creation may grow a subdirectory. Modes are the same as file_open. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT); -EISDIR for a directory or the root `0:/` in any mode (was -EINVARG); -EEXIST when WRITE or APPEND would create a name whose 8.3 form is taken (the volume label, another name's alias; was -EISTKN)
 
 ### 26 debug_write
 
@@ -214,11 +214,11 @@ makes the directory `path` names the process's current directory. `path` is abso
 
 ### 36 getcwd
 
-copies the process's current directory (absolute, normal: `0:/` or `0:/a/b`, at most 260 bytes with the NUL) and its NUL into `buf`. Returns the bytes written including the NUL; -EFAULT for a buffer the process can't write (all `size` bytes are checked; was -EINVARG), -EINVARG for a `size` of 0 or below what it needs, and then nothing is written
+copies the process's current directory (absolute, normal: `0:/` or `0:/a/b`, at most 260 bytes with the NUL) and its NUL into `buf`. Returns the bytes written including the NUL; -EFAULT for a buffer the process can't write (all `size` bytes are checked; was -EINVARG), -EINVARG for a `size` of 0, -ERANGE for a writable buffer below what it needs (was -EINVARG), and then nothing is written
 
 ### 37 get_environment
 
-copies the process's environment into `buf`: its `NAME=VALUE` entries, each with its NUL, at most `ENVIRONMENT_SIZE` (config.mk, 1024) bytes ([Environment](processes.md#environment)). The first program gets `PATH=` and the `DEFAULT_PATH` of config.mk, a program started with 6 or 7 a copy of its starter's; it never changes while the process runs (the user library's `setenv` changes the program's own copy). Returns the length in bytes, 0 for an empty environment; -EFAULT for a buffer the process can't write (all `size` bytes are checked, also for an empty environment; was -EINVARG), -EINVARG for a `size` of 0 or below the length, and then nothing is written
+copies the process's environment into `buf`: its `NAME=VALUE` entries, each with its NUL, at most `ENVIRONMENT_SIZE` (config.mk, 1024) bytes ([Environment](processes.md#environment)). The first program gets `PATH=` and the `DEFAULT_PATH` of config.mk, a program started with 6 or 7 a copy of its starter's; it never changes while the process runs (the user library's `setenv` changes the program's own copy). Returns the length in bytes, 0 for an empty environment; -EFAULT for a buffer the process can't write (all `size` bytes are checked, also for an empty environment; was -EINVARG), -EINVARG for a `size` of 0, -ERANGE for a writable buffer below the length (was -EINVARG), and then nothing is written
 
 ### 38 getpid
 
@@ -226,7 +226,7 @@ returns the process id of the caller, 1 or more. Pids are unique among the proce
 
 ### 39 spawn
 
-loads the ELF program `path` names, resolved like chdir's path against the current directory (no search: a caller that wants one goes through PATH itself), and starts it as the caller's child with the argument block `argv` and the environment `env` ([Starting programs](processes.md#starting-programs)): `argv_len` bytes (1-4096) of 1 to 32 words, each 1-511 bytes and its NUL, word 0 the program's name; `env_len` bytes (0 = empty, at most `ENVIRONMENT_SIZE`) of `NAME=VALUE` entries as get_environment returns them. The child begins in the caller's current directory with the caller's promises. Flag bit 0 (`RORTHOX_SPAWN_BACKGROUND`, `include/rorthox/process.h`) leaves the keyboard with the caller; without it the child gets the keys, as with 6 and 7, but only from a caller that has them: a caller in the background always starts a background child. The caller is not switched away. Returns the child's pid; -EFAULT for a path or block the process can't read (was -EINVARG), -EINVARG for a bad block, an unknown flag, a resolved path of 108 bytes or more or one the long-name rules refuse (an empty component, a trailing `/`, a non-printable or reserved character), -ENOENT for a missing file, -ENOTDIR for a file used as a directory in the path (was -EIO), -EINFORMAT for a file that is not ELF (spawn never runs raw binaries), -EISTKN when every process slot is taken, the load errors of 6 and 7 otherwise; then nothing is started
+loads the ELF program `path` names, resolved like chdir's path against the current directory (no search: a caller that wants one goes through PATH itself), and starts it as the caller's child with the argument block `argv` and the environment `env` ([Starting programs](processes.md#starting-programs)): `argv_len` bytes (1-4096) of 1 to 32 words, each 1-511 bytes and its NUL, word 0 the program's name; `env_len` bytes (0 = empty, at most `ENVIRONMENT_SIZE`) of `NAME=VALUE` entries as get_environment returns them. The child begins in the caller's current directory with the caller's promises. Flag bit 0 (`RORTHOX_SPAWN_BACKGROUND`, `include/rorthox/process.h`) leaves the keyboard with the caller; without it the child gets the keys, as with 6 and 7, but only from a caller that has them: a caller in the background always starts a background child. The caller is not switched away. Returns the child's pid; -EFAULT for a path or block the process can't read (was -EINVARG), -EINVARG for a bad block, an unknown flag, a resolved path of 108 bytes or more or one the long-name rules refuse (an empty component, a trailing `/`, a non-printable or reserved character), -ENOENT for a missing file, -ENOTDIR for a file used as a directory in the path (was -EIO), -EISDIR for a directory or the root (was -EINVARG), -EINFORMAT for a file that is not ELF (spawn never runs raw binaries), -EISTKN when every process slot is taken, the load errors of 6 and 7 otherwise; then nothing is started
 
 ### 40 wait
 

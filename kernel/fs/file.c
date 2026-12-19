@@ -381,10 +381,24 @@ int file_open(const char *filename, FILE_MODE mode)
     return file_open_policy(filename, mode, FILE_OPEN_LEGACY);
 }
 
+int file_path_is_root(const char *path)
+{
+    return path && isdigit(path[0]) && path[1] == ':' && path[2] == '/' && !path[3] &&
+           disk_get(tonumericdigit(path[0]));
+}
+
 int file_open_policy(const char *filename, FILE_MODE mode, FILE_OPEN_POLICY policy)
 {
-    if (mode > FILE_MODE_APPEND || policy > FILE_OPEN_EXTENDED ||
-        (policy == FILE_OPEN_LEGACY && file_validate_path(filename) < 0))
+    if (mode > FILE_MODE_APPEND || policy > FILE_OPEN_EXTENDED)
+    {
+        return -EINVARG;
+    }
+    // The root is a directory too, also for the legacy 8.3 rules, which never accept it.
+    if (file_path_is_root(filename))
+    {
+        return -EISDIR;
+    }
+    if (policy == FILE_OPEN_LEGACY && file_validate_path(filename) < 0)
     {
         return -EINVARG;
     }
@@ -433,6 +447,11 @@ enum file_path_operation
 // lock for file_unlink, file_mkdir and file_rmdir.
 static int file_path_operation(const char *filename, enum file_path_operation operation)
 {
+    // The root always exists and is never removed by unlink; rmdir refuses it as before (-EINVARG).
+    if (operation != FILE_PATH_RMDIR && file_path_is_root(filename))
+    {
+        return operation == FILE_PATH_UNLINK ? -EISDIR : -EEXIST;
+    }
     struct path_root *root = pathparser_parse_extended(filename, 0);
     if (IS_ERR(root))
     {

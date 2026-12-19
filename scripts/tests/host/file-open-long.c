@@ -141,22 +141,23 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < 5; i++)
         for (int mode = 0; mode <= 2; mode++)
         {
-            CHECK(call(directories[i], mode) == -EINVARG);
+            CHECK(call(directories[i], mode) == -EISDIR);
             CHECK(slots_free() && kalloc_live() == live);
         }
     const char *label_names[] = { "0:/RORTHOX", "0:/rorthox", "0:/Rorthox" };
     for (unsigned i = 0; i < 3; i++)
     {
         CHECK(call(label_names[i], RORTHOX_FILE_READ) == -ENOENT);
-        CHECK(call(label_names[i], RORTHOX_FILE_WRITE) == -EISTKN);
-        CHECK(call(label_names[i], RORTHOX_FILE_APPEND) == -EISTKN);
+        CHECK(call(label_names[i], RORTHOX_FILE_WRITE) == -EEXIST);
+        CHECK(call(label_names[i], RORTHOX_FILE_APPEND) == -EEXIST);
         CHECK(slots_free() && kalloc_live() == live);
     }
     CHECK(call("0:/d/RORTHOX", RORTHOX_FILE_READ) == -ENOENT);
     CHECK(call("0:/RO.TXT", RORTHOX_FILE_WRITE) == -ERDONLY && call("0:/ro.txt", RORTHOX_FILE_APPEND) == -ERDONLY);
     CHECK(call("0:/Missing long name.txt", RORTHOX_FILE_READ) == -ENOENT && call("0:/missing/x.txt", RORTHOX_FILE_WRITE) == -ENOENT);
-    CHECK(call("0:/.", RORTHOX_FILE_READ) == -EINVARG && call("0:/..", RORTHOX_FILE_WRITE) == -EINVARG);
-    CHECK(call("0:/d/..", RORTHOX_FILE_READ) == -EINVARG && call("0:/d/.", RORTHOX_FILE_APPEND) == -EINVARG);
+    // Dots resolve first: these name the root or a directory.
+    CHECK(call("0:/.", RORTHOX_FILE_READ) == -EISDIR && call("0:/..", RORTHOX_FILE_WRITE) == -EISDIR);
+    CHECK(call("0:/d/..", RORTHOX_FILE_READ) == -EISDIR && call("0:/d/.", RORTHOX_FILE_APPEND) == -EISDIR);
     CHECK(slots_free() && kalloc_live() == live);
     // READ of the read-only file works; its content is untouched by the refused modes.
     int fd = call("0:/RO.TXT", RORTHOX_FILE_READ);

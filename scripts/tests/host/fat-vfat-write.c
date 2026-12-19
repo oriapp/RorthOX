@@ -600,11 +600,11 @@ static void case_names(int a, int b)
         mount();
         read_back(p, "hello!");
     }
-    // A name whose alias is the label's is refused; a missing parent is not created; a directory isn't a file.
-    CHECK(open_long("0:/RORTHOX", FILE_MODE_WRITE) == -EISTKN);
+    // A name whose alias is the label's exists; a missing parent is not created; a directory isn't a file.
+    CHECK(open_long("0:/RORTHOX", FILE_MODE_WRITE) == -EEXIST);
     CHECK(open_long("0:/missing/child.txt", FILE_MODE_WRITE) == -ENOENT);
-    CHECK(open_long("0:/Parent", FILE_MODE_APPEND) == -EINVARG);
-    CHECK(open_long("0:/Parent", FILE_MODE_WRITE) == -EINVARG);
+    CHECK(open_long("0:/Parent", FILE_MODE_APPEND) == -EISDIR);
+    CHECK(open_long("0:/Parent", FILE_MODE_WRITE) == -EISDIR);
     CHECK(kalloc_bad_frees() == 0);
     save("names");
 }

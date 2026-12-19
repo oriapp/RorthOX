@@ -9,7 +9,8 @@
 #    stand-ins of scripts/tests/host/process-host.c, and makes the object allocation, fopen, fstat,
 #    the buffer allocation, fread and the format check fail in turn, and fread come back short
 #    (must be -EIO, no flat binary). A failed fopen must come back with its own error (-ENOENT,
-#    -ENOTDIR, -EINVARG, -ENOMEM, -EIO), also through process_load_data.
+#    -ENOTDIR, -EINVARG, -ENOMEM, -EIO) and a failed fstat with its own (a directory: -EISDIR),
+#    also through process_load_data.
 # 2. QEMU: the "elfdata" case of programs/oomtest, run through heap-oom.sh: allocating the
 #    buffer for blank.elf fails, and the ELF object must not stay taken (oomtest.c has the
 #    expected count). blank.elf must start from the shell afterwards.

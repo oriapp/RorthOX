@@ -300,6 +300,8 @@ static int refusals(void)
     expect("a path of 108 bytes", rorthox_spawn(page, args, n, 0, 0, 0), -EINVARG);
     expect("a missing file", rorthox_spawn("0:/NOFILE.ELF", args, n, 0, 0, 0), -ENOENT);
     expect("a text file", rorthox_spawn("0:/NOTE.TXT", args, n, 0, 0, 0), -EINFORMAT);
+    expect("a directory", rorthox_spawn("0:/SUB", args, n, 0, 0, 0), -EISDIR);
+    expect("the root", rorthox_spawn("0:/", args, n, 0, 0, 0), -EISDIR);
 
     // Nothing above took a slot: children until every slot is taken.
     int slots = 0;

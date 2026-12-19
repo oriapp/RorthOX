@@ -2,9 +2,9 @@
 #
 # Syscall 22, rorthox_mkdir(path): create one empty directory with a short or ASCII long name in an
 # existing directory (never missing parents). A name that exists (as a file or a directory, by its
-# long name or its alias, in any letter case) or whose alias is the volume label's is -EISTKN, a
-# missing parent -ENOENT, a file used as a parent -EIO, a read-only parent -ERDONLY, the root, "."
-# and ".." -EINVARG, no room -ENOSPC.
+# long name or its alias, in any letter case) or whose alias is the volume label's is -EEXIST, a
+# missing parent -ENOENT, a file used as a parent -ENOTDIR, a read-only parent -ERDONLY, the root
+# (it exists) -EEXIST (also the root), a bad name -EINVARG, no room -ENOSPC.
 #
 # scripts/tests/lib/mkdir-image.py makes the image with mtools (bin/os.bin plus fstest.elf; KEEP.TXT,
 # d with a file in it, a read-only directory, `full` with every slot of its one cluster used, the

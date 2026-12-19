@@ -138,8 +138,8 @@ static void opens(void)
         {"13 open: a file with a slash", "A.TXT/", -ENOTDIR},
         {"13 open: no extension and a slash", "NOEXT/", -ENOTDIR},
         {"13 open: a file in the middle", "A.TXT/x", -ENOTDIR},
-        {"13 open: a directory", "SUB/", -EINVARG},
-        {"13 open: a directory named like a file", "DIR.TXT/", -EINVARG},
+        {"13 open: a directory", "SUB/", -EISDIR},
+        {"13 open: a directory named like a file", "DIR.TXT/", -EISDIR},
         {"13 open: a missing name with a slash", "MISSING/", -ENOENT},
     };
     for (int i = 0; i < 6; i++)
@@ -150,8 +150,8 @@ static void opens(void)
         {"25 open: a file with a slash", "Long name file.txt/", -ENOTDIR},
         {"25 open: no extension and a slash", "NOEXT/", -ENOTDIR},
         {"25 open: a file in the middle", "Long name file.txt/x", -ENOTDIR},
-        {"25 open: a directory", "SUB/", -EINVARG},
-        {"25 open: a directory named like a file", "DIR.TXT/", -EINVARG},
+        {"25 open: a directory", "SUB/", -EISDIR},
+        {"25 open: a directory named like a file", "DIR.TXT/", -EISDIR},
         {"25 open: a missing name with a slash", "Missing long/", -ENOENT},
     };
     for (int i = 0; i < 6; i++)
@@ -172,8 +172,8 @@ static void unlinks(void)
     expect("20 unlink: a file with /.", rorthox_unlink("A.TXT/."), -ENOTDIR);
     expect("20 unlink: no extension and a slash", rorthox_unlink("NOEXT/"), -ENOTDIR);
     expect("20 unlink: a file in the middle", rorthox_unlink("A.TXT/x"), -ENOTDIR);
-    expect("20 unlink: a directory with a slash", rorthox_unlink("SUB/"), -EINVARG);
-    expect("20 unlink: a directory named like a file", rorthox_unlink("DIR.TXT/"), -EINVARG);
+    expect("20 unlink: a directory with a slash", rorthox_unlink("SUB/"), -EISDIR);
+    expect("20 unlink: a directory named like a file", rorthox_unlink("DIR.TXT/"), -EISDIR);
     expect("20 unlink: a missing name with a slash", rorthox_unlink("MISSING/"), -ENOENT);
     expect("20 unlink: a removed file is gone", rorthox_unlink("DEL1.TXT"), -ENOENT);
 }
@@ -194,7 +194,7 @@ static void renames(void)
     expect("21 rename: a file in the middle of the old name", rorthox_rename("A.TXT/x", "Y"), -ENOTDIR);
     expect("21 rename: a file in the middle of the new name", rorthox_rename("A.TXT", "NOEXT/y"), -ENOTDIR);
     expect("21 rename: a missing name with slashes", rorthox_rename("MISSING/", "X/"), -ENOENT);
-    expect("21 rename: onto an existing name", rorthox_rename("A.TXT", "NOEXT"), -EISTKN);
+    expect("21 rename: onto an existing name", rorthox_rename("A.TXT", "NOEXT"), -EEXIST);
 }
 
 static void mkdirs(void)
@@ -205,8 +205,8 @@ static void mkdirs(void)
     expect("22 mkdir: with a slash", rorthox_mkdir("M4/"), 0);
     expect("22 mkdir: a directory with an extension", rorthox_mkdir("M5.TXT/"), 0);
     expect("22 mkdir: a long name", rorthox_mkdir("Long dir name/"), 0);
-    expect("22 mkdir: existing, relative", rorthox_mkdir("M1"), -EISTKN);
-    expect("22 mkdir: existing, named like a file", rorthox_mkdir("DIR.TXT/"), -EISTKN);
+    expect("22 mkdir: existing, relative", rorthox_mkdir("M1"), -EEXIST);
+    expect("22 mkdir: existing, named like a file", rorthox_mkdir("DIR.TXT/"), -EEXIST);
     expect("22 mkdir: a file with a slash", rorthox_mkdir("A.TXT/"), -ENOTDIR);
     expect("22 mkdir: a file with /.", rorthox_mkdir("A.TXT/."), -ENOTDIR);
     expect("22 mkdir: no extension and a slash", rorthox_mkdir("NOEXT/"), -ENOTDIR);
@@ -226,8 +226,8 @@ static void rmdirs(void)
     expect("23 rmdir: no extension and a slash", rorthox_rmdir("NOEXT/"), -ENOTDIR);
     expect("23 rmdir: a file in the middle", rorthox_rmdir("A.TXT/x"), -ENOTDIR);
     expect("23 rmdir: a file", rorthox_rmdir("A.TXT"), -ENOTDIR);
-    expect("23 rmdir: not empty, with a slash", rorthox_rmdir("SUB/"), -EISTKN);
-    expect("23 rmdir: not empty, named like a file", rorthox_rmdir("DIR.TXT/"), -EISTKN);
+    expect("23 rmdir: not empty, with a slash", rorthox_rmdir("SUB/"), -ENOTEMPTY);
+    expect("23 rmdir: not empty, named like a file", rorthox_rmdir("DIR.TXT/"), -ENOTEMPTY);
     expect("23 rmdir: a missing name with a slash", rorthox_rmdir("MISSING/"), -ENOENT);
 }
 

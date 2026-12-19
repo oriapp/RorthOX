@@ -23,7 +23,7 @@
 # vfat.c on the image disk model. Only the copy of the path (which must ask for exactly
 # 260 bytes) is a stand-in. The order of refusals (path copy, then the path
 # syntax with no disk access, then the file system), the root, `.`, `..`, the label (-ENOENT),
-# read-only targets, open directories, non-empty ones (-EISTKN) and 19 crafted damaged directories
+# read-only targets, open directories (-EISTKN), non-empty ones (-ENOTEMPTY) and 19 crafted damaged directories
 # (-EIO), all of them writing nothing and leaking nothing; every allocation, write and flush
 # failing in turn; the order of the writes (short record, long-name records, FAT 1, FAT 2, each
 # flushed) with every crash state of every cut checked against "a freed cluster means the name is

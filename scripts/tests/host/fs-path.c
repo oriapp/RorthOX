@@ -429,7 +429,7 @@ static void c_fail_closed(void)
     static char long_path[300];
     CHECK(build(long_path, 1, 0, 257) == 260, "260 bytes");
     char *g = guarded(long_path, 260);
-    const char *bad_paths[] = {0, "", "0:/", "0:/a/", "0:/a//b", "0:/.", "0:/a/..", "0:/a ", "0:/a.", "1:/a", "0:/a|b", g};
+    const char *bad_paths[] = {0, "", "0:/a/", "0:/a//b", "0:/.", "0:/a/..", "0:/a ", "0:/a.", "1:/a", "0:/a|b", g};
     for (unsigned int i = 0; i < sizeof(bad_paths) / sizeof(bad_paths[0]); i++)
     {
         for (int mode = FILE_MODE_READ; mode <= FILE_MODE_APPEND; mode++)
@@ -438,6 +438,14 @@ static void c_fail_closed(void)
             CHECK(res == -EINVARG, "extended open of bad path %d, mode %d: %d", i, mode, res);
         }
     }
+    // The root is a directory, in every mode: refused by name alone, before the file system.
+    for (int mode = FILE_MODE_READ; mode <= FILE_MODE_APPEND; mode++)
+        CHECK(file_open_policy("0:/", mode, FILE_OPEN_EXTENDED) == -EISDIR, "extended open of the root, mode %d", mode);
+    // The predicate behind it: exactly <digit>:/ of a drive that exists.
+    CHECK(file_path_is_root("0:/") == 1, "0:/ is the root");
+    const char *not_root[] = {0, "", "0", "0:", "0:/a", "0://", "0:/.", "1:/", "a:/", "/", "0:\\"};
+    for (unsigned int i = 0; i < sizeof(not_root) / sizeof(not_root[0]); i++)
+        CHECK(file_path_is_root(not_root[i]) == 0, "root predicate on %s", not_root[i] ? not_root[i] : "NULL");
     kfree(g);
     CHECK(file_open_policy("0:/blank.elf", 3, FILE_OPEN_EXTENDED) == -EINVARG, "mode 3");
     CHECK(file_open_policy("0:/blank.elf", FILE_MODE_READ, 2) == -EINVARG, "policy 2");

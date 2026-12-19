@@ -103,6 +103,9 @@ int file_read(int fd, void *buffer, uint32_t count);
 int file_write(int fd, const void *buffer, uint32_t count);
 int file_seek(int fd, int offset, FILE_SEEK_MODE whence);
 int file_validate_path(const char *filename);
+// 1 if <path> (kernel address) is exactly the root `<digit>:/` of a drive that exists, else 0. No disk
+// I/O and no lock: open (-EISDIR), unlink (-EISDIR), mkdir (-EEXIST) and spawn (-EISDIR) refuse it.
+int file_path_is_root(const char *path);
 // A validated extended path (root allowed) and kernel output buffer.
 int file_readdir(struct path_root *path, uint32_t cursor, struct rorthox_dirent *out);
 // Removes a file by its extended path (kernel address); syntax is checked before any lookup.

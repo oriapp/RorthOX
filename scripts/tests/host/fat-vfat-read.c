@@ -14,7 +14,7 @@
  *   oom       ext, with the n-th allocation of the open failing, for every n until it succeeds
  *   readfail  ext open and read, with the n-th disk read failing, for every n until none fails
  * Expected: "=<file>" (opens, and reading to the end gives exactly that file's bytes), "-ENOENT",
- * "-EIO", "-EINVARG", "-ENOTDIR" (that status), "error" (any negative status) or "none" (prefixes).
+ * "-EIO", "-EINVARG", "-ENOTDIR", "-EISDIR" (that status), "error" (any negative status) or "none" (prefixes).
  * Every case also checks that no allocation is left behind once the file is closed, and that
  * nothing was freed twice or written after being freed.
  *
@@ -80,6 +80,7 @@ static int status_of(const char *name)
         {"-EINVARG", -EINVARG},
         {"-ENOMEM", -ENOMEM},
         {"-ENOTDIR", -ENOTDIR},
+        {"-EISDIR", -EISDIR},
     };
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
     {

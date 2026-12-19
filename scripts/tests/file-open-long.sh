@@ -16,7 +16,7 @@
 # handle: the 17th open, then the path syntax, then the file system), the extended policy reaching
 # the VFS, every error from below leaving the slot free and nothing allocated, the longest path
 # (259 characters) and 260 or more (refused before anything), directories and the root in every
-# mode, the volume label (read: -ENOENT; write and append: -EISTKN) and `.`/`..` never opened or
+# mode (-EISDIR), the volume label (read: -ENOENT; write and append: -EEXIST) and `.`/`..` never opened or
 # created, the read-only file, growth of the full directory, 13 still refusing long names and still
 # unable to grow a directory, 16 handles in use, and every allocation failing in turn (also on
 # the way to growing the directory, then a retry that works).

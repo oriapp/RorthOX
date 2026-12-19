@@ -110,11 +110,14 @@ static int parent(void)
     memset(got, MARK, BIG);
     int res = rorthox_get_environment(got, expect_length);
     tap_ok(res == expect_length && memcmp(got, expect, expect_length) == 0, "exact fit");
-    refused("size one short", got, expect_length - 1, BIG, -EINVARG);
-    refused("size 1", got, 1, BIG, -EINVARG);
+    refused("size one short", got, expect_length - 1, BIG, -ERANGE);
+    refused("size 1", got, 1, BIG, -ERANGE);
     refused("size 0", got, 0, BIG, -EINVARG);
     refused("NULL buffer", 0, 64, 0, -EFAULT);
     refused("kernel buffer", (char *)0x100000, 64, 0, -EFAULT);
+    // an unowned buffer is -EFAULT even when the size is too small for the block: the pointer is checked first
+    refused("NULL buffer, size below the block", 0, expect_length - 1, 0, -EFAULT);
+    refused("kernel buffer, size 1", (char *)0x100000, 1, 0, -EFAULT);
     refused("read-only buffer", (char *)"read-only 0123456789 0123456789 0123456789", 40, 0, -EFAULT);
     // all size bytes must be writable, also the ones the block doesn't use: 64 owned bytes, size 65
     refused("buffer 1 byte too short for its size", rest, 65, 64, -EFAULT);
