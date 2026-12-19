@@ -213,10 +213,15 @@ Code that blocks takes the one lock the kernel has, the filesystem lock
 (`task_block`) until IRQ 14 or the next tick, and other tasks run meanwhile,
 so every public function in `file.c` that reaches a filesystem or the disk
 takes the lock, and a program load holds it from the slot search to the
-publish. It is recursive for its owner, a task that finds it taken waits on
+publish. A wait for a sector blocks before it reads the drive's status, so
+interrupts come in once per sector and no tick is lost to a transfer's
+sectors; when a tick came while the transferring task held the CPU, it gives
+the other tasks one turn (`task_yield`: it stays runnable and runs again last
+in the round, still holding the lock). It is recursive for its owner, a task that finds it taken waits on
 a FIFO wait queue, and the release hands it to the first waiter, so a task
 that calls again at once can't overtake them. While holding it a task blocks
-only in a disk wait, which has a deadline, so there is no deadlock; it never
+only in a disk wait, which has a deadline, or yields, which comes back within
+one round, so there is no deadlock; it never
 returns to ring 3, exits or is freed with it (asserted). Like Linux's mutex,
 but the owner is the task, and contention while the kernel boots (no task
 yet) panics. Save-and-restore helpers

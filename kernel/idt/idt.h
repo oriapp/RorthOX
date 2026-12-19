@@ -81,6 +81,11 @@ int pic_irq_enter(int interrupt);
 void pic_irq_counts(uint32_t counts[RORTHOX_IRQ_LINES]);
 // Opens IRQ line irq (0-15) in its PIC's mask. Call with IF=0, after its callback is registered.
 void pic_unmask(int irq);
+// 1 when IRQ irq (0-15) is requested in its PIC (IRR bit set: raised, not yet acknowledged),
+// else 0. Call with IF=0. QEMU keeps an edge request until the INTA; a real 8259A needs the line
+// still high then (the PIT's square wave keeps IRQ 0 high for half a tick), else the request
+// turns into a spurious IRQ 7 or 15 and is lost either way.
+int pic_irq_requested(int irq);
 extern uint32_t irq_count[RORTHOX_IRQ_LINES];
 extern uint32_t spurious_irq7;
 extern uint32_t spurious_irq15;

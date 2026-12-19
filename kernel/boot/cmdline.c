@@ -74,23 +74,50 @@ static int boot_args_level(const char *value, size_t len)
     return -1;
 }
 
+// The decimal value of the len digits at value if it is 1 .. max, else 0 (empty, another
+// character, 0, or more than max, without overflowing on long words).
+static uint32_t boot_args_number(const char *value, size_t len, uint32_t max)
+{
+    uint32_t number = 0;
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        if (value[i] < '0' || value[i] > '9')
+        {
+            return 0;
+        }
+        number = number * 10 + (uint32_t)(value[i] - '0');
+        if (number > max)
+        {
+            return 0;
+        }
+    }
+    return number;
+}
+
 void boot_args_parse(const char *cmdline, struct boot_args *args)
 {
     static const char key[] = "loglevel=";
     const size_t key_len = sizeof(key) - 1;
     static const char strace_key[] = "strace=";
     const size_t strace_key_len = sizeof(strace_key) - 1;
+    static const char ata_slow_key[] = "ata_slow=";
+    const size_t ata_slow_key_len = sizeof(ata_slow_key) - 1;
     const char *p = cmdline;
     const char *word;
     size_t len;
     size_t i;
     int level;
+    uint32_t number;
 
     args->loglevel = -1;
     args->bad_loglevel = 0;
     args->initcall_debug = 0;
     args->strace[0] = '\0';
     args->bad_strace = 0;
+    args->ata_slow = 0;
+    args->bad_ata_slow = 0;
     while (*p)
     {
         while (*p == ' ')
@@ -121,6 +148,20 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
                 args->strace[i] = word[strace_key_len + i];
             }
             args->strace[i] = '\0';
+            continue;
+        }
+        // ata_slow=<n>: the last valid one wins.
+        if (len >= ata_slow_key_len && boot_args_word_is(word, ata_slow_key_len, ata_slow_key))
+        {
+            number = boot_args_number(word + ata_slow_key_len, len - ata_slow_key_len, BOOT_ARGS_ATA_SLOW_MAX);
+            if (number == 0)
+            {
+                args->bad_ata_slow++;
+            }
+            else
+            {
+                args->ata_slow = number;
+            }
             continue;
         }
         if (len < key_len || !boot_args_word_is(word, key_len, key))

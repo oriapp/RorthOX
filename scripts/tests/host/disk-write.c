@@ -129,6 +129,8 @@ static unsigned char status_now(void)
     return 0;
 }
 
+// BSY ends. INTRQ comes with a block of IDENTIFY data, with each WRITE block after the first, with the
+// end of a WRITE and with any failure.
 static void busy_done(void)
 {
     dev.event_reads = dev.status_reads;
@@ -145,6 +147,10 @@ static void busy_done(void)
         else
         {
             dev.phase = DRQ_W;
+        }
+        if (dev.sector > 0 || dev.phase == FAILED)
+        {
+            irq_intrq_raise();
         }
     }
     else if (dev.cmd == 0xEC)
@@ -163,6 +169,7 @@ static void busy_done(void)
         {
             dev.phase = DRQ_ID;
         }
+        irq_intrq_raise();
     }
 }
 
@@ -203,6 +210,7 @@ static unsigned char status_read(void)
             {
                 dev.phase = DONE;
                 dev.event_reads = dev.status_reads;
+                irq_intrq_raise();
             }
         }
     }
@@ -216,6 +224,16 @@ static int drive_halt(int arrives)
     {
         if (arrives)
         {
+            if (dev.phase == BUSY)
+            {
+                busy_done();
+            }
+            else
+            {
+                dev.phase = DONE;
+                dev.event_reads = dev.status_reads;
+                irq_intrq_raise();
+            }
             dev.countdown = 0;
             return 1;
         }
@@ -231,7 +249,13 @@ static int drive_halt(int arrives)
 unsigned char insb(unsigned short port)
 {
     dev.port_ops++;
-    if (port == 0x1F7 || port == 0x3F6)
+    if (port == 0x1F7)
+    {
+        unsigned char status = status_read();
+        irq_status_read(status);
+        return status;
+    }
+    if (port == 0x3F6)
     {
         return status_read();
     }
@@ -278,6 +302,7 @@ void outw(unsigned short port, unsigned short val)
     {
         dev.word = 0;
         dev.sector++;
+        irq_block_done();
         dev.phase = BUSY;
         dev.countdown = dev.busy_reads;
     }
@@ -306,6 +331,7 @@ void outb(unsigned short port, unsigned char val)
     {
         return;
     }
+    irq_intrq_clear();
     if (!(status & 0x40))
     {
         violation("command %02x written without DRDY (status %02x)", val, status);
@@ -692,6 +718,7 @@ static int irq_begin(const char *what, int mode, int stale, uint32_t start_ticks
     dev.port_ops = 0;
     irq.halts = 0;
     irq.stale = stale;
+    irq_reset_pending();
     // A dead drive costs what the deadline says in ticks: the bound is the ticks, not the reads.
     status_limit = HARD_CAP;
     return 1;
@@ -780,6 +807,64 @@ static int irq_flush(const char *what, int mode, uint32_t start_ticks, long flus
     }
     return irq_timed_out(what, dead);
 }
+
+// 256 sectors written to a drive that is ready when the driver looks: blocks 2 to 256 and the end are
+// INTRQ waits and each one blocks (see disk-ata.c's ready_blocks).
+static int w_ready_blocks(int which)
+{
+    const char *what = "IRQ mode, ready write blocks";
+    irq_flavour(which);
+    dev.busy_reads = 0;
+    return !irq_begin(what, HALT_IRQ, 0, 100) || write_ok(what, 1000, 256) || !irq_waits_ok(what, 256);
+}
+FLAVOURS(w_ready_blocks)
+
+static int w_tick_yields(int which, long busy_reads, const char *what)
+{
+    irq_flavour(which);
+    dev.busy_reads = busy_reads;
+    irq.tick_every = 4;
+    return !irq_begin(what, HALT_IRQ, 0, 100) || write_ok(what, 1000, 256) || !irq_yield_ok(what, 60);
+}
+static int w_yield_ready(int which)
+{
+    return w_tick_yields(which, 0, "IRQ mode, ticks across ready write blocks");
+}
+static int w_yield_busy(int which)
+{
+    return w_tick_yields(which, 50000, "IRQ mode, ticks across write blocks the drive is still busy with");
+}
+FLAVOURS(w_yield_ready)
+FLAVOURS(w_yield_busy)
+
+static int w_busy_no_yield(int which)
+{
+    const char *what = "IRQ mode, ticks while the drive is busy with a write";
+    irq_flavour(which);
+    dev.busy_reads = 50000;
+    return !irq_begin(what, HALT_TICK, 0, 100) || write_ok(what, 1000, 20) || !irq_no_yield_ok(what, 20);
+}
+FLAVOURS(w_busy_no_yield)
+
+// FLUSH CACHE that is done when the driver looks still waits for its INTRQ.
+static int flush_ready(int which)
+{
+    const char *what = "IRQ mode, ready FLUSH";
+    irq_flavour(which);
+    dev.flush_reads = 0;
+    dev.flush_end = 0x50;
+    if (!irq_begin(what, HALT_IRQ, 0, 100))
+    {
+        return 1;
+    }
+    if (disk_flush(disk_get(0)) != 0)
+    {
+        printf("    %s: failed\n", what);
+        return 1;
+    }
+    return !irq_waits_ok(what, 1);
+}
+FLAVOURS(flush_ready)
 
 static int c_irq_w1(void)
 {
@@ -976,6 +1061,11 @@ static const struct test_case cases[] = {
     {"IRQ: flush ERR", c_irq_flush_err},
     {"IRQ: flush stuck", c_irq_flush_stuck},
     {"IRQ: write after failure", c_irq_w_after_failure},
+    FLAVOUR_CASES("IRQ: ready write blocks each wait", w_ready_blocks),
+    FLAVOUR_CASES("IRQ: ticks across ready write blocks yield", w_yield_ready),
+    FLAVOUR_CASES("IRQ: ticks across busy write blocks yield", w_yield_busy),
+    FLAVOUR_CASES("IRQ: ticks while busy with a write don't yield", w_busy_no_yield),
+    FLAVOUR_CASES("IRQ: ready FLUSH waits", flush_ready),
 };
 
 int main(void)

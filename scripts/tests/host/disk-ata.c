@@ -136,6 +136,21 @@ static unsigned char status_now(void)
     return 0;
 }
 
+// The sector's BSY ends: its data (INTRQ with the DRQ) or its failure (INTRQ with the error).
+static void busy_finish(void)
+{
+    if (dev.sector == dev.fail_sector)
+    {
+        dev.phase = FAILED;
+        dev.event_reads = dev.status_reads;
+    }
+    else
+    {
+        dev.phase = DATA;
+    }
+    irq_intrq_raise();
+}
+
 // One status read: the drive moves on one step.
 static unsigned char status_read(void)
 {
@@ -155,14 +170,9 @@ static unsigned char status_read(void)
         {
             dev.countdown--;
         }
-        else if (dev.sector == dev.fail_sector)
-        {
-            dev.phase = FAILED;
-            dev.event_reads = dev.status_reads;
-        }
         else
         {
-            dev.phase = DATA;
+            busy_finish();
         }
     }
     return status_now();
@@ -176,6 +186,7 @@ static int drive_halt(int arrives)
         if (arrives)
         {
             dev.countdown = 0;
+            busy_finish();
             return 1;
         }
         dev.countdown = dev.countdown > IRQ_TICK_READS ? dev.countdown - IRQ_TICK_READS : 0;
@@ -190,7 +201,13 @@ static int drive_halt(int arrives)
 unsigned char insb(unsigned short port)
 {
     dev.port_ops++;
-    if (port == 0x1F7 || port == 0x3F6)
+    if (port == 0x1F7)
+    {
+        unsigned char status = status_read();
+        irq_status_read(status);
+        return status;
+    }
+    if (port == 0x3F6)
     {
         return status_read();
     }
@@ -224,6 +241,7 @@ unsigned short insw(unsigned short port)
     if (++dev.word == SECTOR_WORDS)
     {
         dev.word = 0;
+        irq_block_done();
         if (++dev.sector == dev.count)
         {
             dev.phase = DONE;
@@ -265,7 +283,8 @@ void outb(unsigned short port, unsigned char val)
         violation("command %02x instead of READ SECTORS (20)", val, 0);
         return;
     }
-    // READ SECTORS: a new command clears the last command's error.
+    // READ SECTORS: a new command clears the last command's error and the pending INTRQ.
+    irq_intrq_clear();
     dev.commands++;
     if ((dev.regs[6] & 0xF0) != 0xE0)
     {
@@ -640,6 +659,7 @@ static int irq_begin(const char *what, int mode, int stale, uint32_t start_ticks
     dev.port_ops = 0;
     irq.halts = 0;
     irq.stale = stale;
+    irq_reset_pending();
     status_read_limit = HARD_CAP;
     if (pre_arm.on)
     {
@@ -818,6 +838,48 @@ static int c_irq_in_callback(void)
     return 1;
 }
 
+// ---- IRQ mode: INTRQ before Status, and the yield (ata-irq.h models INTRQ, the PIC and the ticks) ----
+
+// 256 sectors that are ready when the driver looks: each block is still one wait for its INTRQ.
+static int ready_blocks(int which)
+{
+    const char *what = "IRQ mode, ready blocks";
+    irq_flavour(which);
+    dev.busy_reads = 0;
+    return !irq_begin(what, HALT_IRQ, 0, 100) || read_ok(what, 0x123400, 256) || !irq_waits_ok(what, 256);
+}
+FLAVOURS(ready_blocks)
+
+// A tick pends after every 4th block of 256, with ready blocks or a drive that is busy at the Alternate
+// Status read: the waiter yields for each tick it had pending, as many yields as ticks counted.
+static int tick_yields(int which, long busy_reads, const char *what)
+{
+    irq_flavour(which);
+    dev.busy_reads = busy_reads;
+    irq.tick_every = 4;
+    return !irq_begin(what, HALT_IRQ, 0, 100) || read_ok(what, 0x123400, 256) || !irq_yield_ok(what, 60);
+}
+static int yield_ready(int which)
+{
+    return tick_yields(which, 0, "IRQ mode, ticks across ready blocks");
+}
+static int yield_busy(int which)
+{
+    return tick_yields(which, SLOW_READS, "IRQ mode, ticks across blocks the drive is still busy with");
+}
+FLAVOURS(yield_ready)
+FLAVOURS(yield_busy)
+
+// The drive is busy and nothing pends: the ticks that wake the waiter are other tasks' time, no yield.
+static int busy_no_yield(int which)
+{
+    const char *what = "IRQ mode, ticks while the drive is busy";
+    irq_flavour(which);
+    dev.busy_reads = SLOW_READS;
+    return !irq_begin(what, HALT_TICK, 0, 100) || read_ok(what, 0x123400, 20) || !irq_no_yield_ok(what, 20);
+}
+FLAVOURS(busy_no_yield)
+
 struct test_case
 {
     const char *name;
@@ -864,6 +926,10 @@ static const struct test_case cases[] = {
     {"IRQ: slow BSY before the command", c_irq_pre_slow},
     {"IRQ: good read after a failed one", c_irq_after_failure},
     {"IRQ: a read inside a callback panics", c_irq_in_callback},
+    FLAVOUR_CASES("IRQ: ready blocks each wait", ready_blocks),
+    FLAVOUR_CASES("IRQ: ticks across ready blocks yield", yield_ready),
+    FLAVOUR_CASES("IRQ: ticks across busy blocks yield", yield_busy),
+    FLAVOUR_CASES("IRQ: ticks while busy don't yield", busy_no_yield),
 };
 
 int main(void)

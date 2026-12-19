@@ -35,6 +35,7 @@ RUN_TIMEOUT="${RUN_TIMEOUT:-90}"
 . ./scripts/qemu-lib.sh
 . ./scripts/tests/lib/fsck-fat.sh
 . ./scripts/tests/lib/kernel-symbols.sh
+. ./scripts/tests/lib/diskconc.sh
 
 PROGRAM=programs/diskconc/build/diskconc.elf
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/disk-concurrency
@@ -91,44 +92,8 @@ open_files() {
     wait_file "$Q_OUT/fd.bin" "$FD_BYTES" || { echo -1; return; }
     od -An -v -tx4 -w4 "$Q_OUT/fd.bin" | awk '$1 != "00000000" { n++ } END { print n + 0 }'
 }
-# ata_counts: the kernel's two counters read from guest memory, "<wakes> <direct>"; "-1 -1" if the read failed.
-ata_counts() {
-    rm -f "$Q_OUT/ata.bin"
-    qemu_cmd "pmemsave $ATA_ADDR 8 \"$Q_OUT/ata.bin\""
-    wait_file "$Q_OUT/ata.bin" 8 || { echo "-1 -1"; return; }
-    od -An -v -tu4 -w8 "$Q_OUT/ata.bin" | tr -s ' ' | sed 's/^ //'
-}
-# note <log> <regex>: the value (last word) of the first note line that matches, nothing if none.
-note() { tr -d '\r' < "$1" | grep -aE -- "^# $2 [0-9]+\$" | head -n 1 | awk '{ print $NF }'; }
-# exits <log> <count> <faults>: the log holds exactly that many "# exit" lines, all with status 0, and that many faults.
-exits() {
-    local n bad f
-    n=$(kernel_lines exit "$1" | grep -c . || true)
-    bad=$(kernel_lines exit "$1" | grep -vc '^# exit 0 ' || true)
-    f=$(kernel_lines fault "$1" | grep -c . || true)
-    [ "$n" = "$2" ] && [ "$bad" = 0 ] && [ "$f" = "$3" ]
-}
-
 BIGS=0
 alive=1
-# step <tag> <programs ended> <command>: run the command at the shell, wait until that many diskconc.elf have ended
-# (a case starts others), and, for a command that starts big.elf or mid.elf, until that has ended too. Log in <tag>.log.
-# With MARK set (a regex): once the log has a line that matches, the kernel counters are read into c_mark.
-step() {
-    local tag="$1" ends="$2" command="$3"
-    [ "$alive" = 1 ] || return 1
-    wait_shell "$RUN_TIMEOUT" || { alive=0; return 1; }
-    start_program "$command"
-    if [ -n "${MARK:-}" ]; then wait_log "$MARK" "$RUN_TIMEOUT" && c_mark=$(ata_counts) || alive=0; fi
-    end_program "$RUN_TIMEOUT" "$ends" || alive=0
-    if [ "$alive" = 1 ] && [[ "$command" == *big.elf* || "$command" == *mid.elf* ]]; then
-        BIGS=$((BIGS + 1))
-        wait_log '^# end ([^ ]*/)?(big|mid)[.]elf$' "$RUN_TIMEOUT" "$BIGS" || alive=0
-        run_log
-    fi
-    cp "$Q_RUN_LOG" "$OUT/$tag.log"
-    [ "$alive" = 1 ]
-}
 
 echo "disk-concurrency: boot, a 2 MiB/s drive"
 Q_DRIVE_OPTS="throttling.bps-read=$THROTTLE"
@@ -161,8 +126,6 @@ alone=$(note "$OUT/alone.log" 'load ticks')
 loaded=$(note "$OUT/ticker.log" 'load ticks')
 gap=$(note "$OUT/ticker.log" 'ticker gap')
 busy=$(note "$OUT/busy.log" 'load ticks')
-# delta <field 1 = wakes, 2 = direct> <counters before> <counters after>: the growth in one step (-1 if a read failed).
-delta() { local a b; a=$(echo "$2" | cut -d' ' -f"$1"); b=$(echo "$3" | cut -d' ' -f"$1"); [ "${a:--1}" -ge 0 ] && [ "${b:--1}" -ge 0 ] && echo $((b - a)) || echo -1; }
 alone_wakes=$(delta 1 "${c_start:--1 -1}" "${c_alone:--1 -1}")
 alone_direct=$(delta 2 "${c_start:--1 -1}" "${c_alone:--1 -1}")
 busy_wakes=$(delta 1 "${c_mark:--1 -1}" "${c_after:--1 -1}")

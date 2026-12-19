@@ -13,6 +13,9 @@ extern "C" {
 #define BOOT_ARGS_SIZE 128
 // Bytes of a strace= program name, the terminating NUL included.
 #define BOOT_ARGS_STRACE_SIZE 32
+// Highest ata_slow= value: thousands of TSC cycles per ATA pause, a few ms on a 2-4 GHz CPU.
+// Boot reads pay it too, so a typo can't stall the boot for minutes.
+#define BOOT_ARGS_ATA_SLOW_MAX 10000
 
 // Multiboot 1 information (spec 0.6.96, 3.3): flags at offset 0, cmdline at offset 16.
 // Flags bit 2 says cmdline holds the physical address of a NUL-terminated string.
@@ -28,12 +31,21 @@ struct boot_args
     int initcall_debug; // 1 when a word is initcall_debug, else 0
     char strace[BOOT_ARGS_STRACE_SIZE]; // the name of the last strace=<program> word that fits, or ""
     int bad_strace;   // strace= words whose name is longer than BOOT_ARGS_STRACE_SIZE - 1
+    uint32_t ata_slow; // 1 .. BOOT_ARGS_ATA_SLOW_MAX from the last valid ata_slow= word, or 0: none
+    int bad_ata_slow;  // ata_slow= words whose value is empty, not decimal digits, 0 or too large
 };
 
 // The program the syscall tracer traces wherever it starts (kernel/isr80h/trace.c), "" for none:
 // the last strace= word's name, set by boot_args_init. Only a build with CONFIG_SYSCALL_TRACE has it.
 #if IS_ENABLED(CONFIG_SYSCALL_TRACE)
 extern char boot_args_strace[BOOT_ARGS_STRACE_SIZE];
+#endif
+
+// Test hook for disk.c's ata_pause: thousands of TSC cycles each ATA pause also spins, from the
+// last valid ata_slow= word, set by boot_args_init (0: none). Only a build with CONFIG_TEST_HOOKS
+// has it.
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+extern uint32_t ata_slow_kcycles;
 #endif
 
 // The physical address of the Multiboot information, 0 when there is none (boot sector path).
@@ -49,14 +61,15 @@ int boot_args_copy(char *dst, size_t size, const char *src);
 
 // Reads the words of cmdline (NUL-terminated, split on spaces, quotes are ordinary characters).
 // Every word counts, the first one too: QEMU's -kernel puts the kernel path there, GRUB 2 doesn't.
-// Only loglevel=<err|warn|info|debug|0..3>, initcall_debug and strace=<program> do something; other
-// words are ignored.
+// Only loglevel=<err|warn|info|debug|0..3>, initcall_debug, strace=<program> and ata_slow=<n> do
+// something; other words are ignored.
 void boot_args_parse(const char *cmdline, struct boot_args *args);
 
 // Reads the Multiboot command line, if the kernel was started through multiboot_entry and the
 // loader gave one, and applies it (loglevel= sets the console level of the kernel log,
 // initcall_debug turns on do_initcalls' log lines, or warns in a build without them, strace= names
-// the program the syscall tracer traces, or warns in a build without it). Call
+// the program the syscall tracer traces, or warns in a build without it, ata_slow= slows every
+// ATA pause for the disk tests, or warns in a build without test hooks). Call
 // once with IF=0 and paging off, before kheap_init: QEMU's Multiboot information lies in the
 // heap's block table, which kheap_init overwrites, and its command line right after .bss (a
 // wider .bss clear or a lower boot stack would wipe it). A loader that puts either under the

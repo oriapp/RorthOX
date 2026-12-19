@@ -259,7 +259,8 @@ void task_resume(struct task *next)
     }
 
     // Saved by task_block_switch on next's own slot, above its band. If this code runs on that
-    // slot too (the idle loop after next blocked), it runs below the saved context.
+    // slot too (the idle loop after next blocked, or next's own task_yield with nobody else
+    // runnable), it runs below the saved context.
     uint32_t top = task_kernel_stack_top(next);
     // task_kernel_resume pops five words (edi, esi, ebx, ebp, the return address).
     KASSERT(esp >= top - TASK_KERNEL_STACK_SIZE + TASK_KERNEL_STACK_BAND && esp <= top - 5 * sizeof(uint32_t));
@@ -309,6 +310,22 @@ int task_block(const uint32_t *deadline)
     return task->wait_result;
 }
 
+// task_block without the wait: the state stays TASK_RUNNABLE, so task_wake_sleepers and the
+// queues leave it alone, and task_schedule picks it again after the others.
+void task_yield(void)
+{
+    struct task *task = task_blocking();
+    task_kernel_stack_check(task);
+    task_kernel_stack_check_own(task);
+
+    struct syscall_record record;
+    syscall_record_save(&record);
+    task_block_switch(&task->kernel_esp);
+
+    KASSERT(current_task == task && task->state == TASK_RUNNABLE && task->kernel_esp == 0);
+    syscall_record_restore(&record);
+}
+
 void wait_queue_init(struct wait_queue *queue)
 {
     queue->head = 0;
@@ -321,6 +338,7 @@ int wait_queue_block(struct wait_queue *queue, const uint32_t *deadline)
     KASSERT(queue && !task->waiting_on);
     // A task holding the filesystem lock waits only for the drive, which has a deadline: a wait
     // with none could need another task's file call, and that one waits for this task.
+    // (task_yield needs no deadline: the task stays runnable and runs again within one round.)
     KASSERT(!fs_lock_held_by(task) || deadline);
     task->wait_next = 0;
     if (queue->tail)

@@ -11,6 +11,7 @@
 #include "include/kernel/time/pit.h"
 #include "idt/idt.h"
 #include "task/task.h"
+#include "boot/args.h"
 
 // Primary ATA channel, legacy ports
 #define ATA_DATA 0x1F0
@@ -20,9 +21,9 @@
 #define ATA_LBA_MID 0x1F4
 #define ATA_LBA_HIGH 0x1F5
 #define ATA_DRIVE_HEAD 0x1F6
-#define ATA_STATUS 0x1F7 // read
-#define ATA_COMMAND 0x1F7 // write
-#define ATA_ALT_STATUS 0x3F6 // read, doesn't clear a pending drive interrupt
+#define ATA_STATUS 0x1F7         // read
+#define ATA_COMMAND 0x1F7        // write
+#define ATA_ALT_STATUS 0x3F6     // read, doesn't clear a pending drive interrupt
 #define ATA_DEVICE_CONTROL 0x3F6 // write
 
 // Device Control (ATA-6 7.8): bit 1 nIEN = 0 lets the selected drive drive INTRQ, bit 2 SRST = 0
@@ -90,6 +91,26 @@ static unsigned int ata_errors;
 // every command.
 struct wait_queue ata_queue = WAIT_QUEUE_INIT;
 
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+// Test witnesses (debug and test builds only), read from outside by the disk tests: how many
+// waiters ata_interrupt woke, and how many of those it resumed straight from ring 3; how many
+// waits for an INTRQ blocked in ata_wait_irq, how many of those found their block already there,
+// and how many gave the other tasks a turn after it. No timing shows the switch reliably, and a
+// count of IRQ 14 alone doesn't either: how many of them find a waiter depends on how much host
+// CPU QEMU gets. wakes and direct stay first: disk-concurrency reads them by offset.
+static volatile struct
+{
+    unsigned int wakes;
+    unsigned int direct;
+    unsigned int waits;
+    unsigned int ready;
+    unsigned int yields;
+} ata_test_counts;
+_Static_assert(__builtin_offsetof(__typeof__(ata_test_counts), direct) == 4 &&
+                   __builtin_offsetof(__typeof__(ata_test_counts), yields) == 16,
+               "the disk tests read these counters by offset");
+#endif
+
 // One wait for the drive. The status register decides every wait: in IRQ mode an interrupt
 // (expected, stale or spurious) only wakes the waiter, and it reads the status again.
 struct ata_wait
@@ -112,20 +133,40 @@ static struct
 } ata_failure;
 
 // Status isn't valid for about 400 ns after a drive select, a command or a data block.
-// Four alternate status reads is the usual way to wait that long.
+// Four alternate status reads is the usual way to wait that long. They don't touch a pending
+// INTRQ (ATA-6 7.3.4).
 static void ata_pause(void)
 {
     for (int i = 0; i < 4; i++)
     {
         insb(ATA_ALT_STATUS);
     }
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+    // Test hook (boot word ata_slow=, boot/args.h): also spin ata_slow_kcycles thousand TSC
+    // cycles. Three pauses per sector make the CPU, not the drive, the slow side of a transfer,
+    // as on a host where every port access is slow (nested KVM). The boot's polled reads pay it
+    // too. Nothing without a TSC.
+    uint64_t start, now;
+    if (ata_slow_kcycles && arch_cycles(&start))
+    {
+        uint64_t cycles = (uint64_t)ata_slow_kcycles * 1000;
+        do
+        {
+            arch_cycles(&now);
+        } while (now - start < cycles);
+    }
+#endif
 }
 
 // Wait kinds (ATA-6 6.3: when the drive raises INTRQ). A PIO data-in command (READ SECTORS,
 // IDENTIFY DEVICE) raises it for each block's DRQ but not at its end; WRITE SECTORS not for the
 // first block, then after each block; FLUSH CACHE at its end; any command that fails. Nothing
 // raises it for the waits before a command. A wait with no INTRQ spins a while before each halt,
-// so it doesn't cost a whole tick; one with an INTRQ halts at once.
+// so it doesn't cost a whole tick. A wait with an INTRQ blocks for it (ata_wait_irq) before it
+// reads the status at all, as the ATA-6 host protocols do (9.5, 9.6: INTRQ_wait, then
+// Check_Status): a status read clears the pending INTRQ (6.3, 7.15.4), and on a real 8259A a
+// request whose line drops before the acknowledge comes as a spurious IRQ 15, so the waiter
+// would sleep until the tick.
 #define ATA_WAIT_INTRQ 0
 #define ATA_WAIT_SPIN 1
 
@@ -202,6 +243,8 @@ static int ata_wait_more(struct ata_wait *w, unsigned char status)
     // is taken as soon as another task (or the idle halt) turns interrupts on, and wakes this
     // task (on a real 8259A, a request the read took back first comes as a spurious IRQ 15, and
     // the tick wakes it). A lost or missing INTRQ costs at most a tick, never the result.
+    // A wait with an INTRQ gets here only after ata_wait_irq's block ended early (a stale
+    // request, or the tick) and the status still said BSY.
     KASSERT(irqs_disabled());
     struct task *task = task_current();
     if (task)
@@ -221,6 +264,48 @@ static int ata_wait_more(struct ata_wait *w, unsigned char status)
         IRQ_ON_AND_PAUSE();
     }
     return 0;
+}
+
+// IRQ mode with a task, a wait with an INTRQ: block until IRQ 14 (or the next tick) before the
+// first status read of the wait. Nothing has read the status since the command or the last
+// block (ata_pause reads only the alternate status) and IF has stayed 0, so an INTRQ already
+// raised waits in the PIC and ends the block as soon as interrupts are on. The status then
+// decides, as after every wake. So each data block is one wait, and IF opens once per block
+// even when the drive is always ready first.
+// The CPU time of a transfer is charged to it: IRQ 0 requested in the PIC now means a tick came
+// while this task ran with IF=0 since its last block (IRQ 0 outranks the cascade that carries
+// IRQ 14, so the tick is taken first wherever IF opens). Then it yields once after the wake,
+// and every other runnable task gets a turn. Without that, a transfer whose blocks are always
+// there (slow port accesses, real PIO) would keep the CPU until it ends.
+static void ata_wait_irq(const struct ata_wait *w)
+{
+    if (!ata_irq_mode || w->spin)
+    {
+        return;
+    }
+    struct task *task = task_current();
+    if (!task)
+    {
+        return;
+    }
+    KASSERT(irqs_disabled());
+    KASSERT(fs_lock_held_by(task) && !ata_queue.head);
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+    // The alternate status doesn't clear a pending INTRQ (ATA-6 7.3.4).
+    int ready = !(insb(ATA_ALT_STATUS) & ATA_SR_BSY);
+#endif
+    int charged = pic_irq_requested(PIT_IRQ);
+    uint32_t deadline = pit_get_ticks() + 1;
+    wait_queue_block(&ata_queue, &deadline);
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+    ata_test_counts.waits++;
+    ata_test_counts.ready += ready;
+    ata_test_counts.yields += charged;
+#endif
+    if (charged)
+    {
+        task_yield();
+    }
 }
 
 // The task file may only be written while BSY and DRQ are both clear. ERR left over from the
@@ -248,6 +333,7 @@ static int ata_wait_data(uint32_t ticks, int spin)
 {
     struct ata_wait w;
     ata_wait_start(&w, ATA_POLL_LIMIT, ticks, spin);
+    ata_wait_irq(&w);
     for (;;)
     {
         unsigned char status = ata_wait_read(&w);
@@ -275,6 +361,7 @@ static int ata_wait_end(int limit, uint32_t ticks, int spin)
 {
     struct ata_wait w;
     ata_wait_start(&w, limit, ticks, spin);
+    ata_wait_irq(&w);
     for (;;)
     {
         unsigned char status = ata_wait_read(&w);
@@ -383,7 +470,9 @@ static int ata_read_sectors(unsigned int lba, int total, void *buf)
     outb(ATA_COMMAND, ATA_CMD_READ_SECTORS);
     ata_pause();
 
-    unsigned short *ptr = (unsigned short*) buf;
+    // Between the command, or a block's transfer, and the next INTRQ wait nothing reads the
+    // status register (ata_pause reads the alternate one): that read would take the INTRQ back.
+    unsigned short *ptr = (unsigned short *)buf;
     for (int b = 0; b < total; b++)
     {
         // INTRQ with each block's DRQ. The first may need the drive to spin up.
@@ -472,14 +561,30 @@ static int ata_identify(unsigned int *sectors_out)
         unsigned short word = insw(ATA_DATA);
         switch (i)
         {
-        case 0: general = word; break;
-        case 49: capabilities = word; break;
-        case 60: lba_low = word; break;
-        case 61: lba_high = word; break;
-        case 83: command_set = word; break;
-        case 106: sector_size = word; break;
-        case 117: words_low = word; break;
-        case 118: words_high = word; break;
+        case 0:
+            general = word;
+            break;
+        case 49:
+            capabilities = word;
+            break;
+        case 60:
+            lba_low = word;
+            break;
+        case 61:
+            lba_high = word;
+            break;
+        case 83:
+            command_set = word;
+            break;
+        case 106:
+            sector_size = word;
+            break;
+        case 117:
+            words_low = word;
+            break;
+        case 118:
+            words_high = word;
+            break;
         default:
             break;
         }
@@ -544,7 +649,10 @@ static int ata_write_sectors(unsigned int lba, int total, const void *buf)
     outb(ATA_COMMAND, ATA_CMD_WRITE_SECTORS);
     ata_pause();
 
-    const unsigned char *ptr = (const unsigned char*) buf;
+    // Between a block's transfer and the next INTRQ wait (the next block or the end) nothing
+    // reads the status register (ata_pause reads the alternate one): that read would take the
+    // INTRQ back.
+    const unsigned char *ptr = (const unsigned char *)buf;
     for (int b = 0; b < total; b++)
     {
         // The drive asks for each sector with DRQ. No INTRQ for the first, which may need the
@@ -685,18 +793,6 @@ int disk_search_and_init(void)
     return 0;
 }
 device_initcall(disk_search_and_init);
-
-#if IS_ENABLED(CONFIG_TEST_HOOKS)
-// Test witnesses (debug and test builds only), read from outside by the disk-concurrency test: how
-// many waiters ata_interrupt woke, and how many of those it resumed straight from ring 3. No timing
-// shows the switch reliably, and a count of IRQ 14 alone doesn't either: how many of them find a
-// waiter depends on how much host CPU QEMU gets.
-static volatile struct
-{
-    unsigned int wakes;
-    unsigned int direct;
-} ata_test_counts;
-#endif
 
 // IRQ 14 is only a wakeup: the waiter reads the status itself. Reading it here as well clears
 // the drive's pending interrupt (ATA-6 6.3), so its next INTRQ is a new edge for the PIC even

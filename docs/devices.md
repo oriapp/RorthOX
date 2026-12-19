@@ -113,10 +113,15 @@ FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses 
 - **While the kernel boots** (the shell load) the waits poll: they read the status up to 1,000,000 times
   (100,000,000 for FLUSH CACHE) and give up with `-EIO`.
 - **From the first program on** (`disk_enable_interrupts`, the last step of `kernel_main`): the drive's
-  interrupts are switched on (Device Control 0x08) and IRQ 14 is unmasked. A wait that finds the drive not
-  ready blocks its task until IRQ 14 or the next timer tick, then reads the status again; other tasks run
-  meanwhile, and when none can the CPU halts. IRQ 14 from a running program switches to the waiting task at
-  once. The drive raises IRQ 14 for each
+  interrupts are switched on (Device Control 0x08) and IRQ 14 is unmasked. A wait for a sector or for the
+  end of a write or flush blocks its task until IRQ 14 (or the next timer tick) before it reads the status at
+  all, as the ATA host protocol does: a status read takes the drive's pending interrupt back. Each data
+  sector is one such wait even when the drive is always ready first, so interrupts come in once per sector
+  and no timer tick is lost to the sectors of a transfer. Other tasks run meanwhile, and when none can the
+  CPU halts. IRQ 14 from a running program switches to the waiting task at once. When a timer tick came
+  while the transferring task held the CPU (the CPU, not the drive, is the slow side: slow port accesses,
+  real PIO), the task gives the others a turn once after that wait, so a long load doesn't keep the CPU
+  from them. The drive raises IRQ 14 for each
   sector of a read, after each sector of a write but the first, and at the end of a flush. For the waits it
   raises nothing for (before a command, the first sector of a write, the end of a read), the driver reads the
   status 1,000 times before each block, so a drive that answers within about a millisecond doesn't cost a
@@ -162,3 +167,8 @@ FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses 
 - The disk was only tried in QEMU, which answers the waits without an interrupt at once and never spins
   down. The interrupt points, the 1,000 status reads before a block and the deadlines follow the ATA
   standard but never met a real drive.
+- The 1,000 status reads of a wait without an interrupt run with interrupts off. Where each port access
+  is slow (nested virtualization) they can outlast a 10 ms tick, and that tick is lost.
+- A transfer next to a program that only computes gets about half the CPU when the CPU is the slow side
+  of the transfer, so such a load takes about twice as long as it does alone. The test boot word
+  `ata_slow=` ([debugging](debugging.md)) makes every ATA pause slow to try this under QEMU.

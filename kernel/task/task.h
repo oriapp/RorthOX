@@ -108,8 +108,9 @@ struct task
    uint32_t wake_tick;
 
    /*
-    *   While blocked: the ESP task_block_switch saved on the task's own kernel stack, where it
-    *   resumes. 0 when the task resumes in ring 3 from registers.
+    *   While blocked, or yielded (task_yield), and until it runs again: the ESP task_block_switch
+    *   saved on the task's own kernel stack, where it resumes. 0 when the task resumes in ring 3
+    *   from registers. A runnable task with kernel_esp != 0 was woken or yielded inside the kernel.
     */
    uint32_t kernel_esp;
    /*
@@ -214,8 +215,8 @@ void task_next(void) __attribute__((noreturn));
 // Picks the next runnable task (the idle loop above) and resumes it; task_next and
 // task_block_switch end here. Not for other callers.
 void task_schedule(void) __attribute__((noreturn));
-// Runs next: in the kernel where it blocked (kernel_esp != 0), else in ring 3 (task_enter_user).
-// IF=0. Does not return.
+// Runs next: in the kernel where it blocked or yielded (kernel_esp != 0), else in ring 3
+// (task_enter_user). IF=0. Does not return.
 void task_resume(struct task *next) __attribute__((noreturn));
 
 // Stops the current task inside the kernel until it is woken (wake_up_one/all for a task on a
@@ -225,6 +226,14 @@ void task_resume(struct task *next) __attribute__((noreturn));
 // IF=0, not in an IRQ callback, not at boot (PANIC). Call it with kernel CR3, on the task's own
 // kernel stack. Callers must expect any global state that another task can change to have changed.
 int task_block(const uint32_t *deadline);
+// For a kernel path that holds the CPU for a long time with IF=0: gives every other runnable
+// task a turn, then comes back. The task stays runnable and on no queue, and task_get_next
+// starts after it, so it runs again last in the round (at once when no other task can run). It
+// keeps its kernel stack and what it holds, the filesystem lock too: it comes back within one
+// round, so nobody waits for it for long. Same rules as task_block: IF=0, kernel CR3, on the
+// task's own kernel stack, not in an IRQ callback, not at boot (PANIC). Returns with kernel CR3
+// and segments, as the current task again.
+void task_yield(void);
 void wait_queue_init(struct wait_queue *queue);
 // Puts the current task at the tail of queue and blocks it (task_block); a deadline that passes
 // first takes it off the queue.

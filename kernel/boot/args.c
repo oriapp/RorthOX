@@ -13,6 +13,9 @@ __attribute__((section(".data"))) uint32_t multiboot_info_addr = 0;
 #if IS_ENABLED(CONFIG_SYSCALL_TRACE)
 char boot_args_strace[BOOT_ARGS_STRACE_SIZE];
 #endif
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+uint32_t ata_slow_kcycles;
+#endif
 
 // The bytes of the Multiboot information read here: flags up to and including cmdline.
 #define BOOT_INFO_BYTES ((MULTIBOOT_INFO_CMDLINE_FIELD + 1) * 4)
@@ -72,6 +75,18 @@ void boot_args_init(void)
     if (args.bad_strace)
     {
         klog_warn("boot", "strace: a program name longer than %d characters ignored", BOOT_ARGS_STRACE_SIZE - 1);
+    }
+    if (args.bad_ata_slow)
+    {
+        klog_warn("boot", "ata_slow: value ignored (1-%d)", BOOT_ARGS_ATA_SLOW_MAX);
+    }
+    if (args.ata_slow)
+    {
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+        ata_slow_kcycles = args.ata_slow;
+#else
+        klog_warn("boot", "ata_slow: not in this build (CONFIG_TEST_HOOKS)");
+#endif
     }
     if (args.strace[0])
     {

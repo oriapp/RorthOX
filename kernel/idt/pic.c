@@ -101,3 +101,11 @@ void pic_unmask(int irq)
     uint16_t port = irq < 8 ? PIC_MASTER_DATA : PIC_SLAVE_DATA;
     outb(port, insb(port) & ~(1 << (irq & 7)));
 }
+
+int pic_irq_requested(int irq)
+{
+    // A read of the command port returns the IRR: ICW1 selects it, and pic_ir7_in_service
+    // selects it again after its one ISR read (8259A OCW3, RR=1 RIS=0).
+    uint16_t port = irq < 8 ? PIC_MASTER_COMMAND : PIC_SLAVE_COMMAND;
+    return (insb(port) >> (irq & 7)) & 1;
+}

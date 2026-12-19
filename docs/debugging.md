@@ -59,13 +59,18 @@ QEMU's own Multiboot loader passes `-append` (the disk still holds the programs)
 qemu-system-i386 -m 128 -drive file=bin/os.bin,format=raw,index=0 -kernel bin/kernel.bin -append loglevel=debug
 ```
 
-Every word of the command line is read; words other than `loglevel=`, `initcall_debug` and `strace=` are ignored. A `loglevel=`
+Every word of the command line is read; words other than `loglevel=`, `initcall_debug`, `strace=` and `ata_slow=` are ignored. A `loglevel=`
 with any other value is ignored and logs a warning; the last valid `loglevel=` wins, and without
 one the build's level stays. The kernel keeps the first 127 bytes, and a byte that isn't printable
 ASCII (a tab, a newline, UTF-8) ends the line there too; the word such a cut goes through is
 dropped, along with everything after it, and the cut is logged. The ring still keeps every
 level, and debug lines exist only in builds that compile them in (not release). The boot sector
 path has no command line.
+
+`ata_slow=<n>` (debug and test builds, `CONFIG_TEST_HOOKS`) makes every pause between ATA register
+accesses also spin n thousand TSC cycles, n from 1 to 10000, the boot's reads too: the CPU becomes
+the slow side of a disk transfer, as on a host where port I/O is slow. The last valid word wins; any
+other value is ignored with a warning, and a release kernel warns `ata_slow: not in this build`.
 
 ### Initcall debugging
 

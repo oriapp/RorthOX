@@ -3,6 +3,8 @@
 #include <stdint.h>
 
 #define PIT_FREQUENCY_HZ 100
+// Channel 0 drives IRQ 0 of the master PIC.
+#define PIT_IRQ 0
 
 int pit_init(void);
 // Ticks since boot (jiffies), one per IRQ0 that reached the kernel. Wraps at 2^32.

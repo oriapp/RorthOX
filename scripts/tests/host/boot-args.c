@@ -9,7 +9,9 @@
  *           first word counts (GRUB 2 passes only the arguments), a leading kernel path word (QEMU)
  *           is ignored, quotes are ordinary characters, any other value counts as bad; the word
  *           initcall_debug, exactly, turns on initcall debugging; strace=<program> names the program
- *           the tracer follows: the last name of at most 31 characters wins, a longer one is counted
+ *           the tracer follows: the last name of at most 31 characters wins, a longer one is counted;
+ *           ata_slow=<n> (a test-build word, thousands of TSC cycles per ATA pause): n is decimal and
+ *           at least 1, the last valid one wins, an empty, non-numeric, zero or huge value is counted
  *   copy    fixed lines: a whole line is copied as it is, a long line is cut to 127 bytes and the word
  *           the cut went through is dropped (loglevel=3x can't become loglevel=3), a byte that isn't
  *           printable ASCII ends the copy the same way
@@ -103,6 +105,16 @@ static void strace_is(const char *line, const char *want, int bad)
     expect(strcmp(args.strace, want) == 0 && args.bad_strace == bad, what);
 }
 
+static void ata_slow_is(const char *line, uint32_t want, int bad)
+{
+    struct boot_args args = {99, 99, 99};
+    char what[300];
+    boot_args_parse(line, &args);
+    snprintf(what, sizeof(what), "\"%s\" gives ata_slow %u, %d bad (got %u, %d)", line, want, bad, args.ata_slow,
+             args.bad_ata_slow);
+    expect(args.ata_slow == want && args.bad_ata_slow == bad && args.initcall_debug == 0, what);
+}
+
 static void case_parse(void)
 {
     parse_is("loglevel=debug", KLOG_DEBUG, 0);
@@ -162,6 +174,37 @@ static void case_parse(void)
     strace_is("strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", 1);
     strace_is("strace=a.elf strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "a.elf", 1);
     parse_is("strace=a.elf loglevel=warn strace=b.elf", KLOG_WARN, 0);
+
+    /* ata_slow=<n>: the last valid decimal value wins; nothing else counts as one */
+    ata_slow_is("ata_slow=1500", 1500, 0);
+    ata_slow_is("ata_slow=1", 1, 0);
+    ata_slow_is("bin/kernel.bin ata_slow=1500 loglevel=err", 1500, 0);
+    ata_slow_is("ata_slow=3 ata_slow=1500", 1500, 0);
+    ata_slow_is("ata_slow=1500 ata_slow=x", 1500, 1);
+    ata_slow_is("ata_slow=1500 ata_slow=0", 1500, 1);
+    ata_slow_is("ata_slow=1500 ata_slow=99999999", 1500, 1);
+    ata_slow_is("ata_slow=", 0, 1);
+    ata_slow_is("ata_slow=x", 0, 1);
+    ata_slow_is("ata_slow=0", 0, 1);
+    ata_slow_is("ata_slow=15x", 0, 1);
+    ata_slow_is("ata_slow=-5", 0, 1);
+    ata_slow_is("ata_slow=0x10", 0, 1);
+    ata_slow_is("ata_slow=99999999", 0, 1);
+    ata_slow_is("ata_slow=99999999999999999999", 0, 1);
+    ata_slow_is("ata_slow=1500 ata_slow= ata_slow=x", 1500, 2);
+    {
+        /* the largest value that is accepted, and the one after it */
+        char line[64];
+        snprintf(line, sizeof(line), "ata_slow=%u", BOOT_ARGS_ATA_SLOW_MAX);
+        ata_slow_is(line, BOOT_ARGS_ATA_SLOW_MAX, 0);
+        snprintf(line, sizeof(line), "ata_slow=%u", BOOT_ARGS_ATA_SLOW_MAX + 1);
+        ata_slow_is(line, 0, 1);
+    }
+    ata_slow_is("ata_slow", 0, 0);
+    ata_slow_is("xata_slow=1500", 0, 0);
+    ata_slow_is("ATA_SLOW=1500", 0, 0);
+    ata_slow_is("\"ata_slow=1500\"", 0, 0);
+    parse_is("ata_slow=1500 loglevel=warn ata_slow=x", KLOG_WARN, 0);
 }
 
 /* ---- copy ---- */
@@ -323,6 +366,24 @@ static void case_init(void)
     strcpy(low + 0x100, "strace=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     init_run(LOW_BASE);
     expect(warns == 1, "a name that is too long warns once");
+#endif
+
+    // ata_slow= sets the test hook in a test build, and warns once (a bad value too) in a build without it
+    strcpy(low + 0x100, "bin/kernel.bin ata_slow=1500");
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+    ata_slow_kcycles = 0;
+    init_run(LOW_BASE);
+    expect(ata_slow_kcycles == 1500 && warns == 0, "ata_slow= sets the hook that slows every ATA pause");
+    strcpy(low + 0x100, "ata_slow=1500 ata_slow=x");
+    init_run(LOW_BASE);
+    expect(ata_slow_kcycles == 1500 && warns == 1, "a bad ata_slow= keeps the last good value and warns once");
+    strcpy(low + 0x100, "ata_slow=0");
+    ata_slow_kcycles = 0;
+    init_run(LOW_BASE);
+    expect(ata_slow_kcycles == 0 && warns == 1, "ata_slow=0 changes nothing and warns once");
+#else
+    init_run(LOW_BASE);
+    expect(warns == 1, "ata_slow= warns once in a build without the hook");
 #endif
 
     /* 128 bytes, no NUL, right before the unmapped page: a read of byte 129 would fault */
