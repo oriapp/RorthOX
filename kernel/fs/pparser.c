@@ -148,6 +148,7 @@ struct path_root *pathparser_parse(const char *path, const char *current_directo
 
     if (!path_root)
     {
+        path_root = ERR_PTR(-ENOMEM);
         goto out;
     }
 
@@ -177,7 +178,8 @@ struct path_root *pathparser_parse(const char *path, const char *current_directo
 
 out_free:
     pathparser_free(path_root);
-    path_root = 0;
+    // A part fails only when an allocation does: none is longer than the path, which fits.
+    path_root = ERR_PTR(-ENOMEM);
 out:
     return path_root;
 }

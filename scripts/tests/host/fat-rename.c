@@ -176,6 +176,7 @@ static void mount(void)
     CHECK(fimg_mount() == 0);
     memset(&process, 0, sizeof(process));
     current.process = &process;
+    strcpy(process.cwd, "0:/");
 }
 
 // Crash cuts of the ledger since the reset: every position, every subset of the pending writes.
@@ -332,7 +333,7 @@ int main(int argc, char **argv)
     fimg_reset_counts();
     CHECK(call("0:/missing", "0:/NEW.TXT") == -ENOENT && call("0:/nodir/x", "0:/NEW.TXT") == -ENOENT);
     CHECK(call("0:/RORTHOX", "0:/NEW.TXT") == -ENOENT && call("0:/rorthox", "0:/d/NEW") == -ENOENT);
-    CHECK(call("0:/KEEP.TXT", "0:/nodir/NEW.TXT") == -ENOENT && call("0:/KEEP.TXT", "0:/SHORT.TXT/x") == -EIO);
+    CHECK(call("0:/KEEP.TXT", "0:/nodir/NEW.TXT") == -ENOENT && call("0:/KEEP.TXT", "0:/SHORT.TXT/x") == -ENOTDIR);
     // Existing destinations, by short name, long name, alias and any case; file onto directory and back.
     CHECK(call("0:/KEEP.TXT", "0:/SHORT.TXT") == -EISTKN && call("0:/KEEP.TXT", "0:/short.txt") == -EISTKN);
     CHECK(call("0:/KEEP.TXT", "0:/a FILE with a long NAME.TXT") == -EISTKN && call("0:/KEEP.TXT", "0:/afilew~1.txt") == -EISTKN);

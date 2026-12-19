@@ -102,6 +102,19 @@ static size_t path_join_kept(const struct path_body *body, char *out, size_t len
     return written;
 }
 
+// 1 when the last component is "." or "..": the result then names a directory and keeps a '/'.
+static int path_ends_in_dot(const struct path_body *body)
+{
+    size_t end = path_body_length(body);
+    size_t start = end;
+    while (start > 0 && path_body_at(body, start - 1) != '/')
+    {
+        start--;
+    }
+    size_t n = end - start;
+    return (n == 1 || n == 2) && path_body_at(body, start) == '.' && path_body_at(body, end - 1) == '.';
+}
+
 int path_resolve(const char *cwd, const char *in, char *out, size_t out_size)
 {
     if (!out || !out_size)
@@ -145,8 +158,10 @@ int path_resolve(const char *cwd, const char *in, char *out, size_t out_size)
     }
 
     size_t length = path_join_kept(&body, 0, 0);
-    // "0:/", the components and the NUL
-    if (out_size < 4 || length > out_size - 4)
+    // "a/." is "a/": the trailing '/' stays for the directory check (never after the root).
+    size_t slash = length && path_ends_in_dot(&body);
+    // "0:/", the components, the '/' and the NUL
+    if (out_size < 4 || length + slash > out_size - 4)
     {
         return -EINVARG;
     }
@@ -154,7 +169,11 @@ int path_resolve(const char *cwd, const char *in, char *out, size_t out_size)
     out[1] = ':';
     out[2] = '/';
     path_join_kept(&body, out + 3, length);
-    out[3 + length] = 0;
+    if (slash)
+    {
+        out[3 + length] = '/';
+    }
+    out[3 + length + slash] = 0;
     return 0;
 }
 
@@ -186,4 +205,19 @@ int path_is_normal(const char *path)
         }
         start = i + 1;
     }
+}
+
+int path_cut_slash(char *path)
+{
+    if (!path || !path_has_drive(path))
+    {
+        return 0;
+    }
+    size_t length = path_length(path);
+    if (length <= 3 || path[length - 1] != '/' || path[length - 2] == '/')
+    {
+        return 0;
+    }
+    path[length - 1] = 0;
+    return 1;
 }

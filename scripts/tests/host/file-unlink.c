@@ -150,6 +150,7 @@ static void mount(void)
     CHECK(fimg_mount() == 0);
     memset(&process, 0, sizeof(process));
     current.process = &process;
+    strcpy(process.cwd, "0:/");
 }
 
 // Crash cuts of the ledger since the reset: every position, every subset of the pending writes.
@@ -207,8 +208,8 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/ROOT.TXT") == -EINVARG && copies == 1);
     fail_copy = 0;
-    const char *syntax[] = { "0:/", "0://ROOT.TXT", "0:/d/.", "0:/d/..", "0:/nodir/.", "0:/nodir//x", "1:/ROOT.TXT",
-                             "0:/ROOT.TXT/", "0:/a\x01", "ROOT.TXT", "" };
+    const char *syntax[] = {"0:/", "0://ROOT.TXT", "0:/d/..", "0:/nodir//x", "1:/ROOT.TXT", "0:/ROOT.TXT//", "0:/a\x01", "",
+                            "/", "..", "d//"};
     for (unsigned i = 0; i < sizeof(syntax) / sizeof(syntax[0]); i++) CHECK(call(syntax[i]) == -EINVARG);
     CHECK(fimg_counts.reads == 0 && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
     char path[300];
@@ -224,7 +225,11 @@ int main(int argc, char **argv)
     fimg_reset_counts();
     CHECK(call("0:/d") == -EINVARG && call("0:/RODIR") == -EINVARG);
     CHECK(call("0:/RORTHOX") == -ENOENT && call("0:/rorthox") == -ENOENT && call("0:/d/RORTHOX") == -ENOENT);
-    CHECK(call("0:/missing.txt") == -ENOENT && call("0:/nodir/x.txt") == -ENOENT && call("0:/ROOT.TXT/x") == -EIO);
+    // A directory named by a dot, a trailing slash or a relative name is still a directory; a file with a slash is not one.
+    CHECK(call("0:/d/.") == -EINVARG && call("0:/d/") == -EINVARG && call("d") == -EINVARG && call("./d/") == -EINVARG);
+    CHECK(call("0:/nodir/.") == -ENOENT && call("nodir/") == -ENOENT && call("nodir/x.txt") == -ENOENT);
+    CHECK(call("0:/ROOT.TXT/") == -ENOTDIR && call("ROOT.TXT/") == -ENOTDIR);
+    CHECK(call("0:/missing.txt") == -ENOENT && call("0:/nodir/x.txt") == -ENOENT && call("0:/ROOT.TXT/x") == -ENOTDIR);
     CHECK(call("0:/RO.TXT") == -ERDONLY && call("0:/ro.txt") == -ERDONLY && call("0:/rodir/IN.TXT") == -ERDONLY);
     int fd = process_open_file(&process, "0:/BUSY.TXT", RORTHOX_FILE_READ);
     CHECK(fd == 1 && call("0:/BUSY.TXT") == -EISTKN && call("0:/busy.txt") == -EISTKN);
@@ -388,7 +393,7 @@ int main(int argc, char **argv)
     CHECK(call("0:/ROOT.TXT") == 0 && process_open_file(&process, "0:/ROOT.TXT", RORTHOX_FILE_READ) < 0);
     CHECK(call("0:/SECOND~1.TXT") == 0);
     CHECK(process_open_file_policy(&process, "0:/Second long name.txt", RORTHOX_FILE_READ, FILE_OPEN_EXTENDED) == -ENOENT);
-    CHECK(call("0:/d/NESTED.TXT") == 0 && call("0:/BUSY.TXT") == 0);
+    CHECK(call("d/NESTED.TXT") == 0 && call("/BUSY.TXT") == 0);
 
     // The name is free again.
     fd = process_open_file_policy(&process, LONG_PATH, RORTHOX_FILE_WRITE, FILE_OPEN_EXTENDED);

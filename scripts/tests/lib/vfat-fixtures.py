@@ -432,7 +432,7 @@ def main(argv):
     b.case('ext', 'legacy.img', '0:/rorthox', '-ENOENT')
     b.case('ext', 'legacy.img', '0:/Long directory name', '-EINVARG')         # a directory
     b.case('ext', 'legacy.img', '0:/Long directory name/missing', '-ENOENT')
-    b.case('ext', 'legacy.img', '0:/' + N13 + '/x', '-EIO')                   # a file as parent
+    b.case('ext', 'legacy.img', '0:/' + N13 + '/x', '-ENOTDIR')               # a file as parent
     b.case('oom', 'legacy.img', '0:/Long directory name/Nested Dir/deep.txt', '=' + lfiles['Long directory name/Nested Dir/deep.txt'])
     b.case('readfail', 'legacy.img', '0:/' + N255, '=' + lfiles[N255])
 

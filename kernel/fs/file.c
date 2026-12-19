@@ -533,6 +533,12 @@ int file_directory_exists(const char *path)
     return res;
 }
 
+int file_directory_slash(const char *path, int missing_ok)
+{
+    int res = file_directory_exists(path);
+    return res == -ENOENT && missing_ok ? 0 : res;
+}
+
 int file_read(int fd, void *buffer, uint32_t count)
 {
     int res;

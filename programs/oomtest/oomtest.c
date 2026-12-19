@@ -31,9 +31,10 @@
  * return an error instead of crashing, and must give back everything the failed load allocated:
  * the test counts the free blocks again right after the syscall. Only the command node (the
  * caller's) is expected to stay taken. The "open..." cases (5 to 11 free blocks) make one
- * allocation of the file open fail, so the syscall returns -EIO. The task, page directory and
- * first page table can't be picked this way any more (they fit in the hole); the host check in
- * scripts/tests/load-unwind.sh covers them.
+ * allocation of the file open fail, so the syscall returns -ENOMEM (-EIO when the FAT item or the
+ * directory-entry copy fails: the same NULL also stands for a failed directory read). The task,
+ * page directory and first page table can't be picked this way any more (they fit in the hole);
+ * the host check in scripts/tests/load-unwind.sh covers them.
  *
  * The "arg..." cases (scripts/tests/argument-oom.sh) run "blank.elf arg-one arg-two" from a command
  * list built before the heap gets full, so the syscall makes no user allocation. They leave
@@ -160,26 +161,26 @@ int main(int argc, char **argv)
 {
     // The order the test script runs them in: the later page table first.
     const struct oom_case cases[] = {
-        { "table",     100,  0, 0, -EIO,     1, 0, 0 },
-        { "second",     12,  1, 1, -EIO,     1, 0, 0 },  // the second page table
-        { "wrapper",  1035,  1, 1, -EIO,     1, 0, 0 },
-        { "elfobject",   4,  0, 0, -ENOMEM,  1, 0, 0 },
-        { "elfdata",    11,  1, 0, -ENOMEM,  1, 0, 0 },
-        { "process",     3,  0, 0, -ENOMEM,  1, 0, 0 },
+        {"table", 100, 0, 0, -EIO, 1, 0, 0},
+        {"second", 12, 1, 1, -EIO, 1, 0, 0}, // the second page table
+        {"wrapper", 1035, 1, 1, -EIO, 1, 0, 0},
+        {"elfobject", 4, 0, 0, -ENOMEM, 1, 0, 0},
+        {"elfdata", 11, 1, 0, -ENOMEM, 1, 0, 0},
+        {"process", 3, 0, 0, -ENOMEM, 1, 0, 0},
         // Opening blank.elf (scripts/tests/open-oom.sh): the first allocation to fail is
-        { "openroot",    5,  0, 0, -EIO,     1, 0, 0 },  // the parsed path's root
-        { "openpart",    6,  0, 0, -EIO,     1, 0, 0 },  // the first name
-        { "opennode",    7,  0, 0, -EIO,     1, 0, 0 },  // the first path part
-        { "openfat",     8,  0, 0, -EIO,     1, 0, 0 },  // the FAT descriptor
-        { "openitem",    9,  0, 0, -EIO,     1, 0, 0 },  // the FAT item
-        { "openclone",  10,  0, 0, -EIO,     1, 0, 0 },  // the copy of the directory entry
-        { "openvfs",    11,  0, 0, -EIO,     1, 0, 0 },  // the file descriptor
+        {"openroot", 5, 0, 0, -ENOMEM, 1, 0, 0}, // the parsed path's root
+        {"openpart", 6, 0, 0, -ENOMEM, 1, 0, 0}, // the first name
+        {"opennode", 7, 0, 0, -ENOMEM, 1, 0, 0}, // the first path part
+        {"openfat", 8, 0, 0, -ENOMEM, 1, 0, 0},  // the FAT descriptor
+        {"openitem", 9, 0, 0, -EIO, 1, 0, 0},    // the FAT item
+        {"openclone", 10, 0, 0, -EIO, 1, 0, 0},  // the copy of the directory entry
+        {"openvfs", 11, 0, 0, -ENOMEM, 1, 0, 0}, // the file descriptor
         // "blank.elf arg-one arg-two" (scripts/tests/argument-oom.sh): the whole process fits
         // (1035 + E + D blocks), then the first allocation to fail is
-        { "argv",     1035,  1, 1, -ENOMEM,  0, 0, 1 },  // argv
-        { "arg1",     1036,  1, 1, -ENOMEM,  0, 0, 1 },  // the copy of "blank.elf"
-        { "arg2",     1037,  1, 1, -ENOMEM,  0, 0, 1 },  // the copy of "arg-one"
-        { "arg3",     1038,  1, 1, -ENOMEM,  0, 0, 1 },  // the copy of "arg-two"
+        {"argv", 1035, 1, 1, -ENOMEM, 0, 0, 1}, // argv
+        {"arg1", 1036, 1, 1, -ENOMEM, 0, 0, 1}, // the copy of "blank.elf"
+        {"arg2", 1037, 1, 1, -ENOMEM, 0, 0, 1}, // the copy of "arg-one"
+        {"arg3", 1038, 1, 1, -ENOMEM, 0, 0, 1}, // the copy of "arg-two"
     };
     const struct oom_case *c = 0;
     void *plugs[MAX_PLUGS];

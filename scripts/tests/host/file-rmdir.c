@@ -160,6 +160,7 @@ static void mount(void)
     CHECK(fimg_mount() == 0);
     memset(&process, 0, sizeof(process));
     current.process = &process;
+    strcpy(process.cwd, "0:/");
 }
 
 // Crash cuts of the ledger since the reset: every position, every subset of the pending writes.
@@ -318,8 +319,8 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/EMPTY") == -EINVARG && copies == 1);
     fail_copy = 0;
-    const char *syntax[] = { "0:/", "0://EMPTY", "0:/EMPTY/.", "0:/EMPTY/..", "0:/d/.", "0:/d/..", "0:/nodir/.",
-                             "0:/nodir//x", "1:/EMPTY", "0:/EMPTY/", "0:/a\x01", "EMPTY", "", "0:/bad?", "0:/." };
+    const char *syntax[] = {"0:/", "0://EMPTY", "0:/EMPTY/..", "0:/d/..", "0:/nodir//x", "1:/EMPTY", "0:/EMPTY//", "0:/a\x01",
+                            "", "0:/bad?", "0:/.", "..", ".", "/"};
     for (unsigned i = 0; i < sizeof(syntax) / sizeof(syntax[0]); i++) CHECK(call(syntax[i]) == -EINVARG);
     CHECK(fimg_counts.reads == 0 && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
     char path[300];
@@ -333,9 +334,13 @@ int main(int argc, char **argv)
 
     // Refusals: nothing written, nothing left allocated.
     fimg_reset_counts();
-    CHECK(call("0:/KEEP.TXT") == -EINVARG && call("0:/d/NESTED.TXT") == -EINVARG && call("0:/fstest.elf") == -EINVARG);
+    CHECK(call("0:/KEEP.TXT") == -ENOTDIR && call("0:/d/NESTED.TXT") == -ENOTDIR && call("0:/fstest.elf") == -ENOTDIR);
     CHECK(call("0:/RORTHOX") == -ENOENT && call("0:/rorthox") == -ENOENT && call("0:/d/RORTHOX") == -ENOENT);
-    CHECK(call("0:/missing") == -ENOENT && call("0:/nodir/x") == -ENOENT && call("0:/KEEP.TXT/x") == -EIO);
+    CHECK(call("0:/missing") == -ENOENT && call("0:/nodir/x") == -ENOENT && call("0:/KEEP.TXT/x") == -ENOTDIR);
+    // Dots, a trailing slash and relative names resolve first; a file with a slash is not a directory.
+    CHECK(call("0:/d/.") == -EISTKN && call("0:/d/") == -EISTKN && call("d") == -EISTKN && call("./d/") == -EISTKN);
+    CHECK(call("0:/nodir/.") == -ENOENT && call("nodir/") == -ENOENT && call("nodir/x") == -ENOENT);
+    CHECK(call("0:/KEEP.TXT/") == -ENOTDIR && call("KEEP.TXT/") == -ENOTDIR && call("0:/d/NESTED.TXT/") == -ENOTDIR);
     CHECK(call("0:/live") == -EISTKN && call("0:/LIVE") == -EISTKN && call("0:/hidden") == -EISTKN);
     CHECK(call("0:/sub") == -EISTKN && call("0:/d") == -EISTKN);
     CHECK(call("0:/orphan") == -EIO);
@@ -488,8 +493,8 @@ int main(int argc, char **argv)
     cuts(&nt, "long name in d", 1);
 
     fimg_ledger_reset();
-    CHECK(call("0:/d/INNER") == 0 && call("0:/EMPTY") == 0 && call("0:/deleted") == 0);
-    CHECK(call("0:/sub") == -EISTKN && call("0:/sub/child") == 0 && call("0:/sub") == 0);
+    CHECK(call("d/INNER") == 0 && call("EMPTY/") == 0 && call("0:/deleted") == 0);
+    CHECK(call("0:/sub") == -EISTKN && call("/sub/child") == 0 && call("sub/.") == 0);
     view = fimg_view_live();
     CHECK(invariant(&et, &final) && final && invariant(&it, &final) && final);
     CHECK(byte_at(st.pos) == 0xE5 && !fat(0, st.first) && !fat(1, st.first) && !fat(0, ct.first) && !fat(1, ct.first));

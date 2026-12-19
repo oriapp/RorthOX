@@ -7,8 +7,9 @@
  *   host-path-resolve <records> <seed> <count>
  *
  *  1. table:  fixed cases with their expected results: absolute, "/x", relative, ".", "..", ".."
- *             above the root, "a//b", a trailing '/', other drives, "" and bad arguments, results
- *             that fit 108 and 260 bytes exactly and one byte over, a long input with a short result.
+ *             above the root, a last "." or ".." that keeps a '/', "a//b", a trailing '/', other
+ *             drives, "" and bad arguments, results that fit 108 and 260 bytes exactly and one byte
+ *             over, a long input with a short result.
  *  2. normal: path_is_normal on fixed paths.
  *  3. random: <count> random (cwd, input, size) calls from <seed>. For each: an error leaves an
  *             empty string; a result starts with "<digit>:/", has no "." or ".." component, resolves
@@ -119,12 +120,15 @@ static void table(void)
         {"0:/a", "/x", 260, 0, "0:/x"},
         {"0:/a", "b", 260, 0, "0:/a/b"},
         {"0:/", "b", 260, 0, "0:/b"},
-        {"0:/a/b", ".", 260, 0, "0:/a/b"},
-        {"0:/a/b", "..", 260, 0, "0:/a"},
+        {"0:/a/b", ".", 260, 0, "0:/a/b/"},
+        {"0:/a/b", "..", 260, 0, "0:/a/"},
         {"0:/a", "../..", 260, 0, "0:/"},
         {"0:/", "..", 260, 0, "0:/"},
+        {"0:/", ".", 260, 0, "0:/"},
         {"0:/", "../../x", 260, 0, "0:/x"},
-        {"0:/a", "./b/./c/..", 260, 0, "0:/a/b"},
+        {"0:/a", "./b/./c/..", 260, 0, "0:/a/b/"},
+        {"0:/a", "b/./c", 260, 0, "0:/a/b/c"},
+        {"0:/", "0:/F.TXT/.", 260, 0, "0:/F.TXT/"},
         {"0:/a/b", "../c/../../d", 260, 0, "0:/d"},
         {"0:/a", "b//c", 260, 0, "0:/a/b//c"},
         {"0:/a", "b/", 260, 0, "0:/a/b/"},
@@ -132,7 +136,7 @@ static void table(void)
         {"0:/a", "/", 260, 0, "0:/"},
         {"0:/", "0:/a//../b", 260, 0, "0:/a/b"},
         {"0:/", "0:/b?d/../x", 260, 0, "0:/x"},
-        {"0:/", "0:/a//..", 260, 0, "0:/a"},
+        {"0:/", "0:/a//..", 260, 0, "0:/a/"},
         {"0:/a", "3:/q/..", 260, 0, "3:/"},
         {"0:/a", "...", 260, 0, "0:/a/..."},
         {"0:/A", "Sub.Dir", 260, 0, "0:/A/Sub.Dir"},
@@ -149,6 +153,8 @@ static void table(void)
         {"0:/", "/", 4, 0, "0:/"},
         {"0:/a", "b", 6, -EINVARG, ""},
         {"0:/a", "b", 7, 0, "0:/a/b"},
+        {"0:/a", ".", 5, -EINVARG, ""},
+        {"0:/a", ".", 6, 0, "0:/a/"},
     };
     for (size_t n = 0; n < sizeof(cases) / sizeof(cases[0]); n++)
     {

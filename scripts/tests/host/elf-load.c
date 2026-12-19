@@ -7,8 +7,8 @@
  * scripts/tests/host/process-host.c (one file served from memory, any call can fail); the heap is
  * scripts/tests/host/kalloc.c.
  * Every failing elf_load() must return an error, leave *file_out alone, close the file and leave
- * nothing allocated. A failed open is -ENOENT when the file is missing and -EIO for any other
- * error (-EINVARG, -ENOMEM). A file that is not an ELF file must be gone from the heap before
+ * nothing allocated. A failed open gives back its own error (-ENOENT, -ENOTDIR, -EINVARG,
+ * -ENOMEM, -EIO), which process_load_data() passes on. A file that is not an ELF file must be gone from the heap before
  * process_load_data() falls back to loading it as a flat binary (afterwards the flat binary's one
  * allocation is all that is live); a file with the ELF magic that is not a supported ELF file
  * (here a 64-bit one) is -EINVARG and is never tried as a flat binary (the file is opened once). With
@@ -157,6 +157,8 @@ enum
     OBJECT_ALLOC,
     OPEN,
     OPEN_NOMEM,
+    OPEN_NOTDIR,
+    OPEN_DISK,
     OPEN_MISSING,
     STAT,
     BUFFER_ALLOC,
@@ -175,6 +177,7 @@ enum
 };
 
 static const char *case_name[] = {"ELF object allocation fails", "fopen fails with -EINVARG", "fopen fails with -ENOMEM",
+                                  "fopen fails with -ENOTDIR", "fopen fails with -EIO",
                                   "fopen finds no such file", "fstat fails",
                                   "file buffer allocation fails", "fread fails",
                                   "fread reads 0 items and nothing", "fread reads 0 items, all but the last byte",
@@ -203,10 +206,18 @@ static int run_case(int which)
     case OPEN:
         host_fail_open_at = 1;
         host_open_error = -EINVARG;
-        return clean_failure(what, elf_load("0:/blank.elf", &out), -EIO, out);
+        return clean_failure(what, elf_load("0:/blank.elf", &out), -EINVARG, out);
     case OPEN_NOMEM:
         host_fail_open_at = 1;
         host_open_error = -ENOMEM;
+        return clean_failure(what, elf_load("0:/blank.elf", &out), -ENOMEM, out);
+    case OPEN_NOTDIR:
+        host_fail_open_at = 1;
+        host_open_error = -ENOTDIR;
+        return clean_failure(what, elf_load("0:/blank.elf", &out), -ENOTDIR, out);
+    case OPEN_DISK:
+        host_fail_open_at = 1;
+        host_open_error = -EIO;
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EIO, out);
     case OPEN_MISSING:
         host_fail_open_at = 1;
@@ -286,7 +297,7 @@ static int run_case(int which)
         host_fail_open_at = 1;
         host_open_error = -EINVARG;
         int res = process_load_data("0:/blank.elf", &process, 0);
-        return refused_for_good(what, res, -EIO);
+        return refused_for_good(what, res, -EINVARG);
     }
     case NO_FALLBACK_CLASS:
     {

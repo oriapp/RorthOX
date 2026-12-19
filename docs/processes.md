@@ -95,9 +95,10 @@ shell's `cd` and `pwd` use them.
 `chdir` takes an absolute path (`0:/a`), a path from the root of the drive (`/a`) or one relative to the current
 directory (`a`, `../b`). `kernel/fs/path.c` resolves it first: from left to right a `.` part goes and `..` removes
 the part before it (`..` at the root stays there). Nothing else changes, so the long-name rules then refuse an
-empty part (`a//b`) or a trailing `/` (`a/`) with `-EINVARG`. The result must be an existing directory: a missing
-name gives `-ENOENT` and a file `-ENOTDIR`; a file in the middle of the path (`a.txt/b`) gives `-EIO`. The other file calls (13, 20-25) and the program lookup don't use the
-current directory yet.
+empty part (`a//b`) with `-EINVARG`; one trailing `/` (`a/`) is allowed. The result must be an existing directory: a missing
+name gives `-ENOENT`, and a file, or a file in the middle of the path (`a.txt/b`), `-ENOTDIR`. The file calls (13, 20-25)
+and `spawn` resolve their paths the same way ([Files](filesystem.md#files)); the program lookup of 6 and 7 doesn't use
+the current directory.
 
 ## Environment
 

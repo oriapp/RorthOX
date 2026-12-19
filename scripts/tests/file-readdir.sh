@@ -76,7 +76,7 @@ echo "file-readdir: host check"
 # locals on the real stack (no AddressSanitizer fake stack).
 HOST_ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 host_check check $HOST_UBSAN -- \
     scripts/tests/host/file-readdir.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
-    kernel/isr80h/fs.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- "$FIX"
+    kernel/isr80h/fs.c kernel/fs/path.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -- "$FIX"
 check "host check: every part passed" "$HOST_LOG" "file-readdir host check: 0 of"
 host_cases "host check" "checks" listing cursor paths pointers failures reads
 same "host: root listing equals mdir's"        "$FIX/root.txt" "$FIX/host-root.txt"

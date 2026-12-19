@@ -125,6 +125,17 @@ int process_open_file_policy(struct process *process, const char *path, int mode
     return -1;
 }
 
+// Stand-in for kernel/task/process.c: the path relative to a current directory of 0:/.
+int path_resolve(const char *cwd, const char *in, char *out, size_t out_size);
+int task_copy_path_from_user(struct task *task, struct user_ptr from, char *out, uint32_t size);
+int process_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
+{
+    char path[RORTHOX_FS_PATH_MAX];
+    out[0] = 0;
+    int res = task_copy_path_from_user(task, user, path, size);
+    return res < 0 ? res : path_resolve("0:/", path, out, size);
+}
+
 int task_copy_path_from_user(struct task *task, struct user_ptr from, char *out, uint32_t size)
 {
     uint32_t address = from.addr;
@@ -412,12 +423,28 @@ static void paths_part(void)
 {
     int f0 = failed, c0 = checks, res;
     mount("readdir.img");
-    struct { const char *path; int status; int walked; } cases[] = {
-        {"0:/fstest.elf", -EINVARG, 1}, {"0:/ldir/short.txt", -EINVARG, 1},
-        {"0:/missing", -ENOENT, 1}, {"0:/ldir/missing", -ENOENT, 1}, {"0:/missing/ldir", -ENOENT, 1},
-        {"0:/RORTHOX", -ENOENT, 1},                     // the volume label is not a directory
-        {"0:/ldir/", -EINVARG, 0}, {"0:/../", -EINVARG, 0}, {"0:/ldir/.", -EINVARG, 0},
-        {"ldir", -EINVARG, 0}, {"1:/", -EINVARG, 0}, {"", -EINVARG, 0}, {"0:/a*b", -EINVARG, 0},
+    struct
+    {
+        const char *path;
+        int status;
+        int walked;
+    } cases[] = {
+        {"0:/fstest.elf", -ENOTDIR, 1},
+        {"0:/ldir/short.txt", -ENOTDIR, 1},
+        {"0:/missing", -ENOENT, 1},
+        {"0:/ldir/missing", -ENOENT, 1},
+        {"0:/missing/ldir", -ENOENT, 1},
+        {"0:/RORTHOX", -ENOENT, 1}, // the volume label is not a directory
+        {"0:/ldir/short.txt/", -ENOTDIR, 1},
+        {"0:/fstest.elf/x", -ENOTDIR, 1},
+        {"fstest.elf/", -ENOTDIR, 1},
+        {"ldir/missing/", -ENOENT, 1},
+        {"missing/", -ENOENT, 1},
+        {"1:/", -EINVARG, 0},
+        {"", -EINVARG, 0},
+        {"0:/a*b", -EINVARG, 0},
+        {"0://", -EINVARG, 0},
+        {"ldir//", -EINVARG, 0},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
@@ -426,6 +453,18 @@ static void paths_part(void)
         if (cases[i].walked) { REFUSED_AFTER_WALK(res, cases[i].status, cases[i].path); }
         else { REFUSED(res, cases[i].status, cases[i].path); }
         CHECK(!copies, "%s: copied out", cases[i].path);
+    }
+    // Dots, one trailing slash and relative names resolve first: the same first entry and cursor as the absolute path.
+    const char *same[][2] = {{"0:/ldir/", "0:/ldir"}, {"0:/ldir/.", "0:/ldir"}, {"ldir", "0:/ldir"}, {"./ldir/", "0:/ldir"}, {"/ldir", "0:/ldir"}, {"ldir/../ldir", "0:/ldir"}, {"0:/../", "0:/"}, {"/", "0:/"}, {".", "0:/"}, {"ldir/..", "0:/"}};
+    for (unsigned i = 0; i < sizeof(same) / sizeof(same[0]); i++)
+    {
+        user_reset();
+        res = call(put(PATHS, same[i][1]), 0, OUT);
+        struct rorthox_dirent want = *entry(OUT);
+        user_reset();
+        int got = call(put(PATHS, same[i][0]), 0, OUT);
+        CHECK(res > 0 && got == res && memcmp(&want, entry(OUT), sizeof(want)) == 0 && whole(entry(OUT)), "%s lists like %s: %d (want %d)",
+              same[i][0], same[i][1], got, res);
     }
     part("paths", f0, c0);
 }

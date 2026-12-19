@@ -1,6 +1,7 @@
 #include "syscall.h"
 #include "kernel.h"
 #include "fs/file.h"
+#include "fs/path.h"
 #include "task/task.h"
 #include "task/process.h"
 #include "memory/heap/kheap.h"
@@ -28,12 +29,26 @@ SYSCALL_DEFINE2(file_open, struct user_ptr, path_address, int, mode)
 
     char path[RORTHOX_MAX_PATH];
     _Static_assert(sizeof(path) == SYSCALL_STRMAX_file_open_path, "file_open: buffer differs from syscalls.tbl");
-    int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
+    int res = process_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {
         return res;
     }
-    return process_open_file(task->process, path, mode);
+    // A trailing '/' asks for a directory: never creates a file, and a file gives -ENOTDIR. Long
+    // names are refused first, as without it.
+    int slash = path_cut_slash(path);
+    if (slash && file_validate_path(path) < 0)
+    {
+        return -EINVARG;
+    }
+    fs_lock();
+    res = slash ? file_directory_slash(path, 0) : 0;
+    if (res == 0)
+    {
+        res = process_open_file(task->process, path, mode);
+    }
+    fs_unlock();
+    return res;
 }
 
 // The checked user span stays valid through the transfer even when the call blocks on the disk:

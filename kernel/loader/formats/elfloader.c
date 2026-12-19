@@ -266,7 +266,9 @@ int elf_load(const char *filename, struct elf_file **file_out)
     res = fopen_status(filename, "r");
     if (res <= 0)
     {
-        if (res != -ENOENT)
+        // The open's own error: -ENOENT, -ENOTDIR, -EINVARG, -ENOMEM or a disk error. Never -EINFORMAT,
+        // which only the checks below return: process_load_data loads a raw binary on that code.
+        if (res == 0)
         {
             res = -EIO;
         }

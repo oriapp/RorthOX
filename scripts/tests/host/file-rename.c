@@ -134,6 +134,7 @@ int main(int argc, char **argv)
     CHECK(fimg_mount() == 0);
     memset(&process, 0, sizeof(process));
     current.process = &process;
+    strcpy(process.cwd, "0:/");
     int heap = kalloc_live();
     if (fimg_sectors() * 512L > (long)sizeof(snap)) { printf("image too large\n"); return 2; }
     remember();
@@ -163,7 +164,7 @@ int main(int argc, char **argv)
 
     // The path syntax of either path, before any disk access.
     fimg_reset_counts();
-    const char *syntax[] = { "0:/", "0://x", "0:/d/.", "0:/d/..", "0:/nodir/.", "0:/x/", "1:/x", "0:/a\x01", "x.txt", "" };
+    const char *syntax[] = {"0:/", "0://x", "0:/d/..", "1:/x", "0:/x//", "0:/a\x01", "", "..", "0:/d/../.."};
     for (unsigned i = 0; i < sizeof(syntax) / sizeof(syntax[0]); i++)
     {
         CHECK(call(syntax[i], "0:/x.txt") == -EINVARG);
@@ -187,7 +188,13 @@ int main(int argc, char **argv)
     fimg_reset_counts();
     CHECK(call("0:/missing.txt", "0:/x.txt") == -ENOENT && call("0:/nodir/x.txt", "0:/x.txt") == -ENOENT);
     CHECK(call("0:/KEEP.TXT", "0:/nodir/x.txt") == -ENOENT && call("0:/ROOT.TXT/x", "0:/x.txt") == -ENOENT);
-    CHECK(call("0:/KEEP.TXT", "0:/RO.TXT/x") == -EIO);
+    CHECK(call("0:/KEEP.TXT", "0:/RO.TXT/x") == -ENOTDIR);
+    // Dots, a trailing slash and relative names resolve first. A slash on either name needs the old name to be a directory.
+    CHECK(call("0:/nodir/.", "0:/x.txt") == -ENOENT && call("nodir/x", "x.txt") == -ENOENT && call("0:/nodir/", "0:/x/") == -ENOENT);
+    CHECK(call("0:/KEEP.TXT/", "0:/x.txt") == -ENOTDIR && call("KEEP.TXT/", "x") == -ENOTDIR);
+    CHECK(call("0:/KEEP.TXT", "0:/x/") == -ENOTDIR && call("KEEP.TXT", "x/") == -ENOTDIR && call("0:/KEEP.TXT/", "0:/x/") == -ENOTDIR);
+    CHECK(call("0:/KEEP.TXT", "0:/KEEP.TXT/y") == -ENOTDIR);
+    CHECK(call("0:/d/.", "0:/KEEP.TXT") == -EISTKN);
     // The volume label is no source and no destination (-EISTKN: its alias is taken).
     CHECK(call("0:/RORTHOX", "0:/x.txt") == -ENOENT && call("0:/rorthox", "0:/x.txt") == -ENOENT);
     CHECK(call("0:/KEEP.TXT", "0:/RORTHOX") == -EISTKN && call("0:/KEEP.TXT", "0:/rorthox") == -EISTKN);
@@ -262,13 +269,13 @@ int main(int argc, char **argv)
     CHECK(call("0:/K2.TXT", "0:/KEEP.TXT") == 0);
     view = fimg_view_live();
     CHECK(live(0, "KEEP    TXT") && !live(0, "K2      TXT"));
-    CHECK(call("0:/A file with a long name.txt", "0:/d/inner/SHORTER.TXT") == 0);
+    CHECK(call("0:/A file with a long name.txt", "d/inner/SHORTER.TXT") == 0);
     view = fimg_view_live();
     CHECK(!live(0, "AFILEW~1TXT") && live(inner, "SHORTER TXT"));
     CHECK(call("0:/SHORT.TXT", "0:/d/A short file with a long name.txt") == 0);
     view = fimg_view_live();
     CHECK(!live(0, "SHORT   TXT") && find(d, "ASHORT~1TXT", &r) && r.lfns == 3);
-    CHECK(call("0:/open", "0:/d/moved") == 0);
+    CHECK(call("open/", "d/moved/") == 0);
     view = fimg_view_live();
     CHECK(!live(0, "OPEN       ") && live(d, "MOVED      "));
     CHECK(call("0:/KEEP.TXT", "0:/short.txt") == 0 && call("0:/SHORT.TXT", "0:/keep.txt") == 0);   // a name freed by a move is free

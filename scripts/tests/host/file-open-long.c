@@ -92,6 +92,7 @@ int main(int argc, char **argv)
     fimg_open(argv[1]);
     CHECK(fimg_mount() == 0);
     current.process = &process;
+    strcpy(process.cwd, "0:/");
     original_fs = disk_get(0)->filesystem;
     original = original_fs->open_policy;
     // The filesystem's table is const: the hook goes into a copy the disk points at.

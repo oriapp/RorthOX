@@ -978,7 +978,8 @@ struct fat_item *fat16_get_directory_entry(struct disk *disk, struct path_part *
         if (current_item->type != FAT_ITEM_TYPE_DIRECTORY)
         {
             fat16_fat_item_free(current_item);
-            current_item = ERR_PTR(-EIO);
+            // A file where the path needs a directory.
+            current_item = ERR_PTR(-ENOTDIR);
             break;
         }
 
@@ -1121,7 +1122,7 @@ static int fat16_lookup_extended_core(struct disk *disk, struct path_part *path,
         {
             if (!(target->entry.attribute & FAT_FILE_SUBDIRECTORY))
             {
-                return -EIO;
+                return -ENOTDIR;
             }
             cluster = fat16_get_first_cluster(&target->entry);
             if (avoid && cluster == avoid)
@@ -1383,7 +1384,7 @@ static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t ind
         }
         if (!(record.entry.attribute & FAT_FILE_SUBDIRECTORY))
         {
-            return -EINVARG;
+            return -ENOTDIR;
         }
         cluster = fat16_get_first_cluster(&record.entry);
     }
@@ -2605,7 +2606,8 @@ static int fat16_record_removable(struct disk *disk, struct fat_record *record, 
 }
 
 // IF=0, kernel addresses only; nothing is written. Finds the file (or, for rmdir, the directory) to
-// remove and refuses the wrong type, a damaged long-name set, a read-only target or parent and a busy target.
+// remove and refuses the wrong type (a directory to unlink -EINVARG, a file to rmdir -ENOTDIR), a
+// damaged long-name set, a read-only target or parent and a busy target.
 static int fat16_removal_target(struct disk *disk, struct path_part *path, int directory,
                                 struct fat_record *record, int *parent)
 {
@@ -2617,7 +2619,7 @@ static int fat16_removal_target(struct disk *disk, struct path_part *path, int d
     }
     if (!(record->entry.attribute & FAT_FILE_SUBDIRECTORY) != !directory)
     {
-        return -EINVARG;
+        return directory ? -ENOTDIR : -EINVARG;
     }
     return fat16_record_removable(disk, record, *parent, &parent_record);
 }

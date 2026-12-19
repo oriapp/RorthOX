@@ -173,6 +173,7 @@ static void mount(void)
     CHECK(fimg_mount() == 0);
     memset(&process, 0, sizeof(process));
     current.process = &process;
+    strcpy(process.cwd, "0:/");
 }
 
 // Crash cuts of the ledger since the reset: every position, every subset of the pending writes
@@ -253,8 +254,8 @@ int main(int argc, char **argv)
     fail_copy = 1;
     CHECK(call("0:/NEW") == -EINVARG && copies == 1);
     fail_copy = 0;
-    const char *syntax[] = { "0:/", "0://NEW", "0:/d/.", "0:/d/..", "0:/nodir/.", "0:/nodir//x", "1:/NEW",
-                             "0:/NEW/", "0:/a\x01", "NEW", "", "0:/bad?", "0:/trailing.", "0:/ lead" };
+    const char *syntax[] = {"0:/", "0://NEW", "0:/d/..", "0:/nodir//x", "1:/NEW", "0:/NEW//", "0:/a\x01", "",
+                            "0:/bad?", "0:/trailing.", "0:/ lead", "0:/d/../..", "d//", "..", "."};
     for (unsigned i = 0; i < sizeof(syntax) / sizeof(syntax[0]); i++) CHECK(call(syntax[i]) == -EINVARG);
     CHECK(fimg_counts.reads == 0 && fimg_counts.writes == 0 && fimg_counts.flushes == 0);
     char path[300];
@@ -271,7 +272,11 @@ int main(int argc, char **argv)
     CHECK(call("0:/d") == -EISTKN && call("0:/D") == -EISTKN && call("0:/rodir") == -EISTKN);
     CHECK(call("0:/KEEP.TXT") == -EISTKN && call("0:/keep.txt") == -EISTKN && call("0:/full/F00.TXT") == -EISTKN);
     CHECK(call("0:/RORTHOX") == -EISTKN && call("0:/rorthox") == -EISTKN);
-    CHECK(call("0:/nodir/x") == -ENOENT && call("0:/nodir/y/z") == -ENOENT && call("0:/KEEP.TXT/x") == -EIO);
+    CHECK(call("0:/nodir/x") == -ENOENT && call("0:/nodir/y/z") == -ENOENT && call("0:/KEEP.TXT/x") == -ENOTDIR);
+    // Dots and one trailing slash resolve first: they name an existing directory, or a file as a parent.
+    CHECK(call("0:/d/.") == -EISTKN && call("0:/d/") == -EISTKN && call("d") == -EISTKN && call("./d/") == -EISTKN);
+    CHECK(call("0:/KEEP.TXT/") == -ENOTDIR && call("KEEP.TXT/") == -ENOTDIR && call("0:/KEEP.TXT/.") == -ENOTDIR);
+    CHECK(call("0:/nodir/./x") == -ENOENT && call("nodir/x") == -ENOENT && call("0:/d/../nodir/x") == -ENOENT);
     CHECK(call("0:/rodir/x") == -ERDONLY && call("0:/rodir/A long name") == -ERDONLY);
     CHECK(fimg_counts.writes == 0 && fimg_counts.flushes == 0 && kalloc_live() == live);
 

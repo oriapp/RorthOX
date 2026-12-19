@@ -5,7 +5,7 @@
  * second blank.elf), and the heap is scripts/tests/host/kalloc.c, which can make any one
  * allocation call fail. Each case runs in its own process, so a crash fails that case only.
  *
- *   parse    pathparser_parse() of "0:/aa/bb/cc" with each allocation failing in turn: NULL and
+ *   parse    pathparser_parse() of "0:/aa/bb/cc" with each allocation failing in turn: -ENOMEM and
  *            nothing left allocated (never a shorter path). Plus "0:/", "0:/aa//bb", the
  *            108-character limit, a bad drive and pathparser_free(NULL).
  *   resolve  fat16_resolve() with each allocation, then each disk read, failing in turn, and
@@ -29,6 +29,7 @@
 #include "string/string.h"
 #include "fs/file.h"
 #include "fs/pparser.h"
+#include "include/kernel/err.h"
 #include "disk/disk.h"
 
 int fstat(int fd, struct file_stat *stat);
@@ -216,7 +217,7 @@ static int parse_fail_case(int k)
         void *all[16];
         struct snapshot none = { 0 };
         int n = new_allocations(&none, all, 16);
-        if (!root || !is_parsed_path(all, n, parts, 3))
+        if (!root || IS_ERR(root) || !is_parsed_path(all, n, parts, 3))
         {
             say("parse 0:/aa/bb/cc: wrong result without a failure\n");
             return 1;
@@ -229,14 +230,19 @@ static int parse_fail_case(int k)
         }
         return heap_clean("parse") ? 2 : 1;
     }
-    if (root)
+    if (!IS_ERR(root) || PTR_ERR(root) != -ENOMEM)
     {
         int parts = 0;
-        for (struct path_part *p = root->first; p; p = p->next)
+        for (struct path_part *p = IS_ERR(root) ? NULL : root ? root->first
+                                                              : NULL;
+             p; p = p->next)
         {
             parts++;
         }
-        say("parse 0:/aa/bb/cc, allocation %d failing: returned a path with %d of 3 parts\n", k, parts);
+        say("parse 0:/aa/bb/cc, allocation %d failing: returned %s (%d), %d of 3 parts, want -ENOMEM\n", k,
+            !root ? "NULL" : IS_ERR(root) ? "an error"
+                                          : "a path",
+            IS_ERR(root) ? (int)PTR_ERR(root) : 0, parts);
         return 1;
     }
     if (kalloc_live() != 0)

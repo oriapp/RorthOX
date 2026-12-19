@@ -678,7 +678,8 @@ static int exec_op(const struct op *o)
         int expected;
         res = m_lookup(o->a, &node, &dir, &last);
         if (res < 0) expected = res;
-        else if (!nodes[node].isdir) expected = -EINVARG;
+        else if (!nodes[node].isdir)
+            expected = -ENOTDIR;
         else if (nodes[node].ro) expected = -ERDONLY;
         else if (m_children(node)) expected = -EISTKN;
         else expected = 0;

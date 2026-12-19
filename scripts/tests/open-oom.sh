@@ -12,7 +12,8 @@
 # 2. QEMU: the "open..." cases of programs/oomtest, run through heap-oom.sh: oomtest.elf leaves
 #    5 to 11 free heap blocks, so one allocation of opening blank.elf fails (the path root, the
 #    first name, the first path part, the FAT descriptor, the FAT item, the copy of the directory
-#    entry, the file descriptor). The syscall must return -EIO, keep only the expected blocks,
+#    entry, the file descriptor). The syscall must return -ENOMEM (-EIO for the FAT item and the
+#    directory-entry copy), keep only the expected blocks,
 #    and blank.elf must start from the shell afterwards.
 # bin/os.bin itself must not change.
 #

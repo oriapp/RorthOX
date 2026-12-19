@@ -117,6 +117,11 @@ int file_rename(const char *oldpath, const char *newpath);
 // 0 if the extended path (kernel address, the root allowed) names an existing directory; -ENOENT,
 // -ENOTDIR for a file, -EINVARG for a path the extended parser refuses.
 int file_directory_exists(const char *path);
+// The path syscalls' trailing '/', which the caller cut off <path> (path_cut_slash): it asks for a
+// directory. 0 when <path> names one, or names nothing and <missing_ok> (mkdir, a rename's new
+// name); else the error of file_directory_exists() (-ENOTDIR for a file, -ENOENT for nothing).
+// Callers that change the disk hold fs_lock across this and the operation, so the answer still holds.
+int file_directory_slash(const char *path, int missing_ok);
 
 void fs_insert_filesystem(const struct filesystem *filesystem);
 const struct filesystem *fs_resolve(struct disk *disk);

@@ -62,7 +62,7 @@ fsck_clean "fsck.fat: the fixture image is clean" "$FIX/$image" "$clusters" "$OU
 echo "file-rename: host check"
 host_check check -ffunction-sections -fdata-sections $HOST_UBSAN -- \
     scripts/tests/host/file-rename.c scripts/tests/host/fat-image.c "${HOST_BASE_FILES[@]}" \
-    kernel/isr80h/fs.c kernel/task/process.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -Wl,--gc-sections -- \
+    kernel/isr80h/fs.c kernel/task/process.c kernel/fs/path.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c -Wl,--gc-sections -- \
     "$FIX/before.img" "$OUT/host-export.img"
 grep -E "^rename host check: [1-9][0-9]* checks, 0 failed$" "$HOST_LOG" > "$OUT/host-summary.txt" 2> /dev/null || true
 check "host check: every check passed" "$OUT/host-summary.txt" "checks, 0 failed"

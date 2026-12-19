@@ -16,11 +16,12 @@ SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct
     struct task *task = task_current();
     char path[RORTHOX_FS_PATH_MAX];
     _Static_assert(sizeof(path) == SYSCALL_STRMAX_readdir_path, "readdir: buffer differs from syscalls.tbl");
-    int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
+    int res = process_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {
         return res;
     }
+    int slash = path_cut_slash(path);
     struct path_root *root = pathparser_parse_extended(path, 1);
     if (IS_ERR(root))
     {
@@ -30,6 +31,11 @@ SYSCALL_DEFINE3(readdir, struct user_ptr, path_address, uint32_t, cursor, struct
     // Validate the whole output before any directory traversal, even at EOF. The traversal may
     // block on the disk; only this process's own syscalls change its mappings meanwhile.
     res = task_validate_user_span(task, address, sizeof(out), 1);
+    // Listing only reads: a directory that turns into a file after this check gives -ENOTDIR below.
+    if (res == 0 && slash)
+    {
+        res = file_directory_slash(path, 0);
+    }
     if (res == 0)
     {
         res = file_readdir(root, cursor, &out);
@@ -58,48 +64,78 @@ SYSCALL_DEFINE2(open_long, struct user_ptr, path_address, int, mode)
     pledge_check_open(SYSCALL_OPEN_LONG, mode);
     char path[RORTHOX_FS_PATH_MAX];
     _Static_assert(sizeof(path) == SYSCALL_STRMAX_open_long_path, "open_long: buffer differs from syscalls.tbl");
-    int res = task_copy_path_from_user(task, path_address, path, sizeof(path));
+    int res = process_path_from_user(task, path_address, path, sizeof(path));
     if (res < 0)
     {
         return res;
     }
-    return process_open_file_policy(task->process, path, mode, FILE_OPEN_EXTENDED);
+    // A trailing '/' asks for a directory: never creates a file, and a file gives -ENOTDIR.
+    int slash = path_cut_slash(path);
+    fs_lock();
+    res = slash ? file_directory_slash(path, 0) : 0;
+    if (res == 0)
+    {
+        res = process_open_file_policy(task->process, path, mode, FILE_OPEN_EXTENDED);
+    }
+    fs_unlock();
+    return res;
+}
+
+enum isr80h_path_operation
+{
+    ISR80H_UNLINK,
+    ISR80H_MKDIR,
+    ISR80H_RMDIR
+};
+
+// unlink, mkdir and rmdir: the path relative to the current directory, and a trailing '/' that
+// asks for a directory (mkdir: one that may not exist yet).
+static int isr80h_path_operation(struct user_ptr path_address, enum isr80h_path_operation operation)
+{
+    char path[RORTHOX_FS_PATH_MAX];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_unlink_path && sizeof(path) == SYSCALL_STRMAX_mkdir_path &&
+                       sizeof(path) == SYSCALL_STRMAX_rmdir_path,
+                   "unlink, mkdir, rmdir: buffers differ from syscalls.tbl");
+    int res = process_path_from_user(task_current(), path_address, path, sizeof(path));
+    if (res < 0)
+    {
+        return res;
+    }
+    int slash = path_cut_slash(path);
+    fs_lock();
+    res = slash ? file_directory_slash(path, operation == ISR80H_MKDIR) : 0;
+    if (res == 0)
+    {
+        switch (operation)
+        {
+        case ISR80H_UNLINK:
+            res = file_unlink(path);
+            break;
+        case ISR80H_MKDIR:
+            res = file_mkdir(path);
+            break;
+        case ISR80H_RMDIR:
+            res = file_rmdir(path);
+            break;
+        }
+    }
+    fs_unlock();
+    return res;
 }
 
 SYSCALL_DEFINE1(unlink, struct user_ptr, path_address)
 {
-    char path[RORTHOX_FS_PATH_MAX];
-    _Static_assert(sizeof(path) == SYSCALL_STRMAX_unlink_path, "unlink: buffer differs from syscalls.tbl");
-    int res = task_copy_path_from_user(task_current(), path_address, path, sizeof(path));
-    if (res < 0)
-    {
-        return res;
-    }
-    return file_unlink(path);
+    return isr80h_path_operation(path_address, ISR80H_UNLINK);
 }
 
 SYSCALL_DEFINE1(mkdir, struct user_ptr, path_address)
 {
-    char path[RORTHOX_FS_PATH_MAX];
-    _Static_assert(sizeof(path) == SYSCALL_STRMAX_mkdir_path, "mkdir: buffer differs from syscalls.tbl");
-    int res = task_copy_path_from_user(task_current(), path_address, path, sizeof(path));
-    if (res < 0)
-    {
-        return res;
-    }
-    return file_mkdir(path);
+    return isr80h_path_operation(path_address, ISR80H_MKDIR);
 }
 
 SYSCALL_DEFINE1(rmdir, struct user_ptr, path_address)
 {
-    char path[RORTHOX_FS_PATH_MAX];
-    _Static_assert(sizeof(path) == SYSCALL_STRMAX_rmdir_path, "rmdir: buffer differs from syscalls.tbl");
-    int res = task_copy_path_from_user(task_current(), path_address, path, sizeof(path));
-    if (res < 0)
-    {
-        return res;
-    }
-    return file_rmdir(path);
+    return isr80h_path_operation(path_address, ISR80H_RMDIR);
 }
 
 SYSCALL_DEFINE2(rename, struct user_ptr, old_address, struct user_ptr, new_address)
@@ -110,16 +146,30 @@ SYSCALL_DEFINE2(rename, struct user_ptr, old_address, struct user_ptr, new_addre
     char newpath[RORTHOX_FS_PATH_MAX];
     _Static_assert(sizeof(oldpath) == SYSCALL_STRMAX_rename_oldpath && sizeof(newpath) == SYSCALL_STRMAX_rename_newpath,
                    "rename: buffers differ from syscalls.tbl");
-    int res = task_copy_path_from_user(task, old_address, oldpath, sizeof(oldpath));
+    int res = process_path_from_user(task, old_address, oldpath, sizeof(oldpath));
     if (res == 0)
     {
-        res = task_copy_path_from_user(task, new_address, newpath, sizeof(newpath));
+        res = process_path_from_user(task, new_address, newpath, sizeof(newpath));
     }
     if (res < 0)
     {
         return res;
     }
-    return file_rename(oldpath, newpath);
+    // A trailing '/' on either name asks for a directory to move; the new name may not exist yet.
+    int old_slash = path_cut_slash(oldpath);
+    int new_slash = path_cut_slash(newpath);
+    fs_lock();
+    res = old_slash || new_slash ? file_directory_slash(oldpath, 0) : 0;
+    if (res == 0 && new_slash)
+    {
+        res = file_directory_slash(newpath, 1);
+    }
+    if (res == 0)
+    {
+        res = file_rename(oldpath, newpath);
+    }
+    fs_unlock();
+    return res;
 }
 
 SYSCALL_DEFINE1(chdir, struct user_ptr, path_address)
@@ -132,7 +182,9 @@ SYSCALL_DEFINE1(chdir, struct user_ptr, path_address)
     {
         return res;
     }
-    // Empty components and a trailing '/' survive the resolver: refused here, before the store's assert.
+    // "sub/" names the directory sub (checked below like any other).
+    path_cut_slash(path);
+    // Empty components and a second trailing '/' survive the resolver: refused here, before the store's assert.
     if (!path_is_normal(path))
     {
         return -EINVARG;

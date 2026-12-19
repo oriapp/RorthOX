@@ -6,7 +6,8 @@
 Each record (scripts/tests/host/path-resolve.c) is "<cwd> <input> <size> <result> <out>", strings in
 hex and "-" for an empty one. The model shares no code with the kernel: it joins the strings, splits
 the part after the drive at every '/' and walks the parts left to right with a stack ("." goes, ".."
-pops, at the root it pops nothing). posixpath would collapse "//", which the rules keep.
+pops, at the root it pops nothing; a last "." or ".." keeps a trailing '/'). posixpath would
+collapse "//", which the rules keep.
 Prints "path-resolve model: <n> records, <differ> differ" and exits 1 if one differs.
 """
 import sys
@@ -42,6 +43,9 @@ def resolve(cwd, path, size):
             continue
         stack.append(part)
     out = joined[0:3] + b'/'.join(stack)
+    # A last part "." or ".." leaves a trailing '/', except at the root.
+    if joined[3:].split(b'/')[-1] in (b'.', b'..') and len(out) > 3:
+        out += b'/'
     if len(out) + 1 > size:
         return -EINVARG, b''
     return 0, out

@@ -417,7 +417,9 @@ static int errors_mode(void)
     CHECK(rorthox_open("0:/NODIR/X.TXT", RORTHOX_FILE_WRITE) == -ENOENT, "missing parent", 0);
     CHECK(rorthox_open("0:/TOOLONGNAME.TXT", RORTHOX_FILE_WRITE) == -EINVARG, "long name", 0);
     CHECK(rorthox_open("0:/A B", RORTHOX_FILE_WRITE) == -EINVARG, "name with a space", 0);
-    CHECK(rorthox_open("KEEP.TXT", RORTHOX_FILE_READ) == -EINVARG, "relative path", 0);
+    int rel = rorthox_open("KEEP.TXT", RORTHOX_FILE_READ);
+    CHECK(rel > 0, "relative path opens like the absolute one", rel);
+    rorthox_close(rel);
     CHECK(rorthox_open("0:/SUB", RORTHOX_FILE_READ) == -EINVARG && rorthox_open("0:/SUB", RORTHOX_FILE_WRITE) == -EINVARG, "directory", 0);
     CHECK(rorthox_open("0:/RO.TXT", RORTHOX_FILE_WRITE) == -ERDONLY && rorthox_open("0:/RO.TXT", RORTHOX_FILE_APPEND) == -ERDONLY, "read-only file", 0);
     CHECK(rorthox_open("0:/shell.elf", RORTHOX_FILE_WRITE) == -ERDONLY && rorthox_open("0:/blank.elf", RORTHOX_FILE_APPEND) == -ERDONLY, "shipped programs are read-only", 0);

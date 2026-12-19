@@ -21,6 +21,7 @@ struct path_part
     struct path_part *next;
 };
 
+// NULL for a path it refuses, ERR_PTR(-ENOMEM) when an allocation fails.
 struct path_root *pathparser_parse(const char *path, const char *current_directory_path);
 void pathparser_free(struct path_root *root);
 // Kernel-address paths only; errors are encoded pointers. Root is allowed for listing only.
