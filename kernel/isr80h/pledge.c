@@ -58,7 +58,7 @@ static void pledge_kill(uint32_t nr, uint32_t missing)
             break;
         }
     }
-    klog_warn("pledge", "pid %d %s: %s needs %s", process->id, process->filename, syscall_names[nr], category);
+    klog_warn("pledge", "pid %d %s: %s needs %s", process->pid, process->filename, syscall_names[nr], category);
     process->exit_status = -EPERM;
     protocol_line(PROTOCOL_PLEDGE, itoa(nr), process->filename);
     int res = process_terminate(process);

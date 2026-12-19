@@ -12,7 +12,8 @@
 #   - rx-locks shows the filesystem lock free and nobody waiting for it or for the disk;
 #   - rx-ata reports the disk counters: IRQ 14 has been taken (the request the polled boot reads leave
 #     latched is delivered once the first program runs) and no command has timed out or failed;
-#   - rx-procs lists the shell, which gets the keys, in its current directory 0:/.
+#   - rx-procs lists the shell, which gets the keys, in its current directory 0:/; it is the first
+#     program, so its pid is 1 and its parent 0.
 # gdb reaches the gdbstub's Unix socket through scripts/tests/lib/unix_pipe.py (gdb itself connects only
 # to TCP ports), so tests running side by side don't share port 1234.
 #
@@ -97,4 +98,6 @@ check_that "rx-ata: IRQ 14 was taken, no command failed or timed out" \
 check_that "rx-locks: the filesystem lock is free and nobody waits for it or for the disk" \
     bash -c 'grep -qx "fs_lock: free" "$1" && [ "$(grep -c "^  none$" "$1")" = 2 ]' _ "$OUT/locks.txt"
 check_that "rx-procs: the shell gets the keys and is in 0:/" grep -qE '^\* slot .* [^ ]*shell.elf +cwd 0:/$' "$OUT/procs.txt"
+check_that "rx-procs: the shell, the first program, is pid 1 with parent 0" \
+    grep -qE '^\* slot +[0-9]+ +pid 1 +parent 0 .*shell\.elf ' "$OUT/procs.txt"
 finish gdb-script

@@ -7,6 +7,7 @@
 #include "../../../include/rorthox/file.h"
 #include "../../../include/rorthox/time.h"
 #include "../../../include/rorthox/irq.h"
+#include "../../../include/rorthox/process.h"
 
 // A linked list of arguments
 struct command_argument

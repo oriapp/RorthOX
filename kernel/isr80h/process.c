@@ -5,8 +5,12 @@
 #include "isr80h.h"
 #include "task/task.h"
 #include "task/process.h"
+#include "task/args.h"
+#include "task/environment.h"
+#include "fs/pparser.h"
 #include "status.h"
 #include "config.h"
+#include "../../include/rorthox/process.h"
 #include "string/string.h"
 #include "memory/heap/kheap.h"
 #include "include/kernel/time/pit.h"
@@ -222,6 +226,103 @@ SYSCALL_DEFINE2(get_environment, struct user_ptr, buf, unsigned int, size)
     return (int)length;
 }
 
+SYSCALL_DEFINE0(getpid)
+{
+    return task_current()->process->pid;
+}
+
+// Everything the program passes is copied once and checked before anything is loaded, and every
+// path frees what this call allocated. The caller is not switched away: the child runs at the next
+// tick or when the caller blocks.
+SYSCALL_DEFINE6(spawn, struct user_ptr, path_address, struct user_ptr, argv, unsigned int, argv_len, struct user_ptr, env,
+                unsigned int, env_len, unsigned int, flags)
+{
+    struct task *task = task_current();
+    // The starter is the caller, named here once: the load may block, and the loader doesn't look it up.
+    struct process *caller = task->process;
+    char path[RORTHOX_FS_PATH_MAX];
+    char environment[RORTHOX_ENVIRONMENT_SIZE];
+    _Static_assert(sizeof(path) == SYSCALL_STRMAX_spawn_path, "spawn: buffer differs from syscalls.tbl");
+    if ((flags & ~(unsigned int)RORTHOX_SPAWN_BACKGROUND) || argv_len == 0 || argv_len > RORTHOX_ARGUMENT_BLOCK_SIZE ||
+        env_len > sizeof(environment))
+    {
+        return -EINVARG;
+    }
+
+    int res = process_path_from_user(task, path_address, path, sizeof(path));
+    if (res < 0)
+    {
+        return res;
+    }
+    // Programs load by 8.3 paths that fit the process's name, like 6 and 7. The long-name rules
+    // refuse what the loader's parser would cut (an empty component, a trailing '/') and
+    // non-printable bytes, so the name in the log and the process table is the file loaded.
+    if (strnlen(path, sizeof(path)) >= RORTHOX_MAX_PATH)
+    {
+        return -EINVARG;
+    }
+    struct path_root *root = pathparser_parse_extended(path, 0);
+    if (IS_ERR(root))
+    {
+        return PTR_ERR(root);
+    }
+    pathparser_free_extended(root);
+
+    if (env_len)
+    {
+        res = task_copy_from_user(task, environment, env, env_len);
+        if (res < 0)
+        {
+            return res;
+        }
+        res = environment_validate(environment, env_len);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+
+    char *block = kzalloc(argv_len);
+    struct command_argument *nodes = kzalloc(RORTHOX_MAX_COMMAND_ARGUMENTS * sizeof(*nodes));
+    if (!block || !nodes)
+    {
+        res = -ENOMEM;
+        goto out;
+    }
+    res = task_copy_from_user(task, block, argv, argv_len);
+    if (res < 0)
+    {
+        goto out;
+    }
+    res = argument_block_parse(block, argv_len, nodes, RORTHOX_MAX_COMMAND_ARGUMENTS);
+    if (res < 0)
+    {
+        goto out;
+    }
+
+    struct process_spawn_options options = {.environment = environment, .environment_size = (uint16_t)env_len};
+    struct process *child = 0;
+    res = process_load_spawn(path, &child, nodes, caller->promises, caller, &options);
+    if (res < 0)
+    {
+        goto out;
+    }
+    // As for 7: the caller's trace request goes to the child.
+    trace_process_start(child, caller);
+    // Only the keyboard owner hands the keys on: a caller in the background starts a background
+    // child either way, so it can't take the keys from the program in front.
+    if (!(flags & RORTHOX_SPAWN_BACKGROUND) && process_current() == caller)
+    {
+        process_switch(child);
+    }
+    res = child->pid;
+
+out:
+    kfree(nodes);
+    kfree(block);
+    return res;
+}
+
 // Argument 1: the exit status, recorded whole in the process and logged (nothing reads it back).
 SYSCALL_DEFINE1(exit, int, status)
 {
@@ -235,7 +336,7 @@ SYSCALL_DEFINE1(exit, int, status)
 
     struct process *process = task->process;
     process->exit_status = status;
-    klog_info("proc", "pid %d status %d", process->id, status);
+    klog_info("proc", "pid %d status %d", process->pid, status);
     // The status for the debug log, before process_terminate's "# end <path>"
     protocol_line(PROTOCOL_EXIT, itoa(status), process->filename);
     int res = process_terminate(process);

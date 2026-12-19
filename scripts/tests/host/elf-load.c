@@ -11,7 +11,8 @@
  * error (-EINVARG, -ENOMEM). A file that is not an ELF file must be gone from the heap before
  * process_load_data() falls back to loading it as a flat binary (afterwards the flat binary's one
  * allocation is all that is live); a file with the ELF magic that is not a supported ELF file
- * (here a 64-bit one) is -EINVARG and is never tried as a flat binary (the file is opened once). A good ELF file keeps
+ * (here a 64-bit one) is -EINVARG and is never tried as a flat binary (the file is opened once). With
+ * spawn's ELF-only flag the file that is not an ELF file is -EINFORMAT, opened once, nothing left. A good ELF file keeps
  * its object, its buffer, the pointer array and one zeroed allocation per loaded segment (and
  * nothing else) until elf_close(). A short fread (0 items, with nothing or all but the last byte
  * copied) is -EIO before any header is read, and is not tried as a flat binary. Each case runs in
@@ -169,17 +170,18 @@ enum
     NO_FALLBACK,
     NO_FALLBACK_SHORT,
     NO_FALLBACK_CLASS,
+    ELF_ONLY,
     CASE_COUNT
 };
 
-static const char *case_name[] = { "ELF object allocation fails", "fopen fails with -EINVARG", "fopen fails with -ENOMEM",
-                                   "fopen finds no such file", "fstat fails",
-                                   "file buffer allocation fails", "fread fails",
-                                   "fread reads 0 items and nothing", "fread reads 0 items, all but the last byte",
-                                   "not an ELF file",
-                                   "64-bit ELF file", "good ELF file", "fallback to a flat binary",
-                                   "no fallback after fopen fails", "no fallback after a short fread",
-                                   "no fallback for a 64-bit ELF file" };
+static const char *case_name[] = {"ELF object allocation fails", "fopen fails with -EINVARG", "fopen fails with -ENOMEM",
+                                  "fopen finds no such file", "fstat fails",
+                                  "file buffer allocation fails", "fread fails",
+                                  "fread reads 0 items and nothing", "fread reads 0 items, all but the last byte",
+                                  "not an ELF file",
+                                  "64-bit ELF file", "good ELF file", "fallback to a flat binary",
+                                  "no fallback after fopen fails", "no fallback after a short fread",
+                                  "no fallback for a 64-bit ELF file", "spawn's ELF-only load of a flat binary"};
 
 static int run_case(int which)
 {
@@ -262,7 +264,7 @@ static int run_case(int which)
     {
         static struct process process;
         serve(not_elf, sizeof(not_elf));
-        int res = process_load_data("0:/blank.elf", &process);
+        int res = process_load_data("0:/blank.elf", &process, 0);
         if (res != 0 || process.filetype != PROCESS_FILETYPE_BINARY || process.size != sizeof(not_elf))
         {
             say("%s: returned %d, file type %d, size %d\n", what, res, (int)process.filetype, (int)process.size);
@@ -283,20 +285,27 @@ static int run_case(int which)
         static struct process process;
         host_fail_open_at = 1;
         host_open_error = -EINVARG;
-        int res = process_load_data("0:/blank.elf", &process);
+        int res = process_load_data("0:/blank.elf", &process, 0);
         return refused_for_good(what, res, -EIO);
     }
     case NO_FALLBACK_CLASS:
     {
         static struct process process;
         serve(class64, blank_size);
-        return refused_for_good(what, process_load_data("0:/blank.elf", &process), -EINVARG);
+        return refused_for_good(what, process_load_data("0:/blank.elf", &process, 0), -EINVARG);
     }
     case NO_FALLBACK_SHORT:
     {
         static struct process process;
         host_short_read_at = 1;
-        return refused_for_good(what, process_load_data("0:/blank.elf", &process), -EIO);
+        return refused_for_good(what, process_load_data("0:/blank.elf", &process, 0), -EIO);
+    }
+    case ELF_ONLY:
+    {
+        // spawn never runs a flat binary: the file that FALLBACK loads is refused, and nothing is left.
+        static struct process process;
+        serve(not_elf, sizeof(not_elf));
+        return refused_for_good(what, process_load_data("0:/blank.elf", &process, 1), -EINFORMAT);
     }
     }
     return 1;

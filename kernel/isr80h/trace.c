@@ -249,7 +249,7 @@ static const struct syscall_type *trace_type(uint32_t nr)
 static void trace_put_head(struct trace_line *line, struct task *task, const char *direction, uint32_t nr)
 {
     trace_put(line, "pid ");
-    trace_put_int(line, task->process->id);
+    trace_put_int(line, task->process->pid);
     trace_put(line, direction);
     if (trace_type(nr))
     {
@@ -395,7 +395,7 @@ static void trace_log(struct task *task, struct trace_line *line)
     process->traced = false;
     line->length = 0;
     trace_put(line, "pid ");
-    trace_put_int(line, process->id);
+    trace_put_int(line, process->pid);
     trace_put(line, ": trace limit of ");
     trace_put_uint(line, TRACE_LINE_BUDGET);
     trace_put(line, " lines reached, not traced any more");

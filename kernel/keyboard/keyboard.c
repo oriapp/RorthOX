@@ -86,7 +86,7 @@ void keyboard_push(uint16_t c)
     {
         if (!keyboard_full_logged)
         {
-            klog_warn("keyboard", "pid %d key queue full, dropping keys", process->id);
+            klog_warn("keyboard", "pid %d key queue full, dropping keys", process->pid);
             keyboard_full_logged = 1;
         }
         return;

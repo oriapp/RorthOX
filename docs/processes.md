@@ -18,7 +18,7 @@ Programs, task switching, sleeping, the keyboard, the console and the syscall in
 | `kernel/isr80h` | the syscalls (file syscalls in `file.c`) |
 | `kernel/keyboard` | keyboard queue and the PS/2 driver |
 | `kernel/time/rtc` | CMOS clock reader (boot "System Time" line, syscall 32, [devices](devices.md#cmos-clock)); bounded time-string helpers return allocated strings, or NULL on failure |
-| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, the time struct, error codes |
+| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, the time struct, error codes, the environment limits, spawn's block size and flags |
 
 ## Syscalls
 
@@ -87,8 +87,8 @@ valid, including values with the high bit set: this call does not return errors.
 ## Current directory
 
 Each process has a current directory, always absolute and in its plain form (`0:/` or `0:/a/b`: no `.`, `..`,
-empty part or trailing `/`). The first program starts in `0:/`, and a program started with syscall 6 or 7 starts
-in the directory of the program that started it. `chdir` (syscall 35) changes it and `getcwd` (36) returns it; the
+empty part or trailing `/`). The first program starts in `0:/`, and a program started with syscall 6, 7 or `spawn`
+starts in the directory of the program that started it. `chdir` (syscall 35) changes it and `getcwd` (36) returns it; the
 shell's `cd` and `pwd` use them.
 
 `chdir` takes an absolute path (`0:/a`), a path from the root of the drive (`/a`) or one relative to the current
@@ -117,7 +117,48 @@ The user library (`programs/stdlib/src/environment.c`) reads the block into a bu
 one, and both change only the program's copy. `setenv` returns `-EINVARG` for a bad name or value and `-ENOMEM`
 when the environment would get a 33rd entry or more than `ENVIRONMENT_SIZE` bytes, and then changes nothing.
 `rorthox_environment(&length)` gives the whole copy. Programs started with 6 or 7 get the kernel's copy, not the
-one `setenv` changed. Nothing uses `PATH` yet: syscalls 6 and 7 keep `PROGRAM_SEARCH_PATHS`.
+one `setenv` changed. Nothing uses `PATH` yet: syscalls 6 and 7 keep `PROGRAM_SEARCH_PATHS`. A program started with
+`spawn` gets exactly the block its caller passes (see below).
+
+## Process ids
+
+Every process has a process id (pid), 1 or more, that no other live process has; `getpid` (syscall 38) returns it.
+The kernel counts pids up from 1 and gives each new process the next one no live process uses (after 2^31 - 1 it
+starts at 1 again), so the first program is pid 1 and a pid is not the process's slot: a slot freed by one
+process and taken by the next gets a new pid. Each process also records its parent, the pid of the process that
+started it with 6, 7 or `spawn` (0 for the first program). The kernel log's process lines (`pid <n> start <path>
+parent <n>`, `pid <n> exit`, ...), the panic report's task lines and the debugger's `rx-tasks` and `rx-procs` show
+pids.
+
+## Starting programs
+
+`spawn` (syscall 39) starts a program and returns its pid, without switching to it: the child runs at the next
+timer tick or when the caller waits. It takes:
+
+- **path:** resolved like `chdir`'s against the caller's current directory (absolute, from the root, or relative,
+  with `.` and `..`). There is no search: the caller looks through `PATH` itself if it wants one. The result must
+  fit 107 characters (programs load by 8.3 paths, like 6 and 7) and pass the long-name rules (no empty part, no
+  trailing `/`, only printable characters, none of `"*:<>?\|`), else `-EINVARG`. It must be an ELF file: `spawn`
+  never runs a raw binary (`-EINFORMAT`), so a data file a program wrote can't be started as code.
+- **argv, argv_len:** the argument block: 1-4096 bytes (`RORTHOX_ARGUMENT_BLOCK_SIZE` in
+  `include/rorthox/process.h`) of 1 to 32 words, each 1-511 bytes (any byte but NUL) and its NUL, nothing after
+  the last NUL. Word 0 is the program's name as the user typed it. The child's `main(argc, argv)` gets the words,
+  the same as from syscall 7.
+- **env, env_len:** the child's environment, a block as `get_environment` returns it (0 bytes = empty; `env` is
+  then not read).
+- **flags:** bit 0, `RORTHOX_SPAWN_BACKGROUND`, leaves the keyboard with the caller. Without it the child gets the
+  keys, as with 6 and 7, but only from a caller that has them: a program in the background can't take the keys
+  from the one in front, so its children always start in the background. Any other bit is `-EINVARG`.
+
+The child begins in the caller's current directory, with the caller's promises (pledge) and trace request, and
+its parent is the caller. The kernel copies the path and both blocks once and checks all of them before it loads
+anything; on any error (`-EINVARG`, `-ENOENT`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 12 slots are taken)
+nothing starts and nothing stays allocated. The argument block's parser is `kernel/task/args.c`.
+
+Limits for now: a background child keeps its slot until it ends, and nothing can end another process yet, so a
+program that fills the slots with children that never end leaves none for the shell's next command (6 and 7
+allow the same). A recorded parent is a pid, and pids are reused after the counter wraps: a process can outlive
+its parent and then name a pid that a later process got.
 
 ## What works
 

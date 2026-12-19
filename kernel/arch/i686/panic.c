@@ -315,7 +315,9 @@ static void panic_task(void)
     else
     {
         line_str(&line, " pid=");
-        line_dec(&line, task->process->id);
+        line_dec(&line, task->process->pid);
+        line_str(&line, " parent=");
+        line_dec(&line, task->process->parent_pid);
         line_str(&line, " ");
         line_str(&line, panic_task_state(task->state));
         line_str(&line, " ");
@@ -402,7 +404,7 @@ static void panic_tasks(void)
         line_str(&item, " ");
         line_dec(&item, task->id);
         line_str(&item, ":");
-        line_dec(&item, task->process->id);
+        line_dec(&item, task->process->pid);
         line_str(&item, ":");
         line_str(&item, panic_task_state(task->state));
         line_str(&item, panic_queue_name(task->waiting_on));

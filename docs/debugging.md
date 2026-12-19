@@ -103,11 +103,11 @@ you gave in one of two ways:
 The lines are info-level kernel log lines under `trace`:
 
 ```
-I [250] trace: pid 1 > file_open("0:/MISSING.TXT", 0)
-I [250] trace: pid 1 < file_open = -10 ENOENT
-I [251] trace: pid 1 > file_read(1, 0x003fef6c, 64)
-I [251] trace: pid 1 < file_read = 14 arg2="hello \"trace\"\n"
-I [252] trace: pid 1 > file_open(0x00000010 <bad>, 0)
+I [250] trace: pid 3 > file_open("0:/MISSING.TXT", 0)
+I [250] trace: pid 3 < file_open = -10 ENOENT
+I [251] trace: pid 3 > file_read(1, 0x003fef6c, 64)
+I [251] trace: pid 3 < file_read = 14 arg2="hello \"trace\"\n"
+I [252] trace: pid 3 > file_open(0x00000010 <bad>, 0)
 ```
 
 `>` is the call as it enters, `<` its result. An error result is followed by its name. A call
@@ -156,7 +156,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 
 | Command | What it shows |
 |---|---|
-| `rx-tasks` | every task: id, process id (also its kernel stack slot), saved `eip`, runnable, sleeping, waiting for a key or blocked in the kernel (the wait queue, the deadline tick if it has one, and the saved kernel `esp`), program path; `*` marks the current one |
+| `rx-tasks` | every task: id, process id and its parent's, saved `eip`, runnable, sleeping, waiting for a key or blocked in the kernel (the wait queue, the deadline tick if it has one, and the saved kernel `esp`), program path; `*` marks the current one |
 | `rx-current` | the current task, the process that has the keyboard, the CPU's ring and `eip` |
 | `rx-pagewalk <address>` | the page directory and page table entries for a virtual address under the current CR3, with their flags |
 | `rx-log [n]` | the newest `n` lines (default 10) of the kernel log ring |
@@ -165,7 +165,7 @@ The script adds these commands (it needs a gdb with Python; Ubuntu's `gdb-multia
 | `rx-irqs` | interrupts per PIC line since boot (the counters syscall 34 returns), then the spurious IRQ 7 and IRQ 15 counts |
 | `rx-ata` | the disk driver: whether its waits poll (boot) or block until IRQ 14, the command in flight, the last status it read (bits named), IRQ 14's count, and how many commands timed out or failed |
 | `rx-locks` | the filesystem lock: the task holding it and its depth (or free, or the booting kernel), the tasks waiting for it in the order they get it, and the task waiting for the disk |
-| `rx-procs` | the process table: slot, process id, the task's state, program path and current directory; `*` marks the process that gets the keys |
+| `rx-procs` | the process table: slot (also the kernel stack slot), process id, parent's process id, the task's state, program path and current directory; `*` marks the process that gets the keys |
 
 The shell waits for a key in syscall 33 (one call per key), so a trace of every syscall stays quiet
 while it waits; a program that polls with syscall 2 fills it.
@@ -190,7 +190,7 @@ serial port and the screen show the same report):
 ```
 [PANIC]: stack smashing detected at ./kernel/arch/i686/stack_protector.c:68
 ...
-tasks: fs_lock=free 0:0:wait-key 1:1:runnable
+tasks: fs_lock=free 0:1:wait-key 1:2:runnable
 syscall: 31 debug_fault(0x00000001)
 irqs: 0:153 1:9
 backtrace:

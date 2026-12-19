@@ -143,7 +143,7 @@ SYSCALL_DEFINE1(chdir, struct user_ptr, path_address)
         return res;
     }
     process_set_cwd(task->process, path);
-    klog_debug("proc", "pid %d cwd %s", task->process->id, path);
+    klog_debug("proc", "pid %d cwd %s", task->process->pid, path);
     return 0;
 }
 

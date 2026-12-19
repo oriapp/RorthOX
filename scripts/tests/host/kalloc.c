@@ -456,6 +456,35 @@ __attribute__((weak)) int environment_default(char *out, size_t size)
 {
     return 0;
 }
+// kernel/isr80h/process.c's spawn checks the path with kernel/fs/pparser.c's long-name rules and
+// parses the argument block with kernel/task/args.c; checks that need them link the real ones
+// (spawn-blocks). Here both refuse.
+struct path_root;
+__attribute__((weak)) struct path_root *pathparser_parse_extended(const char *path, int allow_root)
+{
+    return (struct path_root *)(intptr_t)-EINVARG;
+}
+__attribute__((weak)) void pathparser_free_extended(struct path_root *root)
+{
+}
+struct command_argument;
+__attribute__((weak)) int argument_block_parse(const char *block, size_t length, struct command_argument *nodes, int max)
+{
+    return -EINVARG;
+}
+// spawn's load, for the checks that link kernel/isr80h/process.c without kernel/task/process.c.
+struct process_spawn_options;
+__attribute__((weak)) int process_load_spawn(const char *filename, struct process **process, struct command_argument *root_argument,
+                                             uint32_t promises, const struct process *starter,
+                                             const struct process_spawn_options *options)
+{
+    return -EINVARG;
+}
+// spawn asks for the keyboard owner (kernel/task/process.c) when the load succeeds.
+__attribute__((weak)) struct process *process_current(void)
+{
+    return 0;
+}
 // kernel/isr80h/process.c's sleep sets the waiting task's result (kernel/arch/i686/syscall.c); a
 // check that runs a sleep links the real one.
 struct task;

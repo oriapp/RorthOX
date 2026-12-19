@@ -114,6 +114,21 @@ struct process
     // never changed after, so it always passes environment_validate.
     char environment[RORTHOX_ENVIRONMENT_SIZE];
     uint16_t environment_size;
+
+    // The process id (syscall 38 getpid): unique among live processes and >= 1, given when the
+    // process is published (process_alloc_pid). id above is only its slot. parent_pid is the pid of
+    // the process that started it, 0 for the first program.
+    int pid;
+    int parent_pid;
+};
+
+// What spawn (syscall 39) asks of a load on top of 6/7's: the program must be an ELF file (raw
+// binaries are refused with -EINFORMAT), and it gets exactly this environment, environment_size
+// bytes (0 = empty) that the caller has checked with environment_validate, not its starter's.
+struct process_spawn_options
+{
+    const char *environment;
+    uint16_t environment_size;
 };
 
 int process_switch(struct process *process);
@@ -132,10 +147,18 @@ int process_load(const char *filename, struct process **process, uint32_t promis
 // process_load, process_load_switch and process_load_for_slot load with no starter.
 int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
                                 const struct process *starter);
+// process_load_with_arguments for spawn: the same load with options (never NULL) on top.
+int process_load_spawn(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
+                       const struct process *starter, const struct process_spawn_options *options);
 int process_load_switch(const char *filename, struct process **process, uint32_t promises);
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises);
 struct process *process_current(void);
 struct process *process_get(int process_id);
+// The live process with this pid, NULL if there is none (also for pid <= 0).
+struct process *process_find_pid(int pid);
+// The next pid: counts up from 1, never 0, wraps after INT32_MAX and skips the pids of live
+// processes. Called with IF=0 when a process is published.
+int process_alloc_pid(void);
 int process_terminate(struct process *process);
 int process_open_file(struct process *process, const char *path, int mode);
 int process_open_file_policy(struct process *process, const char *path, int mode, FILE_OPEN_POLICY policy);

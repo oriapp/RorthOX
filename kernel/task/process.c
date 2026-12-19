@@ -26,6 +26,9 @@ struct process *current_process = 0;
 
 static struct process *processes[RORTHOX_MAX_PROCESSES] = {};
 
+// The pid process_alloc_pid tries next.
+static int next_pid = 1;
+
 static void process_init(struct process *process)
 {
     memset(process, 0, sizeof(struct process));
@@ -44,6 +47,36 @@ struct process *process_get(int process_id)
     }
 
     return processes[process_id];
+}
+
+struct process *process_find_pid(int pid)
+{
+    if (pid <= 0)
+    {
+        return NULL;
+    }
+    for (int i = 0; i < RORTHOX_MAX_PROCESSES; i++)
+    {
+        if (processes[i] && processes[i]->pid == pid)
+        {
+            return processes[i];
+        }
+    }
+    return NULL;
+}
+
+int process_alloc_pid(void)
+{
+    // At most RORTHOX_MAX_PROCESSES pids are live, so this ends within that many + 1 tries.
+    for (;;)
+    {
+        int pid = next_pid;
+        next_pid = next_pid == INT32_MAX ? 1 : next_pid + 1;
+        if (!process_find_pid(pid))
+        {
+            return pid;
+        }
+    }
 }
 
 int process_switch(struct process *process)
@@ -457,7 +490,7 @@ int process_terminate(struct process *process)
 
     // Unlink the process from the processes array
     process_unlink(process);
-    klog_info("proc", "pid %d exit %s", process->id, process->filename);
+    klog_info("proc", "pid %d exit %s", process->pid, process->filename);
     // The process is gone: tell the debug log (exit and fault alike)
     protocol_line(PROTOCOL_END, 0, process->filename);
     kfree(process);
@@ -616,12 +649,12 @@ out:
 }
 
 // will check if it is a executable, binary file, elf, and responsible for loadind the data
-static int process_load_data(const char *filename, struct process *process)
+static int process_load_data(const char *filename, struct process *process, int elf_only)
 {
     int res = 0;
     res = process_load_elf(filename, process);
     // Only missing ELF magic permits fallback; malformed ELF must stay an error.
-    if (res == -EINFORMAT)
+    if (res == -EINFORMAT && !elf_only)
     {
         res = process_load_binary(filename, process);
     }
@@ -709,10 +742,10 @@ static int process_get_free_slot(void)
 }
 
 static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises,
-                                                const struct process *starter);
+                                                const struct process *starter, const struct process_spawn_options *options);
 
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
-                                const struct process *starter)
+static int process_load_with_options(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
+                                     const struct process *starter, const struct process_spawn_options *options)
 {
     int res = 0;
     // The whole load holds the filesystem lock: the slot is taken only when the process is
@@ -726,10 +759,26 @@ int process_load_with_arguments(const char *filename, struct process **process, 
         goto out;
     }
 
-    res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument, promises, starter);
+    res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument, promises, starter, options);
 out:
     fs_unlock();
     return res;
+}
+
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
+                                const struct process *starter)
+{
+    return process_load_with_options(filename, process, root_argument, promises, starter, NULL);
+}
+
+int process_load_spawn(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
+                       const struct process *starter, const struct process_spawn_options *options)
+{
+    if (!options)
+    {
+        return -EINVARG;
+    }
+    return process_load_with_options(filename, process, root_argument, promises, starter, options);
 }
 
 int process_load(const char *filename, struct process **process, uint32_t promises)
@@ -771,7 +820,7 @@ static void process_discard(struct process *process)
 
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises)
 {
-    return process_load_for_slot_with_arguments(filename, process, process_slot, NULL, promises, NULL);
+    return process_load_for_slot_with_arguments(filename, process, process_slot, NULL, promises, NULL, NULL);
 }
 
 // The path as the loader read it, for the lines that name the process ("# end <path>", the
@@ -795,9 +844,19 @@ static void process_cut_filename(char *filename)
     }
 }
 
-static void process_set_environment(struct process *process, const struct process *starter)
+static void process_set_environment(struct process *process, const struct process *starter,
+                                    const struct process_spawn_options *options)
 {
-    if (starter)
+    if (options)
+    {
+        KASSERT(options->environment_size <= sizeof(process->environment));
+        if (options->environment_size)
+        {
+            memcpy(process->environment, (void *)options->environment, options->environment_size);
+        }
+        process->environment_size = options->environment_size;
+    }
+    else if (starter)
     {
         KASSERT(starter->environment_size <= sizeof(process->environment));
         memcpy(process->environment, (void *)starter->environment, starter->environment_size);
@@ -814,7 +873,7 @@ static void process_set_environment(struct process *process, const struct proces
 }
 
 static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises,
-                                                const struct process *starter)
+                                                const struct process *starter, const struct process_spawn_options *options)
 {
     int res = 0;
     struct task *task = 0;
@@ -843,8 +902,8 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     // The set is fixed before the program runs: it never starts with more than its starter.
     _process->promises = promises;
     process_set_cwd(_process, starter ? starter->cwd : "0:/");
-    process_set_environment(_process, starter);
-    res = process_load_data(filename, _process);
+    process_set_environment(_process, starter, options);
+    res = process_load_data(filename, _process, options != NULL);
     if (res < 0)
     {
         // A missing file is not news: bare program names try every search path.
@@ -893,10 +952,13 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     }
 
     // Publish only after all fallible setup succeeds (interrupts are disabled).
+    _process->pid = process_alloc_pid();
+    KASSERT(_process->pid > 0);
+    _process->parent_pid = starter ? starter->pid : 0;
     processes[process_slot] = _process;
     task_publish(_process->task);
     *process = _process;
-    klog_info("proc", "pid %d start %s", process_slot, _process->filename);
+    klog_info("proc", "pid %d start %s parent %d", _process->pid, _process->filename, _process->parent_pid);
 
 out:
     if (res < 0)

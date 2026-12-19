@@ -9,7 +9,7 @@
 # RORTHOX_GDB_TARGET=none only defines the commands. Sourced after a connection (VS Code),
 # it only defines the commands. Needs a gdb with Python (gdb-multiarch on Ubuntu has it).
 #
-#   rx-tasks                    the task list: id, process, state, saved eip, path; * = current task
+#   rx-tasks                    the task list: id, pid/parent pid, state, saved eip, path; * = current task
 #   rx-current                  the current task and process, and where the CPU is
 #   rx-pagewalk <address>       the page directory and page table entries for a virtual address
 #                               under the current CR3, flags decoded
@@ -19,7 +19,7 @@
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
 #   rx-locks                    the filesystem lock: owner, depth and waiters; the task waiting for the disk
-#   rx-procs                    the process table: slot, pid, task state, path, current directory; * = gets the keys
+#   rx-procs                    the process table: slot, pid, parent pid, task state, path, current directory; * = gets the keys
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -112,11 +112,11 @@ class RxTasks(gdb.Command):
                 state = "runnable"
             process = t["process"]
             if int(process) != 0:
-                pid = "%d" % int(process["id"])
+                pid = "%d/%d" % (int(process["pid"]), int(process["parent_pid"]))
                 path = rx_text(process["filename"])
             else:
                 pid, path = "-", "(no process)"
-            print("%s task %-3d pid %-3s eip 0x%08x  %-28s %s" %
+            print("%s task %-3d pid/parent %-7s eip 0x%08x  %-28s %s" %
                   ("*" if int(task) == current else " ", int(t["id"]), pid,
                    int(t["registers"]["ip"]), state, path))
             task = t["next"]
@@ -144,7 +144,7 @@ class RxCurrent(gdb.Command):
         if int(process) == 0:
             print("current process: none")
         else:
-            print("current process: pid %d  %s" % (int(process["id"]), rx_text(process["filename"])))
+            print("current process: pid %d  %s" % (int(process["pid"]), rx_text(process["filename"])))
         pc = int(gdb.parse_and_eval("$pc"))
         ring = int(gdb.parse_and_eval("$cs")) & 3
         where = gdb.execute("info symbol 0x%x" % pc, to_string=True).strip()
@@ -327,7 +327,7 @@ class RxKbd(gdb.Command):
         if int(process) == 0:
             print("keys go to: no process")
         else:
-            print("keys go to: pid %d  %s" % (int(process["id"]), rx_text(process["filename"])))
+            print("keys go to: pid %d  %s" % (int(process["pid"]), rx_text(process["filename"])))
 
 
 class RxIrqs(gdb.Command):
@@ -390,7 +390,7 @@ class RxLocks(gdb.Command):
         process = t["process"]
         if int(process) == 0:
             return "task %d (no process)" % int(t["id"])
-        return "task %d pid %d %s" % (int(t["id"]), int(process["id"]), rx_text(process["filename"]))
+        return "task %d pid %d %s" % (int(t["id"]), int(process["pid"]), rx_text(process["filename"]))
 
     def queue(self, name):
         task = gdb.parse_and_eval(name)["head"]
@@ -420,7 +420,7 @@ class RxLocks(gdb.Command):
 
 
 class RxProcs(gdb.Command):
-    """The process table: slot, pid, task state, program path and current directory. * marks the
+    """The process table: slot, pid, parent pid, task state, program path and current directory. * marks the
     process that gets the keys."""
 
     STATES = {0: "runnable", 1: "sleeping", 2: "waiting for a key", 3: "blocked"}
@@ -445,8 +445,8 @@ class RxProcs(gdb.Command):
             else:
                 number = int(task["state"])
                 state = self.STATES.get(number, "state %d?" % number)
-            print("%s slot %-2d pid %-3d %-18s %-24s cwd %s" %
-                  ("*" if int(process) == owner else " ", slot, int(p["id"]), state,
+            print("%s slot %-2d pid %-3d parent %-3d %-18s %-24s cwd %s" %
+                  ("*" if int(process) == owner else " ", slot, int(p["pid"]), int(p["parent_pid"]), state,
                    rx_text(p["filename"]), rx_text(p["cwd"])))
             count += 1
         if count == 0:

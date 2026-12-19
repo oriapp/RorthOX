@@ -575,7 +575,9 @@ int main(int argc, char **argv)
         { "unknown", case_unknown }, { "width", case_width }, { "start", case_start }, { "budget", case_budget },
     };
     int ran = 0, failed_cases = 0;
-    process.id = 7;
+    // The lines name the pid, never the slot.
+    process.id = 3;
+    process.pid = 7;
     task.process = &process;
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
