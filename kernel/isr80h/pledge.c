@@ -10,6 +10,7 @@
 #include "string/string.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/tty.h"
 #include "include/kernel/protocol.h"
 
 static const char *const pledge_category_names[] = { SYSCALL_CATEGORY_NAMES };
@@ -66,6 +67,8 @@ static void pledge_kill(uint32_t nr, uint32_t missing)
     {
         PANIC("pledge: Cannot terminate process", __FILE__, __LINE__);
     }
+    // As for a CPU exception, unlike a normal exit
+    print("Process was terminated\n");
     syscall_record_end();
     task_next();
 }

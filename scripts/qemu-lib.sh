@@ -28,9 +28,9 @@
 #   log_count <ere>               how many log lines match <ere>
 #   wait_log <ere> <seconds> [n]  until the log has at least n (default 1) lines matching <ere>; returns 1 at
 #                                 once on a kernel panic ($Q_PANIC in the log) or when QEMU is gone
-#   wait_shell [seconds]          until the shell prints "# ready shell" after the last run_program (or at all,
-#                                 the first time). The shell also says so while a program it started still runs:
-#                                 that is not "the program ended", "# end" is (run_program waits for it)
+#   wait_shell [seconds]          until the shell prints "# ready shell" after the last run_program or start_program
+#                                 (or at all, the first time). A foreground program holds the shell until it
+#                                 ends; a command typed with " &" gives the prompt back at once
 #   run_program <command> [secs]  type <command> at the shell and wait for the program's "# end <path>" line. Sets
 #                                 Q_STATUS (the status the kernel logged in "# exit"; empty if there is none, e.g.
 #                                 after a fault, or if it never ended) and
@@ -40,11 +40,12 @@
 #                                 a command typed key by key)
 #   end_program [secs] [n]       the second half: wait for the n-th "# end" (default 1) of the program start_program started
 #   run_log                       refresh Q_RUN_LOG (the log since start_program) without waiting
-#   wait_ready <who> <n> [secs]   until <who> has written its n-th "# ready <who>" (it waits for keys from then on)
-#                                 and the shell has printed its prompt after start_program. Read the screen
-#                                 only after that: until then the prompt can land inside the program's output
-#                                 (and a kernel line follows a program's end, so a screen read needs a program
-#                                 that waits for a key after its last marker)
+#   wait_ready <who> <n> [secs]   until <who> has written its n-th "# ready <who>" since start_program (it waits for keys from then on).
+#                                 The shell waits for a program it started, so it prints no prompt until the
+#                                 program ends: the marker is all there is to wait for. A test that needs the
+#                                 shell while its program still runs types "<command> &". Read the screen only
+#                                 after the marker (a kernel line follows a program's end, so a screen read needs
+#                                 a program that waits for a key after its last marker)
 #   screen_dump <file>            the VGA page as 4000 raw bytes (character, attribute) in <file>
 #   vga_row <dump> <row>          the characters of one row (trailing blanks cut)
 #   vga_cells <dump> <row> <col> <n>   n cells as "ccaa" hex pairs (character, attribute), blank separated
@@ -373,9 +374,12 @@ heap_free_blocks() {
     return 1
 }
 
-# wait_ready <who> <n> [seconds]: <who>'s n-th "# ready <who>", and the shell's prompt after start_program.
+# wait_ready <who> <n> [seconds]: <who>'s n-th "# ready <who>" since start_program (earlier runs of the same program
+# don't count). The shell waits for its program: there is no prompt to wait for.
 wait_ready() {
-    wait_log "^# ready $1\$" "${3:-30}" "$2" && wait_shell "${3:-30}"
+    local before
+    before=$(head -n "${Q_START:-0}" "$Q_LOG" 2> /dev/null | grep -acE -- "^# ready $1\$") || :
+    wait_log "^# ready $1\$" "${3:-30}" $((${before:-0} + $2))
 }
 
 # screen_dump <file>: the VGA page, 4000 raw bytes, character then attribute for each of the 80 x 25 cells.
@@ -479,6 +483,11 @@ type_line() {
             '/') key=slash ;;
             '-') key=minus ;;
             ':') key=shift-semicolon ;;
+            ';') key=semicolon ;;
+            '=') key=equal ;;
+            '$') key=shift-4 ;;
+            '&') key=shift-7 ;;
+            [A-Z]) key="shift-${c,,}" ;;
             *)   key="$c" ;;
         esac
         qemu_cmd "sendkey $key"

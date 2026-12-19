@@ -19,11 +19,12 @@
 #                results, and no copy in bin/ runs
 #      s6 root   syscall 6 starts pick.elf: blank.elf from the root runs, not the bin/ copy
 #      s6 bin    syscall 6 starts binonly.elf from bin/
-#      shell bin the shell starts "binonly.elf shtag" from bin/, argv[0] is the name as typed
+#      shell bin the shell starts "binonly.elf shtag" (only in bin/, found through its PATH), argv[0] is the name as typed
 #      s7 bin    syscall 7 starts binonly.elf from bin/ with its arguments unchanged
-#      shell/s7 root   "pick.elf ..." runs blank.elf from the root, not the bin/ copy
-#    and blank.elf still starts afterwards. At the end the programs that ended are exactly these
-#    (each path as often as listed above), so no other copy ran. bin/os.bin must not change.
+#      s7 root   syscall 7 starts pick.elf with arguments: blank.elf from the root runs, not the bin/ copy
+#    and blank.elf still starts afterwards (the shell looks names up through its own PATH: shell-jobs).
+#    At the end the programs that ended are exactly these (each path as often as listed above), so no
+#    other copy ran. bin/os.bin must not change.
 #
 # Env: HOST_CC=cc   BOOT_TIMEOUT=60   RUN_TIMEOUT=20 (per step)
 
@@ -113,23 +114,22 @@ if wait_shell "$BOOT_TIMEOUT"; then
     step s6-bin     "looktest.elf s6 binonly.elf"     '^# end 0:/bin/binonly[.]elf$'
     step shell-bin  "binonly.elf shtag"
     step s7-bin     "looktest.elf s7 binonly.elf s7b" '^# end 0:/bin/binonly[.]elf$'
-    step shell-root "pick.elf shpick"
     step s7-root    "looktest.elf s7 pick.elf s7p"    '^# end 0:/pick[.]elf$'
     step recovery   "blank.elf recovery"
 fi
 qemu_stop || true
-for tag in neg s6-root s6-bin shell-bin s7-bin shell-root s7-root recovery; do
+for tag in neg s6-root s6-bin shell-bin s7-bin s7-root recovery; do
     [ -f "$OUT/step-$tag.log" ] || : > "$OUT/step-$tag.log"
 done
 
 # Every program that ended, by the path the kernel ran it from, and how often.
 sed -n 's/^# end //p' "$Q_LOG" | LC_ALL=C sort | uniq -c | sed 's/^ *//' > "$OUT/ends.txt"
-printf '%s\n' "3 0:/bin/binonly.elf" "1 0:/blank.elf" "5 0:/looktest.elf" "3 0:/pick.elf" > "$OUT/ends-expected.txt"
+printf '%s\n' "3 0:/bin/binonly.elf" "1 0:/blank.elf" "5 0:/looktest.elf" "2 0:/pick.elf" > "$OUT/ends-expected.txt"
 # The notes of the programs started from bin/.
 note() { grep -qx "$2" "$OUT/step-$1.log"; }
 
 check "no kernel panic (debug log)"                   "$Q_LOG" "$Q_PANIC" absent
-check_that "every step's first program exited with status 0" cmp -s "$OUT/statuses.txt" <(printf '%s\n' "neg 0" "s6-root 0" "s6-bin 0" "shell-bin 0" "s7-bin 0" "shell-root 0" "s7-root 0" "recovery 0")
+check_that "every step's first program exited with status 0" cmp -s "$OUT/statuses.txt" <(printf '%s\n' "neg 0" "s6-root 0" "s6-bin 0" "shell-bin 0" "s7-bin 0" "s7-root 0" "recovery 0")
 tap_check "neg: syscalls 7 and 6 on broken, empty, too big and missing names" "$OUT/step-neg.log"
 check_that "s6 bin: the copy in bin/ ran, without arguments" note s6-bin "# payload 0"
 check_that "shell bin: argv[0] as typed" note shell-bin "# argv 0 binonly.elf"

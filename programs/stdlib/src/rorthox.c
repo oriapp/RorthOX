@@ -1,5 +1,9 @@
 #include "rorthox.h"
+#include "stdlib.h"
 #include "string.h"
+
+// A path spawn takes, with its NUL, at most (syscall 39).
+#define SPAWN_PATH_SIZE 260
 
 void rorthox_free_command(struct command_argument *command)
 {
@@ -330,4 +334,126 @@ int rorthox_system_run(const char *command)
     int res = rorthox_system(root_command_argument);
     rorthox_free_command(root_command_argument);
     return res;
+}
+int rorthox_argument_block(const char *const *words, char *out, unsigned int size)
+{
+    if (!words || !out)
+    {
+        return -EINVARG;
+    }
+    if (size > RORTHOX_ARGUMENT_BLOCK_SIZE)
+    {
+        size = RORTHOX_ARGUMENT_BLOCK_SIZE;
+    }
+
+    unsigned int length = 0;
+    int count = 0;
+    for (; words[count]; count++)
+    {
+        unsigned int n = strnlen(words[count], RORTHOX_COMMAND_ARGUMENT_SIZE);
+        if (count >= RORTHOX_MAX_COMMAND_ARGUMENTS || n == 0 || n >= RORTHOX_COMMAND_ARGUMENT_SIZE ||
+            n + 1 > size - length)
+        {
+            return -EINVARG;
+        }
+        for (unsigned int i = 0; i <= n; i++)
+        {
+            out[length + i] = words[count][i];
+        }
+        length += n + 1;
+    }
+    return count ? (int)length : -EINVARG;
+}
+
+// Spawns the program's own environment with it.
+static int rorthox_spawn_path(const char *path, const void *argv, unsigned int argv_len, unsigned int flags)
+{
+    unsigned int env_len;
+    const char *env = rorthox_environment(&env_len);
+    return rorthox_spawn(path, argv, argv_len, env, env_len, flags);
+}
+
+// Spawns <entry_length> (> 0) bytes of <entry>, a '/' unless the entry ends in one, <name> and <suffix>.
+static int rorthox_spawn_in(const char *entry, int entry_length, const char *name, const char *suffix,
+                            const void *argv, unsigned int argv_len, unsigned int flags)
+{
+    char path[SPAWN_PATH_SIZE];
+    int slash = entry[entry_length - 1] != '/';
+    int name_length = strlen(name);
+    // A path that can't fit is one spawn would refuse too: it stops the search.
+    if (entry_length + slash + name_length + strlen(suffix) >= (int)sizeof(path))
+    {
+        return -EINVARG;
+    }
+    for (int i = 0; i < entry_length; i++)
+    {
+        path[i] = entry[i];
+    }
+    path[entry_length] = '/';
+    strcpy(path + entry_length + slash, name);
+    strcpy(path + entry_length + slash + name_length, suffix);
+    return rorthox_spawn_path(path, argv, argv_len, flags);
+}
+
+int rorthox_find_and_spawn(const char *name, const void *argv, unsigned int argv_len, unsigned int flags)
+{
+    if (!name || !name[0])
+    {
+        return -EINVARG;
+    }
+    bool has_dot = false;
+    for (const char *p = name; *p; p++)
+    {
+        if (*p == '/' || *p == ':')
+        {
+            return rorthox_spawn_path(name, argv, argv_len, flags);
+        }
+        has_dot |= *p == '.';
+    }
+
+    const char *entry = getenv("PATH");
+    while (entry && *entry)
+    {
+        const char *end = entry;
+        while (*end && *end != ';')
+        {
+            end++;
+        }
+        // Empty entries (";;", a ';' at either end) are skipped.
+        if (end > entry)
+        {
+            int res = rorthox_spawn_in(entry, end - entry, name, "", argv, argv_len, flags);
+            if (res == -ENOENT && !has_dot)
+            {
+                res = rorthox_spawn_in(entry, end - entry, name, ".elf", argv, argv_len, flags);
+            }
+            if (res != -ENOENT)
+            {
+                return res;
+            }
+        }
+        entry = *end ? end + 1 : end;
+    }
+    return -ENOENT;
+}
+
+int rorthox_spawn_line(const char *const *words, bool background, int *pid)
+{
+    if (!words || !words[0] || !pid)
+    {
+        return -EINVARG;
+    }
+    char block[RORTHOX_ARGUMENT_BLOCK_SIZE];
+    int length = rorthox_argument_block(words, block, sizeof(block));
+    if (length < 0)
+    {
+        return length;
+    }
+    int res = rorthox_find_and_spawn(words[0], block, length, background ? RORTHOX_SPAWN_BACKGROUND : 0);
+    if (res < 0)
+    {
+        return res;
+    }
+    *pid = res;
+    return 0;
 }

@@ -6,6 +6,8 @@
  *   taptest.elf fail            one passed check and one failed one (status 1)
  *   taptest.elf status          one passed check, then main returns 3: the kernel logs that status
  *   taptest.elf args <word>...  a "# argv <i> <word>" note for every argument, one passed check
+ *   taptest.elf nap             sleeps one second, then one passed check (for the shell's jobs: shell-jobs.sh)
+ *   taptest.elf env <NAME>      a "# env <length> <value>" note with getenv(NAME) (length -1: not set), one passed check
  *   taptest.elf badptr          syscalls 26 and 27 given bad pointers, lines and codes: each must
  *                               return a negative error, and syscall 26 must write nothing; lines
  *                               that only start like the kernel's lines go through
@@ -151,6 +153,19 @@ int main(int argc, char **argv)
             tap_note_string("argv", i, argv[i]);
         }
         tap_ok(true, "arguments listed");
+        return tap_done();
+    }
+    if (strncmp(mode, "nap", 4) == 0)
+    {
+        sleep(1000);
+        tap_ok(true, "napped");
+        return tap_done();
+    }
+    if (strncmp(mode, "env", 4) == 0)
+    {
+        const char *value = argc > 2 ? getenv(argv[2]) : NULL;
+        tap_note_string("env", value ? (int)strlen(value) : -1, value ? value : "");
+        tap_ok(argc > 2, "environment looked up");
         return tap_done();
     }
     if (strncmp(mode, "badptr", 7) == 0)

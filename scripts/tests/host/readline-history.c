@@ -158,6 +158,24 @@ int user_rorthox_system(void *arguments)
     return -1;
 }
 
+// The shell's program search (not used by readline) needs these to link.
+const char *user_rorthox_environment(unsigned int *length)
+{
+    *length = 0;
+    return 0;
+}
+
+int user_rorthox_spawn(const char *path, const void *argv, unsigned int argv_len, const void *env,
+                       unsigned int env_len, unsigned int flags)
+{
+    return -1;
+}
+
+char *user_getenv(const char *name)
+{
+    return 0;
+}
+
 // A fresh screen: rows of known text above, "> " right before (col,row), blanks from there on.
 static void screen_setup(int col, int row)
 {

@@ -74,15 +74,16 @@ valid, including values with the high bit set: this call does not return errors.
 
 ## Program lookup
 
-- **Program lookup:** syscalls 6 and 7 (and so the shell) look a bare program name (no `/` or `:`) up in the
+- **Program lookup:** syscalls 6 and 7 look a bare program name (no `/` or `:`) up in the
   directories of `PROGRAM_SEARCH_PATHS` in `config.mk`, in order: by default `0:/` and then `0:/bin/`. The first
   directory that has the file wins. Only "not found" moves on to the next directory; a name that is there but can't
   be loaded (a directory, a broken ELF file, an empty or too big raw program) stops the lookup with an error. A name with a `/`
   or `:` is tried once, relative to `0:/` (`bin/x.elf` means `0:/bin/x.elf`; a drive prefix like `0:/x.elf` isn't
   understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path. The image
   the build makes has no `bin/` directory: `shell.elf`, `blank.elf` and `dmesg.elf` are in the root.
-- **Program lookup.** The search list is fixed when the kernel is built, and neither the current directory nor
-  the environment's `PATH` changes it.
+- **Program lookup.** The search list of 6 and 7 is fixed when the kernel is built, and neither the current
+  directory nor the environment's `PATH` changes it. The shell doesn't use it: it searches `PATH` itself and
+  starts programs with `spawn` (see "Shell" under [What works](#what-works)).
 
 ## Current directory
 
@@ -239,13 +240,22 @@ is still alive; otherwise to the process in the lowest slot, as before.
   starts on, so the keypad types digits right away; with it off, the keypad keys act as arrows, Home, End and so on.
   The arrows, Home, End, Insert, Delete, Page Up and Page Down arrive as their own key codes, 0x100-0x109 (`KEY_*` in
   `config.mk`). The details are in [devices](devices.md#keyboard).
-- **Shell:** reads a line, splits it at spaces and runs the first word as a program (`blank.elf hello world`).
+- **Shell:** reads a line, splits it at spaces and runs the first word as a program (`blank.elf hello world`)
+  with `spawn`, then waits until it ends; a status other than 0 prints `<name>: status <n>`. A name with `/` or
+  `:` is started as it is (relative to the current directory). Otherwise each `;`-separated entry of `PATH` is
+  tried in order, the name and then, for a name without a `.`, the name with `.elf` (so `blank` runs
+  `0:/blank.elf`); only a missing file moves on to the next try, and when no entry has it the shell prints
+  `<name>: not found`. The first shell starts with `PATH=0:/bin/;0:/` (`DEFAULT_PATH` in `config.mk`). A
+  separate `&` at the end starts the program in the background: it doesn't get the keyboard and the shell
+  doesn't wait; before each prompt the shell collects the background programs that have ended and prints
+  the status of those that didn't end with 0. A word that is exactly `$NAME` becomes the value of NAME in the
+  shell's environment, or goes away when NAME is unset or empty.
   Commands may have up to 32 words, including the program name; longer commands print the limit and run nothing.
-  Command lists are freed after use; running out of memory while parsing runs nothing, not a partial command.
   While typing, Left/Right, Home/End, Backspace and Delete work anywhere in the line. Up and Down recall the last 16
   lines (a line equal to the newest isn't stored twice; Down past the newest brings back what you had typed);
-  Insert and the page keys are ignored. Two commands are built in: `cd [dir]` changes the shell's current
-  directory (to `0:/` without a `dir`) and `pwd` prints it. Programs the shell starts begin in that directory.
+  Insert and the page keys are ignored. Built in: `cd [dir]` changes the shell's current directory (to `0:/`
+  without a `dir`), `pwd` prints it, `set` lists the shell's environment and `set NAME=value` sets NAME (an
+  empty value removes it). Programs the shell starts begin in its directory with its environment.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`,
   `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`).
 
@@ -256,7 +266,11 @@ is still alive; otherwise to the process in the lowest slot, as before.
   For any refused load it holds the path the program passed to load or run, so a program can put text of its own in
   it and push older lines out; never the other words of its command, file data or the contents of user buffers.
 - **Command length.** A command with more than 32 words (program name included) is refused. The shell prints the
-  maximum and returns to the prompt. Other command errors still produce no diagnostic.
+  maximum and returns to the prompt.
+- **A program in front holds the console.** The shell waits for a program it started without `&`, and nothing
+  can stop a program from the keyboard yet: one that never ends (a loop, a wait for a key it ignores) keeps
+  console 1 until a reboot. A program that a CPU exception or a pledge ends still prints
+  `Process was terminated`; a normal exit prints nothing, the shell reports the status.
 - **Keyboard.** See [devices](devices.md#known-limitations): no LEDs, a 1024-key queue, Pause swallows two bytes.
   Shift doesn't flip the keypad between digits and the navigation keys.
 - **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.

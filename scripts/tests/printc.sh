@@ -16,7 +16,7 @@
 #    one TAP result per call (0, or -EINVARG for the invalid colours) and one for the registers it
 #    gave back (ebx, esi, edi and ebp, cdecl): the plan must match and no result may be "not ok".
 #    The colours are the feature, so the screen is read (characters and colours) at the program's
-#    "# ready libtest" marker, once the shell has printed its prompt too: one row "lt-c:", "#f" ...
+#    "# ready libtest" marker (the shell waits for the program): one row "lt-c:", "#f" ...
 #    "#0" with every "#n" in colour n on black, "|end", the print() text white on black, nothing
 #    else on the row (no "X": the refused calls didn't print or move the cursor).
 #    The program must end with status 0 and the shell must still start a program afterwards.

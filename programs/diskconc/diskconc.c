@@ -14,9 +14,11 @@
  *     main. Sleeps 20 ms in a loop for <span> ticks; after its first wake-up it starts "load <file> quit".
  *     "# ticker gap <n>": the longest time between two of its wake-ups in ticks, "# ticker wakes
  *     <n>": how often it woke.
- * diskconc.elf spin <span> <file>
- *     main. Starts "load <file> quit" and then runs for <span> ticks without ever sleeping (a task that
- *     is always ready to run).
+ * diskconc.elf spin <limit> <file>
+ *     main. Starts "load <file> quit" with spawn and then runs without ever sleeping (a task that is
+ *     always ready to run) until that program has ended, or <limit> ticks have passed. The load
+ *     takes as long as the host lets QEMU's disk threads run, so the spinner follows it, not a clock.
+ *     "# spin begin 1" comes once the loader is started: from there on every disk wait is the loader's.
  *
  * diskconc.elf writers <file a> <file b> <kib>
  *     main. Starts "writer <a> 1 <kib>", then does what that does with <b> and seed 2.
@@ -193,13 +195,6 @@ static int writers(const char *a, const char *b, const char *kib)
     return tap_done();
 }
 
-static void wait_ticks(uint32_t from, uint32_t span)
-{
-    while (rorthox_get_ticks() - from < span)
-    {
-    }
-}
-
 // The loader: starts <file> and times the call. The kernel reads the whole file inside the call.
 static int load(const char *file, const char *mode)
 {
@@ -240,12 +235,24 @@ static int ticker(uint32_t span, const char *file)
     return tap_done();
 }
 
-// A task that is always ready to run in ring 3 while the loader works.
-static int spinner(uint32_t span, const char *file)
+// A task that is always ready to run in ring 3 for as long as the loader it started takes (at most
+// <limit> ticks). The loader is a child it can poll without sleeping.
+static int spinner(uint32_t limit, const char *file)
 {
-    int started = start("load", file, "quit", ARG_NONE);
-    wait_ticks(rorthox_get_ticks(), span);
-    tap_ok(started >= 0, "the loader started");
+    const char *const words[] = {"diskconc.elf", "load", file, "quit", ARG_NONE};
+    int pid = 0;
+    int started = rorthox_spawn_line(words, true, &pid);
+    if (started == 0)
+    {
+        tap_note("spin begin", 1); // the test reads the kernel's counters from here on
+    }
+    uint32_t from = rorthox_get_ticks();
+    int status = 0;
+    while (started == 0 && rorthox_get_ticks() - from < limit && rorthox_wait(pid, &status, RORTHOX_WAIT_NOHANG) == 0)
+    {
+    }
+    tap_ok(started == 0, "the loader started");
+    tap_ok(started == 0 && rorthox_get_ticks() - from < limit, "the spinner ran until the loader ended");
     return tap_done();
 }
 

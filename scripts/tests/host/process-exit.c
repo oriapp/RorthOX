@@ -24,8 +24,8 @@
  * After every end the heap, the task list, the slots, the open files and the keyboard process are
  * as before the child was loaded, the current task is the caller after an exit and none right
  * after process_terminate (the child was the running task), the page directory was destroyed before
- * any memory it maps was freed, nothing was freed twice or written after kfree, and one message
- * was printed. Every case runs in its own process.
+ * any memory it maps was freed, nothing was freed twice or written after kfree, and no message
+ * was printed (the shell reports a status now). Every case runs in its own process.
  *
  * Exit records and wait (syscall 40), with children of the caller started through process_load_spawn,
  * checked through wait alone:
@@ -260,9 +260,9 @@ static int ended(const char *what, struct task *current)
         printf("%s: %s\n", what, host_paging_problem);
         return 1;
     }
-    if (kalloc_bad_frees() || kalloc_poison_errors() || host_prints < 1)
+    if (kalloc_bad_frees() || kalloc_poison_errors() || host_prints)
     {
-        printf("%s: %d bad frees, %d writes after kfree, %d messages printed (at least one expected)\n", what,
+        printf("%s: %d bad frees, %d writes after kfree, %d messages printed (none expected)\n", what,
                kalloc_bad_frees(), kalloc_poison_errors(), host_prints);
         return 1;
     }

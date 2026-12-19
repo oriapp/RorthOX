@@ -11,7 +11,7 @@
 #    row, the column and the VGA cursor are compared with a model.
 # 2. QEMU: copy bin/os.bin, add programs/ttytest to the copy only, boot, run "ttytest.elf bs".
 #    The screen is the feature here, so it is read (characters and colours) at the program's
-#    "# ready ttytest" markers, once the shell has printed its prompt too, when nothing is being
+#    "# ready ttytest" markers, when nothing is being
 #    printed. A key makes the program print, in one print: a newline, a full row of 80 characters
 #    ending in 'Z', a backspace, 'R' and 'N'. 'R' must be in column 79 of the full row, 'N' in
 #    column 0 of the row below, everything white on black, and no other cell may have changed.

@@ -12,7 +12,7 @@
 #    the screen, and 4000 mixed calls, compared cell by cell with a model.
 # 2. QEMU: copy bin/os.bin, add programs/ttytest to the copy only, boot, run "ttytest.elf scroll".
 #    The program writes "# ready ttytest" to the debug log when it has printed a phase and waits
-#    for a key; the screen is read there (once the shell has printed its prompt too), so nothing is
+#    for a key; the screen is read there, so nothing is
 #    being printed. Each key starts one phase: 64 numbered lines and an end marker without a
 #    newline, then 40 blocks of exactly 80 characters (no newlines) and an end marker. After each
 #    phase the 4000-byte VGA page (raw characters and colours) must be exactly the last 24 lines

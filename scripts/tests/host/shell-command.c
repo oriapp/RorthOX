@@ -23,12 +23,22 @@
  *    its result is returned; no words, too many words or an allocation failure at any node
  *    never reach the syscall, leave nothing allocated and return a negative value. Many runs in
  *    a row leave nothing allocated.
+ *  - argument block: no word, 1 and 3 words, an empty word, exactly the room and one byte less,
+ *    words of 511 and 512 bytes, 8 words of 511 (4096 bytes) and 9, MAX and MAX+1 words: the
+ *    block's bytes and length or -EINVARG, nothing written past it.
+ *  - PATH search (spawn stand-in answering from a table): the paths tried in order (entry, '/'
+ *    added when missing, name, then name.elf for a name without '.'), only -ENOENT moving on, a
+ *    name with '/' or ':' tried once as it is, empty entries skipped, no PATH, the longest path
+ *    (259 characters) and one more; the arguments, flags and environment spawn gets.
+ *  - spawn_line: the words as one block, the background flag, *pid only on success.
  * Each case runs in its own process, so a crash fails only that case.
  *
  * Prints "shell-command host check: <failed> of <cases> cases failed".
  */
 #include "host.h"
 #include "rorthox-config.h"
+#include "../../../include/rorthox/status.h"
+#include "../../../include/rorthox/process.h"
 
 struct command_argument
 {
@@ -38,9 +48,14 @@ struct command_argument
 
 struct command_argument *user_rorthox_parse_command(const char *command, int max);
 int user_rorthox_system_run(const char *command);
+int user_rorthox_argument_block(const char *const *words, char *out, unsigned int size);
+int user_rorthox_find_and_spawn(const char *name, const void *argv, unsigned int argv_len, unsigned int flags);
+int user_rorthox_spawn_line(const char *const *words, _Bool background, int *pid);
 
 int strcmp(const char *a, const char *b);
 void *memset(void *s, int c, unsigned long n);
+void *memcpy(void *dest, const void *src, unsigned long n);
+int memcmp(const void *a, const void *b, unsigned long n);
 unsigned long strlen(const char *s);
 char *strcpy(char *dest, const char *src);
 
@@ -442,6 +457,256 @@ static int run_repeat_case(void)
     return checks_after();
 }
 
+// The argument block and the PATH search (rorthox_argument_block, rorthox_find_and_spawn,
+// rorthox_spawn_line). user_rorthox_spawn records each path it is asked for and answers from a
+// table (-ENOENT for any other path); getenv knows only PATH.
+
+#define TRIES 16
+
+struct answer
+{
+    const char *path;
+    int result;
+};
+
+static const char *path_value;
+static const struct answer *answers;
+static int tries;
+static char tried[TRIES][300];
+static char spawn_argv[RORTHOX_ARGUMENT_BLOCK_SIZE + 8];
+static unsigned int spawn_argv_len;
+static const void *spawn_env;
+static unsigned int spawn_env_len;
+static unsigned int spawn_flags;
+static const char environment_block[] = "PATH=x\0A=1";
+
+char *user_getenv(const char *name)
+{
+    return strcmp(name, "PATH") == 0 ? (char *)path_value : 0;
+}
+
+const char *user_rorthox_environment(unsigned int *length)
+{
+    if (length)
+        *length = sizeof(environment_block);
+    return environment_block;
+}
+
+int user_rorthox_spawn(const char *path, const void *argv, unsigned int argv_len, const void *env,
+                       unsigned int env_len, unsigned int flags)
+{
+    if (tries < TRIES && strlen(path) < sizeof(tried[0]))
+        strcpy(tried[tries], path);
+    tries++;
+    spawn_argv_len = argv_len;
+    if (argv_len <= sizeof(spawn_argv))
+        memcpy(spawn_argv, argv, argv_len);
+    spawn_env = env;
+    spawn_env_len = env_len;
+    spawn_flags = flags;
+    for (const struct answer *a = answers; a && a->path; a++)
+    {
+        if (strcmp(a->path, path) == 0)
+            return a->result;
+    }
+    return -ENOENT;
+}
+
+// rorthox_argument_block: <expected> is the block's length (its bytes are the words, each with its
+// NUL) or the error; nothing past the block is written.
+static int block_case(const char *const *words, unsigned int size, int expected)
+{
+    static char out[2 * RORTHOX_ARGUMENT_BLOCK_SIZE];
+    memset(out, 0x5A, sizeof(out));
+    int res = user_rorthox_argument_block(words, out, size);
+    if (res != expected)
+        return fail(expected < 0 ? "the block was not refused" : "the block has another length");
+    if (res < 0)
+        return 0;
+    int at = 0;
+    for (int i = 0; words[i]; i++)
+    {
+        if (strcmp(out + at, words[i]) != 0)
+            return fail("a word in the block differs");
+        at += strlen(words[i]) + 1;
+    }
+    if (at != res)
+        return fail("the block holds more than the words");
+    for (unsigned int i = res; i < sizeof(out); i++)
+    {
+        if ((unsigned char)out[i] != 0x5A)
+            return fail("a byte past the block was written");
+    }
+    return 0;
+}
+
+static int block_body(void *a)
+{
+    static char long_words[10][RORTHOX_COMMAND_ARGUMENT_SIZE + 1];
+    static const char *many[MAX + 2];
+    int k = 0;
+    // 1..9: words of 511 bytes, 10: one of 512.
+    for (int i = 0; i < 10; i++)
+    {
+        memset(long_words[i], 'a' + i, sizeof(long_words[i]));
+        long_words[i][i < 9 ? RORTHOX_COMMAND_ARGUMENT_SIZE - 1 : RORTHOX_COMMAND_ARGUMENT_SIZE] = 0;
+    }
+    switch (*(int *)a)
+    {
+    case 0:
+        return block_case((const char *[]){0}, 100, -EINVARG);
+    case 1:
+        return block_case((const char *[]){"x", 0}, 100, 2);
+    case 2:
+        return block_case((const char *[]){"blank.elf", "a", "two words?", 0}, 100, 10 + 2 + 11);
+    case 3:
+        return block_case((const char *[]){"blank.elf", "", "b", 0}, 100, -EINVARG);
+    case 4: // exactly the room, and one byte less
+        return block_case((const char *[]){"ab", "cd", 0}, 6, 6);
+    case 5:
+        return block_case((const char *[]){"ab", "cd", 0}, 5, -EINVARG);
+    case 6:
+        return block_case((const char *[]){long_words[0], "x", 0}, 4096, RORTHOX_COMMAND_ARGUMENT_SIZE + 2);
+    case 7:
+        return block_case((const char *[]){"x", long_words[9], 0}, 4096, -EINVARG);
+    case 8: // 8 words of 511 fill 4096 bytes; a 9th is too many even with more room
+        for (k = 0; k < 8; k++)
+            many[k] = long_words[k];
+        many[k] = 0;
+        return block_case(many, 8192, RORTHOX_ARGUMENT_BLOCK_SIZE);
+    case 9:
+        for (k = 0; k < 9; k++)
+            many[k] = long_words[k];
+        many[k] = 0;
+        return block_case(many, 8192, -EINVARG);
+    case 10: // MAX words, then MAX + 1
+    case 11:
+        for (k = 0; k < MAX + (*(int *)a == 11); k++)
+            many[k] = "w";
+        many[k] = 0;
+        return block_case(many, 4096, *(int *)a == 11 ? -EINVARG : 2 * MAX);
+    }
+    return NOT_REACHED;
+}
+
+struct search
+{
+    const char *path; // PATH, or NULL for none
+    const char *name;
+    struct answer answers[4];
+    int result;
+    const char *tries[8]; // the paths spawn must get, in order
+};
+
+static const struct search searches[] = {
+    // The default PATH: each entry, the name and then name.elf; nothing found.
+    {"0:/bin/;0:/", "ls", {{0}}, -ENOENT, {"0:/bin/ls", "0:/bin/ls.elf", "0:/ls", "0:/ls.elf"}},
+    // A '/' is added to an entry without one; found at name.elf in the second entry.
+    {"0:/T;0:/", "x", {{"0:/x.elf", 7}}, 7, {"0:/T/x", "0:/T/x.elf", "0:/x", "0:/x.elf"}},
+    // A name with a '.' gets no .elf try.
+    {"0:/bin/;0:/", "a.elf", {{0}}, -ENOENT, {"0:/bin/a.elf", "0:/a.elf"}},
+    {"0:/bin/;0:/", "a.b", {{"0:/a.b", 3}}, 3, {"0:/bin/a.b", "0:/a.b"}},
+    // The first find wins, and a name without .elf is tried first.
+    {"0:/;0:/bin/", "x", {{"0:/x", 4}, {"0:/x.elf", 5}}, 4, {"0:/x"}},
+    // Any error but -ENOENT stops the search (a non-ELF file, a full process table).
+    {"0:/bin/;0:/", "x", {{"0:/bin/x", -EINFORMAT}, {"0:/x", 9}}, -EINFORMAT, {"0:/bin/x"}},
+    {"0:/bin/;0:/", "x", {{"0:/bin/x.elf", -EISTKN}}, -EISTKN, {"0:/bin/x", "0:/bin/x.elf"}},
+    // A name with '/' or ':' is spawned once, as it is.
+    {"0:/bin/;0:/", "sub/x", {{0}}, -ENOENT, {"sub/x"}},
+    {"0:/bin/;0:/", "0:/x", {{"0:/x", 6}}, 6, {"0:/x"}},
+    {"0:/bin/;0:/", "./x", {{0}}, -ENOENT, {"./x"}},
+    // Empty entries are skipped; no PATH or an empty one tries nothing.
+    {";;0:/;", "x", {{0}}, -ENOENT, {"0:/x", "0:/x.elf"}},
+    {0, "x", {{0}}, -ENOENT, {0}},
+    {"", "x", {{0}}, -ENOENT, {0}},
+    // A relative entry is joined the same way.
+    {"sub", "x", {{0}}, -ENOENT, {"sub/x", "sub/x.elf"}},
+};
+
+// Long paths: the entry "0:/" + 251 'p' (254 characters, no '/') + '/' + the name. 259
+// characters ("xxxx") is the longest spawn takes: it is tried, and its .elf try is -EINVARG, which
+// stops the search; one more ("xxxxx") is -EINVARG before any try.
+static char long_entry[300];
+static char long_try[300];
+
+static int search_body(void *a)
+{
+    int i = *(int *)a;
+    int nsearches = sizeof(searches) / sizeof(searches[0]);
+    const struct search *s;
+    struct search built = {0};
+    if (i < nsearches)
+        s = &searches[i];
+    else if (i <= nsearches + 1)
+    {
+        strcpy(long_entry, "0:/");
+        memset(long_entry + 3, 'p', 251);
+        long_entry[254] = 0;
+        strcpy(long_try, long_entry);
+        strcpy(long_try + 254, "/xxxx");
+        built.path = long_entry;
+        built.name = i == nsearches ? "xxxx" : "xxxxx";
+        built.result = -EINVARG;
+        built.tries[0] = i == nsearches ? long_try : 0;
+        if (i == nsearches && strlen(long_try) != 259)
+            return fail("the long path is not 259 characters");
+        s = &built;
+    }
+    else
+        return NOT_REACHED;
+    path_value = s->path;
+    answers = s->answers;
+    tries = 0;
+    const char argv[] = "prog\0arg";
+    int res = user_rorthox_find_and_spawn(s->name, argv, sizeof(argv), 0x40);
+    if (res != s->result)
+        return fail("another result than the search should give");
+    int n = 0;
+    while (n < 8 && s->tries[n])
+        n++;
+    if (tries != n)
+        return fail("another number of tries");
+    for (int k = 0; k < n; k++)
+    {
+        if (strcmp(tried[k], s->tries[k]) != 0)
+            return fail("another path tried");
+    }
+    if (n && (spawn_argv_len != sizeof(argv) || memcmp(spawn_argv, argv, sizeof(argv)) != 0 ||
+              spawn_flags != 0x40))
+        return fail("spawn did not get the arguments and flags");
+    if (n && (spawn_env != environment_block || spawn_env_len != sizeof(environment_block)))
+        return fail("spawn did not get the program's environment");
+    return 0;
+}
+
+// rorthox_spawn_line: the words go as a block to the program words[0] names, with the background
+// flag when asked; *pid is set only on success.
+static int spawn_line_body(void *a)
+{
+    int i = *(int *)a;
+    static const struct answer found[] = {{"0:/blank.elf", 12}, {"0:/bad", -EINFORMAT}, {0}};
+    path_value = "0:/bin/;0:/";
+    answers = found;
+    tries = 0;
+    int pid = -77;
+    const char *const words[] = {i == 2 ? "bad" : "blank", "one", "two", 0};
+    const char *const empty[] = {"blank", "", 0};
+    int res = user_rorthox_spawn_line(i == 3 ? empty : words, i == 1, &pid);
+    if (i == 2)
+        return res != -EINFORMAT || pid != -77 ? fail("the spawn error was not returned, or *pid changed") : 0;
+    if (i == 3)
+        return res != -EINVARG || pid != -77 || tries ? fail("an empty word reached spawn") : 0;
+    if (i > 3)
+        return NOT_REACHED;
+    if (res != 0 || pid != 12)
+        return fail("no success with the child's pid");
+    if (spawn_argv_len != 14 || memcmp(spawn_argv, "blank\0one\0two", 14) != 0)
+        return fail("spawn did not get the words as a block");
+    if (spawn_flags != (i == 1 ? RORTHOX_SPAWN_BACKGROUND : 0u))
+        return fail("spawn did not get the background flag as asked");
+    return 0;
+}
+
 static int cases;
 static int failed;
 static char current[120];
@@ -604,6 +869,34 @@ int main(void)
 
     run(parse_repeat_body, 0, "parse, 40 calls in a row");
     run(run_repeat_body, 0, "system_run, 60 runs in a row");
+
+    // The argument block, the PATH search and spawn_line: each table runs until NOT_REACHED.
+    struct
+    {
+        int (*body)(void *);
+        const char *what;
+        int expected;
+    } tables[] = {
+        {block_body, "argument block", 12},
+        {search_body, "PATH search", sizeof(searches) / sizeof(searches[0]) + 2},
+        {spawn_line_body, "spawn_line", 4},
+    };
+    for (int t = 0; t < 3; t++)
+    {
+        int i = 0;
+        for (;; i++)
+        {
+            label(tables[t].what, "", i + 1);
+            if (run(tables[t].body, &i, current) == NOT_REACHED)
+                break;
+        }
+        cases++;
+        if (i != tables[t].expected)
+        {
+            printf("  FAIL %s: %d of %d cases ran\n", tables[t].what, i, tables[t].expected);
+            failed++;
+        }
+    }
 
     printf("shell-command host check: %d of %d cases failed\n", failed, cases);
     return failed ? 1 : 0;

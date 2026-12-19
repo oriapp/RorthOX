@@ -158,12 +158,11 @@ step() {
 # hold_step <tag> <mode>: filetest.elf <mode> opens 16 handles and waits for a key (it says so on the log): the table
 # holds them; after the key it ends (hold) or faults (crash) and the table is empty again.
 hold_step() {
-    local tag="$1" mode="$2" ready
+    local tag="$1" mode="$2"
     [ "$alive" = 1 ] || return 1
     wait_shell "$RUN_TIMEOUT" || { alive=0; return 1; }
-    ready=$(log_count '^# ready filetest$')
     start_program "filetest.elf $mode"
-    if wait_ready filetest $((ready + 1)) "$RUN_TIMEOUT"; then
+    if wait_ready filetest 1 "$RUN_TIMEOUT"; then
         wait_open 16 10 || true
         qemu_cmd "sendkey k"
     fi

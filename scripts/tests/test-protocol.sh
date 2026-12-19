@@ -6,8 +6,8 @@
 # says so), main returning 3 (the kernel logs status 3 once, before "# end"), arguments, bad pointers to
 # syscalls 26 and 27 (every one refused, nothing written), a ring-3
 # page fault (exactly one "# fault", then one "# end", and the shell still starts programs), a child started
-# through syscall 6 with control bytes after "//" in its path, and "blank.elf//taptest.elf" typed at the shell
-# (both are named by the path the kernel read, 0:/blank.elf). Two more boots
+# through syscall 6 with control bytes after "//" in its path (named by the path the kernel read, 0:/blank.elf)
+# and "blank.elf//taptest.elf" typed at the shell (refused, nothing runs). Two more boots
 # end QEMU through the exit device: the guest's status 0 and 1 must come back as the QEMU status.
 #
 # Before that, a host check (scripts/tests/host/protocol.c) of the real kernel/klog/protocol.c: every kind of
@@ -132,13 +132,12 @@ if wait_shell "$BOOT_TIMEOUT"; then
         "$(lines "$Q_RUN_LOG" '^# (exit|end) .*blank' | tr '\n' '|')" = "# exit 0 0:/blank.elf|# end 0:/blank.elf|"
     check_that "badname: nothing after \"//\" reaches the log" test "$(log_count forged)" = 0
 
-    # Typed at the shell: the program after "//" is not the one that ran, and gets no status.
+    # Typed at the shell, spawn refuses the path: no program runs (so no status either) and the shell asks again.
+    ends=$(log_count "^# end ")
     track_program blank.elf
     type_line "blank.elf//taptest.elf"
-    end_program "$RUN_TIMEOUT" || true
-    check_that "blank.elf//taptest.elf: blank.elf ran, status 0" test "${Q_STATUS:-}" = 0
-    check_that "blank.elf//taptest.elf: no status for taptest.elf" test \
-        "$(program_status taptest.elf "$Q_RUN_LOG" || echo none)" = none
+    wait_shell "$RUN_TIMEOUT" || true
+    check_that "blank.elf//taptest.elf: no program ran" test "$(log_count "^# end ")" = "$ends"
 fi
 qemu_stop || true
 check_that "the shell wrote its ready marker" test "$(log_count '^# ready shell$')" -ge 1

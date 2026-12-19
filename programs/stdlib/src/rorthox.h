@@ -68,6 +68,24 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
 
 int rorthox_system_run(const char *command);
 
+// Builds spawn's argument block (include/rorthox/process.h) from the NULL-terminated <words> in
+// <out>: returns its length in bytes, or -EINVARG for no word, more than
+// RORTHOX_MAX_COMMAND_ARGUMENTS words, an empty word, one of RORTHOX_COMMAND_ARGUMENT_SIZE bytes
+// or more, or a block longer than <size> (or RORTHOX_ARGUMENT_BLOCK_SIZE); <out> is then undefined.
+int rorthox_argument_block(const char *const *words, char *out, unsigned int size);
+// Starts <name> with spawn and the program's environment (docs/processes.md "Starting programs").
+// A name with '/' or ':' is spawned as it is. Otherwise each ';'-separated entry of PATH is tried
+// in order (empty entries are skipped) as entry + '/' (unless it ends in one) + name and, for a
+// name without '.', name + ".elf" right after it. Only -ENOENT moves on; a joined path that spawn
+// refuses (108 bytes or more once resolved) is -EINVARG and stops the search. Returns the child's
+// pid, -ENOENT when no try found a file (no PATH: no tries), else the error of the try that
+// stopped the search.
+int rorthox_find_and_spawn(const char *name, const void *argv, unsigned int argv_len, unsigned int flags);
+// Starts the NULL-terminated <words> as a command: words[0] through rorthox_find_and_spawn, all of
+// them as its arguments, with RORTHOX_SPAWN_BACKGROUND when <background>. Returns 0 and the
+// child's pid in *pid, or an error and leaves *pid alone.
+int rorthox_spawn_line(const char *const *words, bool background, int *pid);
+
 // The program's environment as one block for a program it starts: *length (when not NULL) gets its
 // length in bytes, NAME=VALUE entries each with its NUL (stdlib.h: getenv, setenv, unsetenv).
 const char *rorthox_environment(unsigned int *length);

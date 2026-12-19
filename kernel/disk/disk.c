@@ -6,6 +6,7 @@
 #include "include/kernel/init.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/sys.h"
+#include "include/kernel/kconfig.h"
 #include "include/kernel/assert.h"
 #include "include/kernel/time/pit.h"
 #include "idt/idt.h"
@@ -685,6 +686,18 @@ int disk_search_and_init(void)
 }
 device_initcall(disk_search_and_init);
 
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+// Test witnesses (debug and test builds only), read from outside by the disk-concurrency test: how
+// many waiters ata_interrupt woke, and how many of those it resumed straight from ring 3. No timing
+// shows the switch reliably, and a count of IRQ 14 alone doesn't either: how many of them find a
+// waiter depends on how much host CPU QEMU gets.
+static volatile struct
+{
+    unsigned int wakes;
+    unsigned int direct;
+} ata_test_counts;
+#endif
+
 // IRQ 14 is only a wakeup: the waiter reads the status itself. Reading it here as well clears
 // the drive's pending interrupt (ATA-6 6.3), so its next INTRQ is a new edge for the PIC even
 // when nobody waits. In QEMU the boot's polled reads leave one request in the slave PIC: it comes
@@ -697,8 +710,17 @@ static void ata_interrupt(struct interrupt_frame *frame)
 {
     (void)insb(ATA_STATUS);
     struct task *woken = wake_up_one(&ata_queue);
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+    if (woken)
+    {
+        ata_test_counts.wakes++;
+    }
+#endif
     if (woken && (frame->cs & 3) == 3)
     {
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+        ata_test_counts.direct++;
+#endif
         // task_resume doesn't come back here: send the EOI (slave, then master) and count this
         // callback out first, as the timer does before task_next.
         pic_send_eoi(ATA_IRQ_VECTOR);

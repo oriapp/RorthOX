@@ -5,12 +5,25 @@
 #include "rorthox.h"
 #include "tap.h"
 #include "string.h"
+#include "../../../include/rorthox/environment.h"
 
 // A current directory with its NUL at most (syscalls 35 and 36).
 #define SHELL_PATH_SIZE 260
+// Background programs the shell still has to reap: more than there are process slots.
+#define SHELL_JOBS 16
+// How much of a background program's name the shell keeps for its status line.
+#define SHELL_JOB_NAME_SIZE 32
 
 // Lines typed at this shell, for Up and Down.
 static struct rorthox_history history;
+
+// Programs started with a trailing '&' that haven't been reaped yet (pid 0: a free entry).
+struct shell_job
+{
+    int pid;
+    char name[SHELL_JOB_NAME_SIZE];
+};
+static struct shell_job jobs[SHELL_JOBS];
 
 // 1 if <word> is exactly <name>.
 static int shell_word_is(const char *word, const char *name)
@@ -19,26 +32,106 @@ static int shell_word_is(const char *word, const char *name)
     return strlen(word) == length && strncmp(word, name, length) == 0;
 }
 
-// The built-in commands: cd [dir] (no dir: 0:/) and pwd. Returns 1 if the line was one.
-static int shell_builtin(const char *line)
+// 1 if <name> is an environment name: [A-Za-z_][A-Za-z0-9_]*, 1-31 characters.
+static int shell_name_ok(const char *name)
 {
-    char words[1024];
-    strncpy(words, line, sizeof(words));
-    char *name = strtok(words, " ");
-    if (!name)
+    int i = 0;
+    for (; name[i]; i++)
     {
-        return 0;
+        char c = name[i];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        if (i >= RORTHOX_ENVIRONMENT_NAME_MAX || (!letter && (i == 0 || !isdigit(c))))
+        {
+            return 0;
+        }
     }
-    char *argument = strtok(NULL, " ");
-    char *extra = strtok(NULL, " ");
-    if (shell_word_is(name, "cd"))
+    return i > 0;
+}
+
+// Splits <line> at spaces in place into words (at most RORTHOX_MAX_COMMAND_ARGUMENTS, the caller
+// checked), with a NULL after the last. Returns how many.
+static int shell_split(char *line, char **words)
+{
+    int count = 0;
+    char *word = strtok(line, " ");
+    while (word && count < RORTHOX_MAX_COMMAND_ARGUMENTS)
     {
-        if (extra)
+        words[count++] = word;
+        word = strtok(NULL, " ");
+    }
+    words[count] = NULL;
+    return count;
+}
+
+// A word that is exactly $NAME becomes NAME's value, or goes when NAME is unset or empty.
+// Returns how many words are left, with a NULL after the last.
+static int shell_expand(char **words, int count)
+{
+    int kept = 0;
+    for (int i = 0; i < count; i++)
+    {
+        char *word = words[i];
+        if (word[0] == '$' && shell_name_ok(word + 1))
+        {
+            word = getenv(word + 1);
+            if (!word || !word[0])
+            {
+                continue;
+            }
+        }
+        words[kept++] = word;
+    }
+    words[kept] = NULL;
+    return kept;
+}
+
+// set: lists the environment, one NAME=VALUE a line.
+static void shell_set_list(void)
+{
+    unsigned int length;
+    const char *block = rorthox_environment(&length);
+    for (unsigned int at = 0; at < length; at += strlen(block + at) + 1)
+    {
+        printf("%s\n", block + at);
+    }
+}
+
+// set NAME=value: an empty value removes NAME.
+static void shell_set(const char *assignment)
+{
+    char name[RORTHOX_ENVIRONMENT_NAME_MAX + 2];
+    int length = 0;
+    while (assignment[length] && assignment[length] != '=')
+    {
+        length++;
+    }
+    if (!assignment[length])
+    {
+        print("set: NAME=value\n");
+        return;
+    }
+    // A longer name is refused by setenv and unsetenv anyway.
+    strncpy(name, assignment, length + 1 < (int)sizeof(name) ? length + 1 : (int)sizeof(name));
+    const char *value = assignment + length + 1;
+    int res = value[0] ? setenv(name, value) : unsetenv(name);
+    if (res < 0)
+    {
+        printf("set: %s: error %i\n", assignment, res);
+    }
+}
+
+// The built-in commands: cd [dir] (no dir: 0:/), pwd, set and set NAME=value. Returns 1 if the
+// command was one.
+static int shell_builtin(char **words, int count)
+{
+    if (shell_word_is(words[0], "cd"))
+    {
+        if (count > 2)
         {
             print("cd: one directory at most\n");
             return 1;
         }
-        const char *dir = argument ? argument : "0:/";
+        const char *dir = count > 1 ? words[1] : "0:/";
         int res = rorthox_chdir(dir);
         if (res < 0)
         {
@@ -46,7 +139,7 @@ static int shell_builtin(const char *line)
         }
         return 1;
     }
-    if (shell_word_is(name, "pwd"))
+    if (shell_word_is(words[0], "pwd"))
     {
         char cwd[SHELL_PATH_SIZE];
         int res = rorthox_getcwd(cwd, sizeof(cwd));
@@ -58,7 +151,96 @@ static int shell_builtin(const char *line)
         printf("%s\n", cwd);
         return 1;
     }
+    if (shell_word_is(words[0], "set"))
+    {
+        if (count > 2)
+        {
+            print("set: one NAME=value at most\n");
+        }
+        else if (count == 2)
+        {
+            shell_set(words[1]);
+        }
+        else
+        {
+            shell_set_list();
+        }
+        return 1;
+    }
     return 0;
+}
+
+// Keeps a background program for shell_reap. With every entry taken it isn't kept: the kernel
+// drops its status once the parent has too many.
+static void shell_job_add(int pid, const char *name)
+{
+    for (int i = 0; i < SHELL_JOBS; i++)
+    {
+        if (!jobs[i].pid)
+        {
+            jobs[i].pid = pid;
+            strncpy(jobs[i].name, name, sizeof(jobs[i].name));
+            return;
+        }
+    }
+}
+
+// Reaps the background programs that have ended, with a line for a nonzero status.
+static void shell_reap(void)
+{
+    for (int i = 0; i < SHELL_JOBS; i++)
+    {
+        if (!jobs[i].pid)
+        {
+            continue;
+        }
+        int status = 0;
+        int res = rorthox_wait(jobs[i].pid, &status, RORTHOX_WAIT_NOHANG);
+        if (res == 0)
+        {
+            continue;
+        }
+        // -ECHILD: the kernel dropped its status.
+        if (res > 0 && status != 0)
+        {
+            printf("%s: status %i\n", jobs[i].name, status);
+        }
+        jobs[i].pid = 0;
+    }
+}
+
+// Starts a program and, unless it runs in the background, waits until it ends.
+static void shell_run(char **words, bool background)
+{
+    int pid;
+    int res = rorthox_spawn_line((const char *const *)words, background, &pid);
+    if (res == -ENOENT)
+    {
+        printf("%s: not found\n", words[0]);
+        return;
+    }
+    if (res < 0)
+    {
+        printf("%s: error %i\n", words[0], res);
+        return;
+    }
+    if (background)
+    {
+        shell_job_add(pid, words[0]);
+        printf("[%i]\n", pid);
+        return;
+    }
+
+    int status = 0;
+    res = rorthox_wait(pid, &status, 0);
+    if (res < 0)
+    {
+        printf("%s: error %i\n", words[0], res);
+    }
+    else if (status != 0)
+    {
+        printf("%s: status %i\n", words[0], status);
+    }
 }
 
 int main(int argc, char const *argv[])
@@ -66,6 +248,7 @@ int main(int argc, char const *argv[])
     print("Codename Spectrum\n");
     print(RORTHOX_NAME " v" RORTHOX_VERSION "\n");
     while (1) {
+        shell_reap();
         print("> ");
         tap_ready("shell");
         char buf[1024];
@@ -74,15 +257,23 @@ int main(int argc, char const *argv[])
         print("\n");
         rorthox_history_add(&history, buf);
 
-        int words = rorthox_command_word_count(buf);
-        if (words > RORTHOX_MAX_COMMAND_ARGUMENTS)
+        if (rorthox_command_word_count(buf) > RORTHOX_MAX_COMMAND_ARGUMENTS)
         {
             printf("Too many words (maximum %i).\n", RORTHOX_MAX_COMMAND_ARGUMENTS);
             continue;
         }
-        if (words > 0 && !shell_builtin(buf))
+        char *words[RORTHOX_MAX_COMMAND_ARGUMENTS + 1];
+        int count = shell_split(buf, words);
+        // A separate '&' at the end, as typed (not from a $NAME), runs the program in the background.
+        bool background = count > 0 && shell_word_is(words[count - 1], "&");
+        if (background)
         {
-            rorthox_system_run(buf);
+            words[--count] = NULL;
+        }
+        count = shell_expand(words, count);
+        if (count > 0 && !shell_builtin(words, count))
+        {
+            shell_run(words, background);
         }
     }
     return 0;

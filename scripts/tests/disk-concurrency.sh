@@ -8,8 +8,12 @@
 # notes on the debug log, the programs' exit statuses are the kernel's "# exit" lines:
 #  ticker:   a task that sleeps 20 ms in a loop while another starts the 4 MiB program: its longest
 #            gap between two wake-ups stays small against the time the load took.
-#  busy:     the same load once alone and once while a task runs in ring 3 without ever sleeping:
-#            the load takes about as long (the disk interrupt resumes the loader at once).
+#  busy:     a 1 MiB load while a task runs in ring 3 without ever sleeping, for as long as the load
+#            lasts: the disk interrupt resumes the loader at once, straight from that task, on nearly
+#            every wake (two counters of the kernel, read from outside: waiters woken, and those
+#            resumed from ring 3). Control: with no other task, almost none of the wakes are. No
+#            time is compared: how long the load takes depends on how much host CPU QEMU gets, and
+#            a throttled drive catches up a late wake-up.
 #  writers:  two tasks write and read back 256 KiB files at the same time: both files are right on
 #            the image (mtools, fsck.fat -n), and the writers take turns: no single call waits for
 #            the other's whole loop (the lock is handed on, not grabbed again).
@@ -35,9 +39,14 @@ RUN_TIMEOUT="${RUN_TIMEOUT:-90}"
 PROGRAM=programs/diskconc/build/diskconc.elf
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/disk-concurrency
 BIG_BYTES=$((4 * 1024 * 1024))
+MID_BYTES=$((1024 * 1024))
 THROTTLE=$((2 * 1024 * 1024))
-SPAN=300        # ticks the ticker and the spinner run
+SPAN=300        # ticks the ticker runs
+SPIN_LIMIT=$((RUN_TIMEOUT * 100)) # ticks, at most, the spinner runs (it stops when the load has ended; a hang ends the step)
 MIN_LOAD=20     # ticks the load must take, else it proves nothing
+MIN_WAKES=20    # waits for the disk a load must have, else it proves nothing
+MIN_DIRECT_PERCENT=90 # of the loader's wakes that the spinner must have switched to at once
+MAX_ALONE_PERCENT=5   # the same, at most, with no other task running
 WRITE_KIB=256
 LOOPS=20
 mkdir -p "$OUT"
@@ -51,6 +60,10 @@ HOLDERS=$((0x$MAX_PROCESSES - 2))
 read -r FD_TABLE FD_BYTES < <(i686-elf-nm -S "$OUT/kernel.elf" | awk '$4 == "file_descriptors" { print "0x" $1, "0x" $2 }') || true
 [ -n "${FD_BYTES:-}" ] || { echo "disk-concurrency: setup failed: file_descriptors not in the kernel" >&2; exit 1; }
 FD_BYTES=$((FD_BYTES))
+# The kernel's two counters of the disk interrupt (a test-build static, two uint32_t: waiters it woke, and of those
+# the ones it resumed straight from ring 3).
+ATA_ADDR=$(i686-elf-nm "$OUT/kernel.elf" | awk '$3 == "ata_test_counts" { print "0x" $1 }') || true
+[ -n "${ATA_ADDR:-}" ] || { echo "disk-concurrency: setup failed: ata_test_counts not in the kernel (a test build is needed)" >&2; exit 1; }
 hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
 
 IMG="$OUT/disk.bin"
@@ -60,6 +73,12 @@ cp "$PROGRAM" "$OUT/big.elf"
 truncate -s "$BIG_BYTES" "$OUT/big.elf"
 mcopy -o -i "$IMG" "$OUT/big.elf" ::big.elf
 rm -f "$OUT/big.elf"
+# A smaller program for the busy case: the spinner keeps the CPU busy for as long as the load lasts, and under host
+# load that is long (QEMU's disk threads wait for CPU time), so the case has no more disk work than it needs.
+cp "$PROGRAM" "$OUT/mid.elf"
+truncate -s "$MID_BYTES" "$OUT/mid.elf"
+mcopy -o -i "$IMG" "$OUT/mid.elf" ::mid.elf
+rm -f "$OUT/mid.elf"
 
 # pattern <seed> <bytes> <file>: the bytes programs/diskconc's pattern() gives, from 0.
 pattern() {
@@ -71,6 +90,13 @@ open_files() {
     qemu_cmd "pmemsave $FD_TABLE $FD_BYTES \"$Q_OUT/fd.bin\""
     wait_file "$Q_OUT/fd.bin" "$FD_BYTES" || { echo -1; return; }
     od -An -v -tx4 -w4 "$Q_OUT/fd.bin" | awk '$1 != "00000000" { n++ } END { print n + 0 }'
+}
+# ata_counts: the kernel's two counters read from guest memory, "<wakes> <direct>"; "-1 -1" if the read failed.
+ata_counts() {
+    rm -f "$Q_OUT/ata.bin"
+    qemu_cmd "pmemsave $ATA_ADDR 8 \"$Q_OUT/ata.bin\""
+    wait_file "$Q_OUT/ata.bin" 8 || { echo "-1 -1"; return; }
+    od -An -v -tu4 -w8 "$Q_OUT/ata.bin" | tr -s ' ' | sed 's/^ //'
 }
 # note <log> <regex>: the value (last word) of the first note line that matches, nothing if none.
 note() { tr -d '\r' < "$1" | grep -aE -- "^# $2 [0-9]+\$" | head -n 1 | awk '{ print $NF }'; }
@@ -86,16 +112,18 @@ exits() {
 BIGS=0
 alive=1
 # step <tag> <programs ended> <command>: run the command at the shell, wait until that many diskconc.elf have ended
-# (a case starts others), and, for a command that starts big.elf, until it has ended too. Log in <tag>.log.
+# (a case starts others), and, for a command that starts big.elf or mid.elf, until that has ended too. Log in <tag>.log.
+# With MARK set (a regex): once the log has a line that matches, the kernel counters are read into c_mark.
 step() {
     local tag="$1" ends="$2" command="$3"
     [ "$alive" = 1 ] || return 1
     wait_shell "$RUN_TIMEOUT" || { alive=0; return 1; }
     start_program "$command"
+    if [ -n "${MARK:-}" ]; then wait_log "$MARK" "$RUN_TIMEOUT" && c_mark=$(ata_counts) || alive=0; fi
     end_program "$RUN_TIMEOUT" "$ends" || alive=0
-    if [ "$alive" = 1 ] && [[ "$command" == *big.elf* ]]; then
+    if [ "$alive" = 1 ] && [[ "$command" == *big.elf* || "$command" == *mid.elf* ]]; then
         BIGS=$((BIGS + 1))
-        wait_log '^# end ([^ ]*/)?big[.]elf$' "$RUN_TIMEOUT" "$BIGS" || alive=0
+        wait_log '^# end ([^ ]*/)?(big|mid)[.]elf$' "$RUN_TIMEOUT" "$BIGS" || alive=0
         run_log
     fi
     cp "$Q_RUN_LOG" "$OUT/$tag.log"
@@ -107,9 +135,13 @@ Q_DRIVE_OPTS="throttling.bps-read=$THROTTLE"
 qemu_start "$IMG" "$OUT"
 unset Q_DRIVE_OPTS
 if wait_shell "$BOOT_TIMEOUT"; then
+    c_start=$(ata_counts)
     step alone 1 "diskconc.elf load big.elf quit" || true
+    c_alone=$(ata_counts)
     step ticker 2 "diskconc.elf ticker $SPAN big.elf" || true
-    step busy 2 "diskconc.elf spin $SPAN big.elf" || true
+
+    MARK='^# spin begin [0-9]+$' step busy 2 "diskconc.elf spin $SPIN_LIMIT mid.elf" || true
+    c_after=$(ata_counts)
     step writers 2 "diskconc.elf writers a.bin b.bin $WRITE_KIB" || true
     step loaders $((LOOPS + 2)) "diskconc.elf loaders big.elf $LOOPS" || true
     step holders $((HOLDERS + 1)) "diskconc.elf holders $HOLDERS" || true
@@ -129,13 +161,28 @@ alone=$(note "$OUT/alone.log" 'load ticks')
 loaded=$(note "$OUT/ticker.log" 'load ticks')
 gap=$(note "$OUT/ticker.log" 'ticker gap')
 busy=$(note "$OUT/busy.log" 'load ticks')
+# delta <field 1 = wakes, 2 = direct> <counters before> <counters after>: the growth in one step (-1 if a read failed).
+delta() { local a b; a=$(echo "$2" | cut -d' ' -f"$1"); b=$(echo "$3" | cut -d' ' -f"$1"); [ "${a:--1}" -ge 0 ] && [ "${b:--1}" -ge 0 ] && echo $((b - a)) || echo -1; }
+alone_wakes=$(delta 1 "${c_start:--1 -1}" "${c_alone:--1 -1}")
+alone_direct=$(delta 2 "${c_start:--1 -1}" "${c_alone:--1 -1}")
+busy_wakes=$(delta 1 "${c_mark:--1 -1}" "${c_after:--1 -1}")
+busy_direct=$(delta 2 "${c_mark:--1 -1}" "${c_after:--1 -1}")
 echo "  load alone ${alone:-?} ticks; with the ticker ${loaded:-?} (its longest gap ${gap:-?}); with the spinner ${busy:-?}"
+echo "  waiters woken (resumed from ring 3): alone $alone_wakes ($alone_direct), with the spinner $busy_wakes ($busy_direct)"
 tap_check "ticker: its program's results" "$OUT/ticker.log"
 check_that "the 4 MiB load takes a while (the cases mean something)" test "${alone:-0}" -ge "$MIN_LOAD"
 limit=$(( ${loaded:-0} / 4 > 5 ? ${loaded:-0} / 4 : 5 ))
 check_that "ticker: its longest gap is a small part of the load" test "${gap:-9999}" -le "$limit" -a "${loaded:-0}" -ge "$MIN_LOAD"
 tap_check "busy: its program's results" "$OUT/busy.log"
-check_that "busy: the load takes about as long with a task that never sleeps" test "${busy:-9999}" -le $((${alone:-0} * 2 + 5)) -a "${busy:-0}" -ge "$MIN_LOAD"
+# Control: with no other task to run, the disk interrupt finds the loader waiting from the idle loop (ring 0), so almost
+# no wake is a switch from ring 3. (Not none: the shell is still in ring 3 for a moment after it started the program.)
+alone_idle() { [ "${alone_wakes:--1}" -ge "$MIN_WAKES" ] && [ $((alone_direct * 100)) -le $((alone_wakes * MAX_ALONE_PERCENT)) ]; }
+check_that "alone: the loader waited for the disk and almost no wake was a switch from ring 3 (control)" alone_idle
+# With a task that is always ready in ring 3 (the spinner runs as long as the load does) every disk interrupt that finds
+# a waiter comes in ring 3, and the kernel switches to the waiter at once. Counted over the wakes, not over the interrupts:
+# how many interrupts find a waiter depends on how much host CPU QEMU gets.
+straight_from_spinner() { [ "${busy_wakes:--1}" -ge "$MIN_WAKES" ] && [ $((busy_direct * 100)) -ge $((busy_wakes * MIN_DIRECT_PERCENT)) ]; }
+check_that "busy: nearly every wake of the loader was a switch straight from the spinner" straight_from_spinner
 both_end_clean() { exits "$OUT/ticker.log" 3 0 && exits "$OUT/busy.log" 3 0; }
 check_that "ticker, busy: the programs ended with status 0" both_end_clean
 

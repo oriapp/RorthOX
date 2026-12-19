@@ -134,6 +134,8 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
     {
         exception_fatal_stop(interrupt, frame, cr2, "Failed to terminate faulting process");
     }
+    // A normal exit prints nothing (the parent gets the status); a program the CPU stopped does
+    print("Process was terminated\n");
 
     task_next();
 }

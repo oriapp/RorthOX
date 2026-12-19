@@ -589,8 +589,6 @@ int process_terminate(struct process *process)
     protocol_line(PROTOCOL_END, 0, process->filename);
     kfree(process);
 
-    print("Process was terminated\n"); // Replace with something. do something cool
-
     return 0;
 }
 

@@ -12,10 +12,9 @@
 # QEMU part: programs/pagetest fills heap blocks with 0xA5, frees them and asks for less; first
 # fit must give back the same blocks (checked), and they must read as zero; syscalls still accept
 # only the requested bytes. Every check is a TAP result: the plan must match, none may be "not ok",
-# and the program must end with status 0. The shell frees its command list when it gets the CPU
-# back after the launch, below pagetest's blocks, so pagetest writes "# ready pagetest" and waits
-# for a key first: the script sends it once the shell has printed its prompt (it has freed the list
-# by then). The shell must start a program afterwards.
+# and the program must end with status 0. pagetest writes "# ready pagetest" and waits for a key
+# first: the script sends it at that marker, so the shell is already waiting for pagetest to end.
+# The shell must start a program afterwards.
 #
 # Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for pagetest)
 #      HOST_ONLY=1 (skip QEMU)
