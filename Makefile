@@ -52,7 +52,7 @@ savedefconfig:
 	@ARCH=$(ARCH) python3 scripts/kconfig.py savedefconfig --build $(BUILD) --profile $(PROFILE)
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_BOOT_STACK_SIZE KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
+GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_BOOT_STACK_SIZE KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS ENVIRONMENT_SIZE DEFAULT_PATH RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
 $(foreach key,$(GEN_CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
 define read_kbuild
@@ -160,6 +160,8 @@ $(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/s
 		'#define PROCESS_HEAP_LIMIT_BYTES $(strip $(PROCESS_HEAP_LIMIT_BYTES))' \
 		'#define ELF_FILE_LIMIT_BYTES $(strip $(ELF_FILE_LIMIT_BYTES))' \
 		'#define RORTHOX_PROGRAM_SEARCH_PATHS $(foreach path,$(strip $(PROGRAM_SEARCH_PATHS)),"$(path)",)' \
+		'#define RORTHOX_ENVIRONMENT_SIZE $(strip $(ENVIRONMENT_SIZE))' \
+		'#define RORTHOX_DEFAULT_PATH "$(strip $(DEFAULT_PATH))"' \
 		'#define RORTHOX_NAME "$(RORTHOX_NAME)"' \
 		'#define RORTHOX_VERSION "$(RORTHOX_VERSION)"' \
 		'#endif' > $@.tmp
@@ -218,7 +220,7 @@ $(GEN_CONFIG_ENV): config.mk Makefile $(BUILD)/config/auto.conf
 		'PIC_SLAVE_VECTOR_BASE=$(PIC_SLAVE_VECTOR_BASE)' > $@.tmp
 	@mv $@.tmp $@
 
-NUMERIC_CONFIG_KEYS := $(filter-out RORTHOX_NAME RORTHOX_VERSION PROGRAM_SEARCH_PATHS,$(GEN_CONFIG_KEYS))
+NUMERIC_CONFIG_KEYS := $(filter-out RORTHOX_NAME RORTHOX_VERSION PROGRAM_SEARCH_PATHS DEFAULT_PATH,$(GEN_CONFIG_KEYS))
 KEY_CONFIG_KEYS := KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN
 
 # Quote each token before the shell sees it, including an invalid apostrophe.
@@ -255,6 +257,18 @@ $(error ELF window must be above user/boot stacks and below the nonempty kernel 
 endif
 ifneq ($(shell [ $$(( $(strip $(USER_STACK_TOP)) - $(strip $(USER_STACK_SIZE)) )) -ge $$(( $(strip $(KERNEL_BOOT_STACK_TOP)) )) ] && echo valid),valid)
 $(error user stack must not overlap the kernel boot stack)
+endif
+
+ifneq ($(shell n='$(strip $(ENVIRONMENT_SIZE))'; [ $${#n} -le 10 ] && [ $$((n)) -le 4096 ] && echo valid),valid)
+$(error ENVIRONMENT_SIZE must be at most 4096)
+endif
+# The PATH of the first programs' environment: directories "<digit>:/..." separated by ';', with no
+# space and no character that needs quoting in C or the shell. "PATH=", the value and a NUL must fit
+# ENVIRONMENT_SIZE, and the value 1023 bytes (the longest value an environment entry may have).
+ifneq ($(shell value=$(call shell_quote,$(strip $(DEFAULT_PATH))); \
+	printf '%s\n' "$$value" | LC_ALL=C grep -Eqx '[0-9]:/[A-Za-z0-9._/~-]*(;[0-9]:/[A-Za-z0-9._/~-]*)*' || exit 1; \
+	[ $${#value} -le 1023 ] && [ $$(( $${#value} + 6 )) -le $$(( $(strip $(ENVIRONMENT_SIZE)) )) ] && echo valid),valid)
+$(error DEFAULT_PATH must be directories "<digit>:/..." separated by ';', with no spaces, and PATH=<DEFAULT_PATH> with its NUL must fit ENVIRONMENT_SIZE)
 endif
 
 ifneq ($(shell [ $$(( $(COMMAND_ARGUMENT_SIZE) )) -ge 2 ] && echo valid),valid)
@@ -456,7 +470,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2|rtc|resolve FUZZ_SECONDS=<seconds>'
+	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2|rtc|resolve|environment FUZZ_SECONDS=<seconds>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:
@@ -488,7 +502,7 @@ analyze: all
 	./scripts/tests/static-analysis.sh
 
 # Fuzz one parser with libFuzzer (docs/development.md): FUZZ_TARGET fat (the FAT driver), elf, path, ps2 (the keyboard driver), rtc (the CMOS clock reader)
-# or resolve (the current-directory resolver), for
+# resolve (the current-directory resolver) or environment (the environment block checks), for
 # FUZZ_SECONDS. Needs clang-18 with libFuzzer. Findings are written to build/fuzz/artifacts/<target>/.
 FUZZ_TARGET ?= fat
 FUZZ_SECONDS ?= 60

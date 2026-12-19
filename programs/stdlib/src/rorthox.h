@@ -67,4 +67,12 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
 
 int rorthox_system_run(const char *command);
 
+// The program's environment as one block for a program it starts: *length (when not NULL) gets its
+// length in bytes, NAME=VALUE entries each with its NUL (stdlib.h: getenv, setenv, unsetenv).
+const char *rorthox_environment(unsigned int *length);
+// 0 if block[0..length) is a valid environment (docs/processes.md "Environment"), else -EINVARG.
+int rorthox_environment_check(const char *block, unsigned int length);
+// The start code reads the kernel's block for the process once, before main.
+void rorthox_environment_load(void);
+
 #endif // !RORTHOX_RORTHOX_H

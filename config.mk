@@ -68,6 +68,12 @@ ELF_FILE_LIMIT_BYTES = 8388608
 # Ordered directories searched for bare program names.
 PROGRAM_SEARCH_PATHS = 0:/ 0:/bin/
 
+# Bytes in a process's environment block (NAME=VALUE strings, each with its NUL; docs/processes.md).
+ENVIRONMENT_SIZE = 1024
+# The PATH the first programs get in their environment: directories separated by ';', each "<digit>:/...",
+# no spaces. The read-only shipped programs come first. Syscalls 6 and 7 keep PROGRAM_SEARCH_PATHS.
+DEFAULT_PATH = 0:/bin/;0:/
+
 # Display identity and guest RAM (MiB)
 RORTHOX_NAME = RorthOX
 RORTHOX_VERSION = 1.0.0

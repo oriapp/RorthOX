@@ -432,6 +432,12 @@ __attribute__((weak)) int task_copy_path_from_user(struct task *task, struct use
 {
     return -EINVARG;
 }
+// kernel/isr80h/process.c's get_environment checks the whole buffer first; a check that copies to
+// user memory links the real one or a stand-in of its own.
+__attribute__((weak)) int task_validate_user_span(struct task *task, struct user_ptr span, uint32_t size, int write)
+{
+    return -EINVARG;
+}
 // kernel/isr80h/fs.c's chdir, for the checks that link it without kernel/task/process.c.
 __attribute__((weak)) int process_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
 {
@@ -439,6 +445,16 @@ __attribute__((weak)) int process_path_from_user(struct task *task, struct user_
 }
 __attribute__((weak)) void process_set_cwd(struct process *process, const char *path)
 {
+}
+// kernel/task/process.c gives each process an environment with kernel/task/environment.c; checks that
+// need it link the real one (environment-block). Here every process gets an empty one.
+__attribute__((weak)) int environment_validate(const char *block, size_t length)
+{
+    return 0;
+}
+__attribute__((weak)) int environment_default(char *out, size_t size)
+{
+    return 0;
 }
 // kernel/isr80h/process.c's sleep sets the waiting task's result (kernel/arch/i686/syscall.c); a
 // check that runs a sleep links the real one.

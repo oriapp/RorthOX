@@ -5,3 +5,4 @@ obj-y += task.asm.o
 obj-y += kstack.o
 obj-y += tss.o
 obj-y += tss.asm.o
+obj-y += environment.o

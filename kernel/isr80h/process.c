@@ -191,6 +191,37 @@ SYSCALL_DEFINE1(get_program_arguments, struct user_ptr, destination)
     return 0;
 }
 
+// All of size is checked, also when the environment needs less or is empty: a buffer the process
+// can't write is refused whatever the environment is. Never writes part of it.
+SYSCALL_DEFINE2(get_environment, struct user_ptr, buf, unsigned int, size)
+{
+    struct task *task = task_current();
+    if (size == 0)
+    {
+        return -EINVARG;
+    }
+    int res = task_validate_user_span(task, buf, size, 1);
+    if (res < 0)
+    {
+        return res;
+    }
+    const struct process *process = task->process;
+    uint32_t length = process->environment_size;
+    if (size < length)
+    {
+        return -EINVARG;
+    }
+    if (length > 0)
+    {
+        res = task_copy_to_user(task, buf, process->environment, length);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+    return (int)length;
+}
+
 // Argument 1: the exit status, recorded whole in the process and logged (nothing reads it back).
 SYSCALL_DEFINE1(exit, int, status)
 {

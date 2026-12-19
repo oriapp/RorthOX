@@ -60,6 +60,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 34 | `irq_counts` | `all` | `klog` | `rorthox_irq_counts` | `int (_Out_writes_bytes_(size) void *counts, unsigned int size)` |
 | 35 | `chdir` | `all` | `rpath` | `rorthox_chdir` | `int (_In_z_(260) const char *path)` |
 | 36 | `getcwd` | `all` | `rpath` | `rorthox_getcwd` | `int (_Out_writes_z_(size) char *buf, unsigned int size)` |
+| 37 | `get_environment` | `all` | `stdio` | `rorthox_get_environment` | `int (_Out_writes_bytes_(size) void *buf, unsigned int size)` |
 
 ## Details
 
@@ -210,3 +211,7 @@ makes the directory `path` names the process's current directory. `path` is abso
 ### 36 getcwd
 
 copies the process's current directory (absolute, normal: `0:/` or `0:/a/b`, at most 260 bytes with the NUL) and its NUL into `buf`. Returns the bytes written including the NUL; -EINVARG for a `size` of 0, a buffer the process can't write (all `size` bytes are checked) or a `size` below what it needs, and then nothing is written
+
+### 37 get_environment
+
+copies the process's environment into `buf`: its `NAME=VALUE` entries, each with its NUL, at most `ENVIRONMENT_SIZE` (config.mk, 1024) bytes ([Environment](processes.md#environment)). The first program gets `PATH=` and the `DEFAULT_PATH` of config.mk, a program started with 6 or 7 a copy of its starter's; it never changes while the process runs (the user library's `setenv` changes the program's own copy). Returns the length in bytes, 0 for an empty environment; -EINVARG for a `size` of 0, a buffer the process can't write (all `size` bytes are checked, also for an empty environment) or a `size` below the length, and then nothing is written

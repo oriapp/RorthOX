@@ -7,6 +7,7 @@
 #include "string/string.h"
 #include "fs/file.h"
 #include "fs/path.h"
+#include "environment.h"
 #include "memory/heap/kheap.h"
 #include "memory/paging/paging.h"
 #include "kernel.h"
@@ -794,6 +795,24 @@ static void process_cut_filename(char *filename)
     }
 }
 
+static void process_set_environment(struct process *process, const struct process *starter)
+{
+    if (starter)
+    {
+        KASSERT(starter->environment_size <= sizeof(process->environment));
+        memcpy(process->environment, (void *)starter->environment, starter->environment_size);
+        process->environment_size = starter->environment_size;
+    }
+    else
+    {
+        int res = environment_default(process->environment, sizeof(process->environment));
+        KASSERT(res >= 0);
+        process->environment_size = (uint16_t)res;
+    }
+    // Validated once on the way in and never edited: a stored environment is always valid.
+    KASSERT(environment_validate(process->environment, process->environment_size) == 0);
+}
+
 static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises,
                                                 const struct process *starter)
 {
@@ -824,6 +843,7 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     // The set is fixed before the program runs: it never starts with more than its starter.
     _process->promises = promises;
     process_set_cwd(_process, starter ? starter->cwd : "0:/");
+    process_set_environment(_process, starter);
     res = process_load_data(filename, _process);
     if (res < 0)
     {

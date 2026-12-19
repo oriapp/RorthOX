@@ -108,6 +108,12 @@ struct process
     // The current directory (syscalls 35 and 36): always absolute and normal (path_is_normal),
     // the starter's at load, 0:/ for the first program.
     char cwd[RORTHOX_FS_PATH_MAX];
+
+    // The environment (syscall 37 get_environment): environment_size bytes of NAME=VALUE strings,
+    // each with its NUL. Set at load (the starter's for 6/7, the default for the first program) and
+    // never changed after, so it always passes environment_validate.
+    char environment[RORTHOX_ENVIRONMENT_SIZE];
+    uint16_t environment_size;
 };
 
 int process_switch(struct process *process);
@@ -121,7 +127,8 @@ void process_get_arguments(struct process *process, int *argc, char ***argv);
 int process_load(const char *filename, struct process **process, uint32_t promises);
 // A NULL list means no injected arguments; non-NULL lists contain trusted kernel nodes.
 // promises is the new process's set of syscall categories: its starter's, or all for the first program.
-// starter is the process that starts it (its current directory is inherited), NULL for none (0:/).
+// starter is the process that starts it (its current directory and environment are inherited),
+// NULL for none (0:/ and the default environment).
 // process_load, process_load_switch and process_load_for_slot load with no starter.
 int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
                                 const struct process *starter);

@@ -81,8 +81,8 @@ valid, including values with the high bit set: this call does not return errors.
   or `:` is tried once, relative to `0:/` (`bin/x.elf` means `0:/bin/x.elf`; a drive prefix like `0:/x.elf` isn't
   understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path. The image
   the build makes has no `bin/` directory: `shell.elf`, `blank.elf` and `dmesg.elf` are in the root.
-- **Program lookup.** The search list is fixed when the kernel is built, and the current directory doesn't change
-  it. There's no environment, so there's no `PATH` to change at run time.
+- **Program lookup.** The search list is fixed when the kernel is built, and neither the current directory nor
+  the environment's `PATH` changes it.
 
 ## Current directory
 
@@ -97,6 +97,27 @@ the part before it (`..` at the root stays there). Nothing else changes, so the 
 empty part (`a//b`) or a trailing `/` (`a/`) with `-EINVARG`. The result must be an existing directory: a missing
 name gives `-ENOENT` and a file `-ENOTDIR`; a file in the middle of the path (`a.txt/b`) gives `-EIO`. The other file calls (13, 20-25) and the program lookup don't use the
 current directory yet.
+
+## Environment
+
+Each process has an environment: up to `ENVIRONMENT_SIZE` (`config.mk`, 1024) bytes of `NAME=VALUE` entries, each
+with its NUL, at most 32 of them and nothing after the last NUL. A `NAME` is 1-31 characters of
+`[A-Za-z_][A-Za-z0-9_]*` and appears once; a `VALUE` is 0-1023 printable ASCII characters (0x20-0x7E, so `=` and
+spaces are fine). The limits are in `include/rorthox/environment.h`.
+
+The first program gets `PATH=` and the `DEFAULT_PATH` of `config.mk` (`0:/bin/;0:/`: directories separated by `;`,
+because paths contain `:`; the read-only shipped programs come first). A program started with syscall 6 or 7 gets a
+copy of its starter's environment. The kernel checks an environment once, when it stores it
+(`kernel/task/environment.c`), and never changes it after: `get_environment` (syscall 37) copies the whole block
+and returns its length, or refuses (`-EINVARG`) a `size` of 0, a buffer the program can't write (all `size` bytes
+are checked) or one too small, and then writes nothing.
+
+The user library (`programs/stdlib/src/environment.c`) reads the block into a buffer of the program's own before
+`main`. `getenv(name)` reads that copy; `setenv(name, value)` adds or replaces an entry and `unsetenv(name)` removes
+one, and both change only the program's copy. `setenv` returns `-EINVARG` for a bad name or value and `-ENOMEM`
+when the environment would get a 33rd entry or more than `ENVIRONMENT_SIZE` bytes, and then changes nothing.
+`rorthox_environment(&length)` gives the whole copy. Programs started with 6 or 7 get the kernel's copy, not the
+one `setenv` changed. Nothing uses `PATH` yet: syscalls 6 and 7 keep `PROGRAM_SEARCH_PATHS`.
 
 ## What works
 
@@ -160,8 +181,8 @@ current directory yet.
   lines (a line equal to the newest isn't stored twice; Down past the newest brings back what you had typed);
   Insert and the page keys are ignored. Two commands are built in: `cd [dir]` changes the shell's current
   directory (to `0:/` without a `dir`) and `pwd` prints it. Programs the shell starts begin in that directory.
-- **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`
-  and a line reader with the editing keys above (`rorthox_terminal_readline`).
+- **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`,
+  `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`).
 
 ## Known limitations
 

@@ -61,3 +61,4 @@ syscall 34 irq_counts int (void __user *, unsigned int)
 syscall 35 chdir int (const char __user *)
 syscall 36 getcwd int (char __user *, unsigned int)
 error 17 ENOTDIR
+syscall 37 get_environment int (void __user *, unsigned int)

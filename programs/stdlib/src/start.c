@@ -8,6 +8,7 @@ int c_start(void);
 int c_start(void)
 {
     struct process_arguments arguments;
+    rorthox_environment_load();
     rorthox_process_get_arguments(&arguments);
     return main(arguments.argc, arguments.argv);
 }
