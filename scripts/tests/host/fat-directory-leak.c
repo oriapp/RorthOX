@@ -192,7 +192,7 @@ static int load_case(const char *path, int expect_load, int fail_at)
     {
         kalloc_fail_at(kalloc_calls() + fail_at);
     }
-    int res = process_load_with_arguments(path, &child, 0, RORTHOX_PLEDGE_ALL);
+    int res = process_load_with_arguments(path, &child, 0, RORTHOX_PLEDGE_ALL, 0);
     if (fail_at && !kalloc_failed() && res == 0)
     {
         if (process_terminate(child) != 0 || finished(path, &before))

@@ -81,8 +81,22 @@ valid, including values with the high bit set: this call does not return errors.
   or `:` is tried once, relative to `0:/` (`bin/x.elf` means `0:/bin/x.elf`; a drive prefix like `0:/x.elf` isn't
   understood). Names can be up to 104 characters, and `argv[0]` is the name as typed, not the full path. The image
   the build makes has no `bin/` directory: `shell.elf`, `blank.elf` and `dmesg.elf` are in the root.
-- **Program lookup.** The search list is fixed when the kernel is built. There's no current directory and no
-  environment, so there's no `PATH` to change at run time.
+- **Program lookup.** The search list is fixed when the kernel is built, and the current directory doesn't change
+  it. There's no environment, so there's no `PATH` to change at run time.
+
+## Current directory
+
+Each process has a current directory, always absolute and in its plain form (`0:/` or `0:/a/b`: no `.`, `..`,
+empty part or trailing `/`). The first program starts in `0:/`, and a program started with syscall 6 or 7 starts
+in the directory of the program that started it. `chdir` (syscall 35) changes it and `getcwd` (36) returns it; the
+shell's `cd` and `pwd` use them.
+
+`chdir` takes an absolute path (`0:/a`), a path from the root of the drive (`/a`) or one relative to the current
+directory (`a`, `../b`). `kernel/fs/path.c` resolves it first: from left to right a `.` part goes and `..` removes
+the part before it (`..` at the root stays there). Nothing else changes, so the long-name rules then refuse an
+empty part (`a//b`) or a trailing `/` (`a/`) with `-EINVARG`. The result must be an existing directory: a missing
+name gives `-ENOENT` and a file `-ENOTDIR`; a file in the middle of the path (`a.txt/b`) gives `-EIO`. The other file calls (13, 20-25) and the program lookup don't use the
+current directory yet.
 
 ## What works
 
@@ -144,7 +158,8 @@ valid, including values with the high bit set: this call does not return errors.
   Command lists are freed after use; running out of memory while parsing runs nothing, not a partial command.
   While typing, Left/Right, Home/End, Backspace and Delete work anywhere in the line. Up and Down recall the last 16
   lines (a line equal to the newest isn't stored twice; Down past the newest brings back what you had typed);
-  Insert and the page keys are ignored. There are no built-in commands.
+  Insert and the page keys are ignored. Two commands are built in: `cd [dir]` changes the shell's current
+  directory (to `0:/` without a `dir`) and `pwd` prints it. Programs the shell starts begin in that directory.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`
   and a line reader with the editing keys above (`rorthox_terminal_readline`).
 

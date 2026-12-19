@@ -11,7 +11,8 @@
 #   - rx-irqs shows a timer (IRQ 0) count above 0 (the shell runs on timer ticks);
 #   - rx-locks shows the filesystem lock free and nobody waiting for it or for the disk;
 #   - rx-ata reports the disk counters: IRQ 14 has been taken (the request the polled boot reads leave
-#     latched is delivered once the first program runs) and no command has timed out or failed.
+#     latched is delivered once the first program runs) and no command has timed out or failed;
+#   - rx-procs lists the shell, which gets the keys, in its current directory 0:/.
 # gdb reaches the gdbstub's Unix socket through scripts/tests/lib/unix_pipe.py (gdb itself connects only
 # to TCP ports), so tests running side by side don't share port 1234.
 #
@@ -50,7 +51,7 @@ fail() {
     exit 1
 }
 
-echo "gdb-script: rx-tasks, rx-log, rx-pagewalk, rx-kbd, rx-irqs, rx-ata and rx-locks with the shell waiting"
+echo "gdb-script: rx-tasks, rx-log, rx-pagewalk, rx-kbd, rx-irqs, rx-ata, rx-locks and rx-procs with the shell waiting"
 QEMU_FLAGS="-gdb unix:$GDB_DIR/gdb,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
 wait_shell 60 || fail "shell did not start"
 if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
@@ -59,7 +60,7 @@ if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
     -ex 'echo @tasks\n' -ex 'rx-tasks' -ex 'echo @log\n' -ex 'rx-log 5' \
     -ex 'echo @walk\n' -ex 'rx-pagewalk 0x400000' -ex 'echo @qemu\n' -ex 'monitor gva2gpa 0x400000' \
     -ex 'echo @kbd\n' -ex 'rx-kbd' -ex 'echo @irqs\n' -ex 'rx-irqs' -ex 'echo @ata\n' -ex 'rx-ata' \
-    -ex 'echo @locks\n' -ex 'rx-locks' -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
+    -ex 'echo @locks\n' -ex 'rx-locks' -ex 'echo @procs\n' -ex 'rx-procs' -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
 sed 's/^/  /' "$OUT/gdb.log"
 echo "exit=$status" > "$OUT/gdb-status.txt"
 section() { awk -v start="@$1" '$0 == start { on = 1; next } /^@/ { on = 0 } on' "$OUT/gdb.log"; }
@@ -71,6 +72,7 @@ section kbd > "$OUT/kbd.txt"
 section irqs > "$OUT/irqs.txt"
 section ata > "$OUT/ata.txt"
 section locks > "$OUT/locks.txt"
+section procs > "$OUT/procs.txt"
 klog_lines "$Q_LOG" | tail -n 5 > "$OUT/klog-tail.txt"
 qemu_stop || :
 
@@ -94,4 +96,5 @@ check_that "rx-ata: IRQ 14 was taken, no command failed or timed out" \
     bash -c 'grep -qE "^irq 14: [1-9][0-9]*$" "$1" && grep -qE "^timeouts: 0 +errors: 0$" "$1"' _ "$OUT/ata.txt"
 check_that "rx-locks: the filesystem lock is free and nobody waits for it or for the disk" \
     bash -c 'grep -qx "fs_lock: free" "$1" && [ "$(grep -c "^  none$" "$1")" = 2 ]' _ "$OUT/locks.txt"
+check_that "rx-procs: the shell gets the keys and is in 0:/" grep -qE '^\* slot .* [^ ]*shell.elf +cwd 0:/$' "$OUT/procs.txt"
 finish gdb-script

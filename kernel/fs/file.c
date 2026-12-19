@@ -509,6 +509,30 @@ int file_rename(const char *oldpath, const char *newpath)
     return res;
 }
 
+int file_directory_exists(const char *path)
+{
+    struct path_root *root = pathparser_parse_extended(path, 1);
+    if (IS_ERR(root))
+    {
+        return PTR_ERR(root);
+    }
+    // The root always is one.
+    int res = 0;
+    if (root->first)
+    {
+        res = -EIO;
+        struct disk *disk = disk_get(root->drive_no);
+        if (disk && disk->filesystem)
+        {
+            fs_lock();
+            res = disk->filesystem->is_directory ? disk->filesystem->is_directory(disk, root->first) : -EUNIMP;
+            fs_unlock();
+        }
+    }
+    pathparser_free_extended(root);
+    return res;
+}
+
 int file_read(int fd, void *buffer, uint32_t count)
 {
     int res;

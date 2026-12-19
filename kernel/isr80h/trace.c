@@ -327,9 +327,9 @@ static void trace_put_out(struct trace_line *line, struct task *task, const stru
             size = (size < RORTHOX_IRQ_LINES ? size : RORTHOX_IRQ_LINES) * sizeof(uint32_t);
             break;
         }
-        // The result counts the bytes; a NUL after them is written too.
+        // The result counts the bytes; a NUL after them is written too (getcwd counts its NUL).
         size = (uint32_t)result;
-        if ((type->arg[i].flags & SYSCALL_ARG_NUL) && size < UINT32_MAX)
+        if ((type->arg[i].flags & SYSCALL_ARG_NUL) && size < UINT32_MAX && args->nr != SYSCALL_GETCWD)
         {
             size++;
         }

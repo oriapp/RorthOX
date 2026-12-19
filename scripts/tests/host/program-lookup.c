@@ -183,7 +183,8 @@ void PANIC(const char *msg, const char *file, int line)
 // The syscall under test: 6 or 7, and for 7 whether its nodes must reach the loader.
 static int syscall_number;
 
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root, uint32_t promises)
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root, uint32_t promises,
+                                const struct process *starter)
 {
     if (attempts >= MAX_ATTEMPTS)
     {

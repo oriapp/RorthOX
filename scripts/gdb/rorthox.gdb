@@ -19,6 +19,7 @@
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
 #   rx-locks                    the filesystem lock: owner, depth and waiters; the task waiting for the disk
+#   rx-procs                    the process table: slot, pid, task state, path, current directory; * = gets the keys
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -418,6 +419,40 @@ class RxLocks(gdb.Command):
         self.queue("ata_queue")
 
 
+class RxProcs(gdb.Command):
+    """The process table: slot, pid, task state, program path and current directory. * marks the
+    process that gets the keys."""
+
+    STATES = {0: "runnable", 1: "sleeping", 2: "waiting for a key", 3: "blocked"}
+
+    def __init__(self):
+        super().__init__("rx-procs", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        table = gdb.parse_and_eval("processes")
+        owner = int(gdb.parse_and_eval("current_process"))
+        first, last = table.type.range()
+        count = 0
+        for slot in range(first, last + 1):
+            process = table[slot]
+            if int(process) == 0:
+                continue
+            p = process.dereference()
+            task = p["task"]
+            if int(task) == 0:
+                state = "no task"
+            else:
+                number = int(task["state"])
+                state = self.STATES.get(number, "state %d?" % number)
+            print("%s slot %-2d pid %-3d %-18s %-24s cwd %s" %
+                  ("*" if int(process) == owner else " ", slot, int(p["id"]), state,
+                   rx_text(p["filename"]), rx_text(p["cwd"])))
+            count += 1
+        if count == 0:
+            print("no processes yet")
+
+
 RxTasks()
 RxCurrent()
 RxPagewalk()
@@ -427,5 +462,6 @@ RxKbd()
 RxIrqs()
 RxAta()
 RxLocks()
+RxProcs()
 rx_setup()
 end

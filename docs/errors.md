@@ -22,3 +22,4 @@ A number keeps its name for good (`include/rorthox/abi.lock`); new codes are app
 | 14 | `EFBIG` | file too large |
 | 15 | `ENOSYS` | no such syscall |
 | 16 | `EPERM` | operation not permitted |
+| 17 | `ENOTDIR` | not a directory |

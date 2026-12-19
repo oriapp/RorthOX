@@ -7,6 +7,7 @@
 #include "task.h"
 #include "config.h"
 #include "fs/policy.h"
+#include "fs/pparser.h"
 #include "../../include/rorthox/file.h"
 
 #ifdef __cplusplus
@@ -103,6 +104,10 @@ struct process
     // The categories of syscalls the process may make (RORTHOX_PLEDGE_* bits, kernel/isr80h/pledge.c):
     // set at load from the starter's set (all for the first program), and only narrowed by syscall 30.
     uint32_t promises;
+
+    // The current directory (syscalls 35 and 36): always absolute and normal (path_is_normal),
+    // the starter's at load, 0:/ for the first program.
+    char cwd[RORTHOX_FS_PATH_MAX];
 };
 
 int process_switch(struct process *process);
@@ -116,7 +121,10 @@ void process_get_arguments(struct process *process, int *argc, char ***argv);
 int process_load(const char *filename, struct process **process, uint32_t promises);
 // A NULL list means no injected arguments; non-NULL lists contain trusted kernel nodes.
 // promises is the new process's set of syscall categories: its starter's, or all for the first program.
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises);
+// starter is the process that starts it (its current directory is inherited), NULL for none (0:/).
+// process_load, process_load_switch and process_load_for_slot load with no starter.
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
+                                const struct process *starter);
 int process_load_switch(const char *filename, struct process **process, uint32_t promises);
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises);
 struct process *process_current(void);
@@ -128,6 +136,12 @@ int process_file_descriptor(struct process *process, int handle);
 int process_close_file(struct process *process, int handle);
 void process_close_files(struct process *process);
 int process_map_memory(struct process *process);
+// Copies a path of at most <size> bytes with its NUL (the syscall row's limit, at most
+// RORTHOX_FS_PATH_MAX) from user memory, once, and resolves it against the task's current
+// directory into <out> (<size> bytes, path_resolve). 0 or -EINVARG.
+int process_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size);
+// Makes <path> (absolute and normal) the process's current directory.
+void process_set_cwd(struct process *process, const char *path);
 
 #ifdef __cplusplus
 }

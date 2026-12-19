@@ -46,7 +46,9 @@ static int isr80h_load_program(const char *name, struct process **process, struc
         strcpy(path, prefix);
         strncpy(path + prefix_length, name, sizeof(path) - prefix_length);
         // The new program gets the caller's promises (syscall 30): never more than its starter.
-        int res = process_load_with_arguments(path, process, arguments, task_current()->process->promises);
+        // It starts in the caller's current directory.
+        struct process *caller = task_current()->process;
+        int res = process_load_with_arguments(path, process, arguments, caller->promises, caller);
         if (res == 0)
         {
             // The caller's trace request (syscall 29) goes to the programs it starts.

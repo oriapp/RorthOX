@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "kalloc.h"
+#include "status.h"
 
 #include <dlfcn.h>
 #include <stdint.h>
@@ -409,6 +410,34 @@ __attribute__((weak)) void syscall_record_end(void) {}
 // kernel/task/process.c's process_switch hands a waiting new keyboard owner its next key
 // (kernel/keyboard/keyboard.c).
 __attribute__((weak)) void keyboard_wake_waiter(struct process *process)
+{
+}
+// kernel/task/process.c keeps each process's current directory with kernel/fs/path.c, and reads
+// user paths through kernel/task/task.c; checks that need them link the real ones (path-resolve).
+__attribute__((weak)) int path_is_normal(const char *path)
+{
+    return 1;
+}
+__attribute__((weak)) int path_resolve(const char *cwd, const char *in, char *out, size_t out_size)
+{
+    return -EINVARG;
+}
+// kernel/task/task.h's user pointer: one word, passed by value.
+struct user_ptr
+{
+    uint32_t addr;
+};
+struct task;
+__attribute__((weak)) int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
+{
+    return -EINVARG;
+}
+// kernel/isr80h/fs.c's chdir, for the checks that link it without kernel/task/process.c.
+__attribute__((weak)) int process_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
+{
+    return -EINVARG;
+}
+__attribute__((weak)) void process_set_cwd(struct process *process, const char *path)
 {
 }
 // kernel/isr80h/process.c's sleep sets the waiting task's result (kernel/arch/i686/syscall.c); a

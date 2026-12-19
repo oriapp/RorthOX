@@ -58,6 +58,8 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 32 | `get_time` | `all` | `stdio` | `rorthox_get_time` | `int (_Out_ struct rorthox_time *time)` |
 | 33 | `getkey_wait` | `all` | `stdio` | `rorthox_getkey_wait` | `int (void)` |
 | 34 | `irq_counts` | `all` | `klog` | `rorthox_irq_counts` | `int (_Out_writes_bytes_(size) void *counts, unsigned int size)` |
+| 35 | `chdir` | `all` | `rpath` | `rorthox_chdir` | `int (_In_z_(260) const char *path)` |
+| 36 | `getcwd` | `all` | `rpath` | `rorthox_getcwd` | `int (_Out_writes_z_(size) char *buf, unsigned int size)` |
 
 ## Details
 
@@ -200,3 +202,11 @@ next key from the process's keyboard queue, like getkey, but waits for one inste
 ### 34 irq_counts
 
 writes how many interrupts each line of the two PICs has had since boot into `counts`: one uint32_t per line, IRQ 0 first, each wrapping modulo 2^32. Writes min(size / 4, 16) whole counters (`RORTHOX_IRQ_LINES` in `include/rorthox/irq.h`), never more than 64 bytes whatever `size` says, all from one instant. Returns 16, the number of counters there are; -EINVARG for a `size` below 4 (no query with size 0) or a buffer the process can't write, and then nothing is written. A spurious IRQ 7 or 15 counts in neither line. The counts are global: any program sees how often every device interrupted, the keyboard included
+
+### 35 chdir
+
+makes the directory `path` names the process's current directory. `path` is absolute (`0:/a`), starts at the root (`/a`) or is relative to the current directory (`a`, `../b`); `.` and `..` work in it (`..` at the root stays there). Programs the process starts (6, 7) begin in its current directory, the first program in `0:/`. Returns 0; -EINVARG for an unreadable path, one of more than 259 characters before or after `.` and `..` are resolved, or one the long-name rules refuse (an empty component, a trailing `/`), -ENOENT when there is no such directory -ENOTDIR for a file and -EIO when a file or a doubled name is in the middle of the path or the disk fails; then nothing changes. The other path calls don't use the current directory yet
+
+### 36 getcwd
+
+copies the process's current directory (absolute, normal: `0:/` or `0:/a/b`, at most 260 bytes with the NUL) and its NUL into `buf`. Returns the bytes written including the NUL; -EINVARG for a `size` of 0, a buffer the process can't write (all `size` bytes are checked) or a `size` below what it needs, and then nothing is written

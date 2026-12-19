@@ -201,6 +201,7 @@ static int fat16_unlink(struct disk *disk, struct path_part *path);
 static int fat16_mkdir(struct disk *disk, struct path_part *path);
 static int fat16_rmdir(struct disk *disk, struct path_part *path);
 static int fat16_rename(struct disk *disk, struct path_part *source, struct path_part *destination);
+static int fat16_is_directory(struct disk *disk, struct path_part *path);
 
 int fat16_resolve(struct disk *disk);
 void *fat16_open(struct disk *disk, struct path_part *path, FILE_MODE mode);
@@ -227,8 +228,9 @@ static const struct filesystem fat16_fs =
         .unlink = fat16_unlink,
         .mkdir = fat16_mkdir,
         .rmdir = fat16_rmdir,
-        .rename = fat16_rename
-    };
+        .rename = fat16_rename,
+        .is_directory = fat16_is_directory,
+};
 
 const struct filesystem *fat16_init(void)
 {
@@ -1403,6 +1405,18 @@ static int fat16_readdir(struct disk *disk, struct path_part *path, uint32_t ind
     strncpy(out->name, record.name, sizeof(out->name));
     strncpy(out->short_name, record.short_name, sizeof(out->short_name));
     return (cursor.clusters ? (cursor.clusters - 1) * cursor.slots : 0) + cursor.index;
+}
+
+static int fat16_is_directory(struct disk *disk, struct path_part *path)
+{
+    struct fat_record record;
+    int parent;
+    int res = fat16_lookup_extended(disk, path, &parent, &record);
+    if (res < 0)
+    {
+        return res;
+    }
+    return record.entry.attribute & FAT_FILE_SUBDIRECTORY ? 0 : -ENOTDIR;
 }
 
 static struct fat_item *fat16_get_extended_file(struct disk *disk, struct path_part *path, int writing)

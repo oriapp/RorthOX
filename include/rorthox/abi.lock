@@ -58,3 +58,6 @@ syscall 31 debug_fault int (int)
 syscall 32 get_time int (struct rorthox_time __user *)
 syscall 33 getkey_wait int (void)
 syscall 34 irq_counts int (void __user *, unsigned int)
+syscall 35 chdir int (const char __user *)
+syscall 36 getcwd int (char __user *, unsigned int)
+error 17 ENOTDIR

@@ -6,6 +6,7 @@
 #include "memory/memory.h"
 #include "string/string.h"
 #include "fs/file.h"
+#include "fs/path.h"
 #include "memory/heap/kheap.h"
 #include "memory/paging/paging.h"
 #include "kernel.h"
@@ -706,9 +707,11 @@ static int process_get_free_slot(void)
     return -EISTKN;
 }
 
-static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises);
+static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises,
+                                                const struct process *starter);
 
-int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises)
+int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
+                                const struct process *starter)
 {
     int res = 0;
     // The whole load holds the filesystem lock: the slot is taken only when the process is
@@ -722,7 +725,7 @@ int process_load_with_arguments(const char *filename, struct process **process, 
         goto out;
     }
 
-    res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument, promises);
+    res = process_load_for_slot_with_arguments(filename, process, process_slot, root_argument, promises, starter);
 out:
     fs_unlock();
     return res;
@@ -730,7 +733,7 @@ out:
 
 int process_load(const char *filename, struct process **process, uint32_t promises)
 {
-    return process_load_with_arguments(filename, process, NULL, promises);
+    return process_load_with_arguments(filename, process, NULL, promises, NULL);
 }
 
 int process_load_switch(const char *filename, struct process **process, uint32_t promises)
@@ -767,7 +770,7 @@ static void process_discard(struct process *process)
 
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises)
 {
-    return process_load_for_slot_with_arguments(filename, process, process_slot, NULL, promises);
+    return process_load_for_slot_with_arguments(filename, process, process_slot, NULL, promises, NULL);
 }
 
 // The path as the loader read it, for the lines that name the process ("# end <path>", the
@@ -791,7 +794,8 @@ static void process_cut_filename(char *filename)
     }
 }
 
-static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises)
+static int process_load_for_slot_with_arguments(const char *filename, struct process **process, int process_slot, struct command_argument *root_argument, uint32_t promises,
+                                                const struct process *starter)
 {
     int res = 0;
     struct task *task = 0;
@@ -819,6 +823,7 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     process_init(_process);
     // The set is fixed before the program runs: it never starts with more than its starter.
     _process->promises = promises;
+    process_set_cwd(_process, starter ? starter->cwd : "0:/");
     res = process_load_data(filename, _process);
     if (res < 0)
     {
@@ -880,4 +885,28 @@ out:
     }
 
     return res;
+}
+
+void process_set_cwd(struct process *process, const char *path)
+{
+    // chdir checks the same form and returns -EINVARG first: no program gets here with another.
+    KASSERT(path_is_normal(path) && strnlen(path, sizeof(process->cwd)) < (int)sizeof(process->cwd));
+    strncpy(process->cwd, path, sizeof(process->cwd));
+}
+
+int process_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
+{
+    char path[RORTHOX_FS_PATH_MAX];
+    if (!task || !task->process || !out || !size || size > sizeof(path))
+    {
+        return -EINVARG;
+    }
+    out[0] = 0;
+    // Never more than the row allows, and the program's memory is read only here.
+    int res = task_copy_path_from_user(task, user, path, size);
+    if (res < 0)
+    {
+        return res;
+    }
+    return path_resolve(task->process->cwd, path, out, size);
 }

@@ -180,8 +180,9 @@ static uint32_t out_pointer(unsigned slot)
     }
 }
 
-// Paths need the drive ("0:/"); the first ones name files and a directory the fuzzer makes itself.
-static const char *const names[] = {"0:/fz.txt", "0:/fz.txt", "0:/fz.txt", "0:/fz2.txt", "0:/fzdir", "0:/fzdir", "0:/fzdir/a.txt", "0:/fzdir/b.txt", "0:/blank.elf", "0:/fzdir/..", "0:/fz.txt/x", "0:/a b", "0:/FZ.TXT", "0:/", "0:", "/", ".", "..", "x", "fz.txt"};
+// Paths need the drive ("0:/"); the first ones name files and a directory the fuzzer makes itself. The
+// relative ones are for chdir, which takes them (and moves the fuzzer's current directory around).
+static const char *const names[] = {"0:/fz.txt", "0:/fz.txt", "0:/fz.txt", "0:/fz2.txt", "0:/fzdir", "0:/fzdir", "0:/fzdir/a.txt", "0:/fzdir/b.txt", "0:/blank.elf", "0:/fzdir/..", "0:/fz.txt/x", "0:/a b", "0:/FZ.TXT", "0:/", "0:", "/", ".", "..", "x", "fz.txt", "fzdir", "../fzdir/."};
 static const char fillers[] = {'a', 'a', '/', '.', ' ', '~', 'A', (char)0xE9};
 // For the calls that start a program. A file the fuzzer made would run as a raw program (any file that isn't
 // ELF does), so its names stay out: blank.elf, a directory, and names no file has.

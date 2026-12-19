@@ -70,6 +70,8 @@ struct filesystem
     int (*mkdir)(struct disk *disk, struct path_part *path);
     int (*rmdir)(struct disk *disk, struct path_part *path);
     int (*rename)(struct disk *disk, struct path_part *source, struct path_part *destination);
+    // 0 if path (never the root) names a directory, -ENOENT if nothing has that name, -ENOTDIR for a file.
+    int (*is_directory)(struct disk *disk, struct path_part *path);
     const char *name;
 };
 
@@ -112,6 +114,9 @@ int file_rmdir(const char *filename);
 // Renames or moves a file or directory to the complete new name (both extended paths, kernel
 // addresses, one volume); both are checked before any lookup.
 int file_rename(const char *oldpath, const char *newpath);
+// 0 if the extended path (kernel address, the root allowed) names an existing directory; -ENOENT,
+// -ENOTDIR for a file, -EINVARG for a path the extended parser refuses.
+int file_directory_exists(const char *path);
 
 void fs_insert_filesystem(const struct filesystem *filesystem);
 const struct filesystem *fs_resolve(struct disk *disk);
