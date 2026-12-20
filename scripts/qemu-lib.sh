@@ -6,7 +6,8 @@
 #                                 Q_DRIVE_FILE, when set, is the drive's file= value instead of <image> (a blkdebug: spec),
 #                                 Q_DRIVE_OPTS more drive options (throttling.bps-read=...); both are set before qemu_start
 #   wait_screen <text> <seconds>  poll the VGA text screen until <text> shows up (returns 1 on timeout)
-#   type_line <text>              type <text> and Enter on the PS/2 keyboard
+#   type_line <text>              type <text> and Enter on the PS/2 keyboard (type_text: without Enter; a tab
+#                                 character in <text> is the Tab key)
 #   qemu_cmd <monitor command>    send any QEMU monitor command
 #   $Q_MONITOR                    the monitor's named pipe, for a helper (a debugger script) that must send a
 #                                 command itself, e.g. a key right after it lets the guest run
@@ -485,12 +486,14 @@ check_that() {
     if "$@"; then tap_result ok "$what"; else tap_result "not ok" "$what"; fi
 }
 
-type_line() {
+# type_text <text>: type <text> without Enter (a tab character is the Tab key).
+type_text() {
     local s="$1" i c key
     for ((i = 0; i < ${#s}; i++)); do
         c="${s:i:1}"
         case "$c" in
             ' ') key=spc ;;
+            $'\t') key=tab ;;
             '.') key=dot ;;
             '/') key=slash ;;
             '-') key=minus ;;
@@ -505,6 +508,10 @@ type_line() {
         qemu_cmd "sendkey $key"
         sleep 0.1
     done
+}
+
+type_line() {
+    type_text "$1"
     qemu_cmd "sendkey ret"
 }
 

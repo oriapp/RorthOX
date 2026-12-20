@@ -30,7 +30,7 @@
 
 void user_rorthox_history_add(struct rorthox_history *history, const char *line);
 void user_rorthox_terminal_readline_history(char *out, int max, _Bool output_while_typing,
-                                            struct rorthox_history *history);
+                                            const struct rorthox_readline *options);
 
 int strcmp(const char *a, const char *b);
 void *memset(void *s, int c, unsigned long n);
@@ -362,7 +362,8 @@ static void read_case(const char *what, const int *script, int script_len, int m
     move_count = 0;
     memset(area, GUARD, sizeof(area));
     screen_setup(col, row);
-    user_rorthox_terminal_readline_history(out, max, output, with_history ? &history : 0);
+    const struct rorthox_readline options = {&history, 0, 0};
+    user_rorthox_terminal_readline_history(out, max, output, with_history ? &options : 0);
 
     int ok = !overrun && next_key == want_used;
     for (int i = 0; i < AREA; i++)

@@ -162,22 +162,85 @@ static void rorthox_readline_replace(char *out, int capacity, const char *text, 
     *position = new_length;
 }
 
+// Puts the <count> bytes of text in at the cursor (the caller checked they fit) and leaves the
+// cursor after them.
+static void rorthox_readline_insert(char *out, const char *text, int count, int *length,
+                                    int *position, bool output_while_typing)
+{
+    for (int i = *length; i >= *position; i--)
+    {
+        out[i + count] = out[i];
+    }
+    for (int i = 0; i < count; i++)
+    {
+        out[*position + i] = text[i];
+    }
+    *length += count;
+    if (output_while_typing)
+    {
+        for (int i = *position; i < *length; i++)
+            rorthox_putchar(out[i]);
+    }
+    *position += count;
+    if (output_while_typing && *position < *length)
+    {
+        rorthox_terminal_move_cursor(*position - *length);
+    }
+}
+
+// Tab with a completer: its text goes in at the cursor if all of it fits. With echo, a Tab right
+// after one that added nothing (*listable) lets it list its candidates, then the prompt and the
+// line are shown again with the cursor where it was.
+static void rorthox_readline_complete(char *out, int capacity, const struct rorthox_readline *options,
+                                      int *length, int *position, bool output_while_typing,
+                                      bool *listable)
+{
+    if (*listable && output_while_typing)
+    {
+        *listable = false;
+        if (*position < *length)
+            rorthox_terminal_move_cursor(*length - *position);
+        if (options->complete(out, *position, true, NULL, 0) > 0)
+        {
+            for (const char *p = options->prompt; p && *p; p++)
+                rorthox_putchar(*p);
+            for (int i = 0; i < *length; i++)
+                rorthox_putchar(out[i]);
+        }
+        if (*position < *length)
+            rorthox_terminal_move_cursor(*position - *length);
+        return;
+    }
+
+    // The longest name a directory entry has, a '/' or a space after it, and the NUL.
+    char text[258];
+    int count = options->complete(out, *position, false, text, sizeof(text));
+    if (count <= 0 || count >= (int)sizeof(text) || count > capacity - *length)
+    {
+        *listable = count == 0;
+        return;
+    }
+    rorthox_readline_insert(out, text, count, length, position, output_while_typing);
+}
+
 void rorthox_terminal_readline(char *out, int max, bool output_while_typing)
 {
     rorthox_terminal_readline_history(out, max, output_while_typing, NULL);
 }
 
 void rorthox_terminal_readline_history(char *out, int max, bool output_while_typing,
-                                       struct rorthox_history *history)
+                                       const struct rorthox_readline *options)
 {
     if (!out || max <= 0)
     {
         return;
     }
+    struct rorthox_history *history = options ? options->history : NULL;
     if (!rorthox_history_valid(history))
     {
         history = NULL;
     }
+    bool complete = options && options->complete;
 
     int length = 0;
     int position = 0;
@@ -199,6 +262,8 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
     // The line typed before the first Up, and how many entries back the shown line is (0 = it).
     char draft[RORTHOX_HISTORY_LINE_SIZE];
     int back = 0;
+    // The last key was a Tab that added nothing: the next Tab lists.
+    bool listable = false;
     while (true)
     {
         int key = rorthox_getkeyblock();
@@ -206,6 +271,13 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
         {
             break;
         }
+        if (complete && key == '\t')
+        {
+            rorthox_readline_complete(out, capacity, options, &length, &position, output_while_typing,
+                                      &listable);
+            continue;
+        }
+        listable = false;
 
         if (history && (key == RORTHOX_KEY_UP || key == RORTHOX_KEY_DOWN))
         {
@@ -283,23 +355,8 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
         {
             continue;
         }
-        for (int i = length; i > position; i--)
-        {
-            out[i] = out[i - 1];
-        }
-        out[position] = (char)key;
-        length++;
-        out[length] = 0;
-        if (output_while_typing)
-        {
-            for (int i = position; i < length; i++)
-                rorthox_putchar(out[i]);
-        }
-        position++;
-        if (output_while_typing && position < length)
-        {
-            rorthox_terminal_move_cursor(position - length);
-        }
+        char c = (char)key;
+        rorthox_readline_insert(out, &c, 1, &length, &position, output_while_typing);
         if (length == capacity)
         {
             break;

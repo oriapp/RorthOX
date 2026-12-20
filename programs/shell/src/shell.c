@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "complete.h"
 #include "rorthox-config.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -14,8 +15,12 @@
 // How much of a background program's name the shell keeps for its status line.
 #define SHELL_JOB_NAME_SIZE 32
 
-// Lines typed at this shell, for Up and Down.
+// The prompt before each line.
+#define SHELL_PROMPT "> "
+
+// Lines typed at this shell, for Up and Down; Tab completes words (complete.c).
 static struct rorthox_history history;
+static const struct rorthox_readline readline_options = {&history, shell_complete, SHELL_PROMPT};
 
 // Programs started with a trailing '&' that haven't been reaped yet (pid 0: a free entry).
 struct shell_job
@@ -259,10 +264,10 @@ int main(int argc, char const *argv[])
     print(RORTHOX_NAME " v" RORTHOX_VERSION "\n");
     while (1) {
         shell_reap();
-        print("> ");
+        print(SHELL_PROMPT);
         tap_ready(ready);
         char buf[1024];
-        rorthox_terminal_readline_history(buf, sizeof(buf), true, &history);
+        rorthox_terminal_readline_history(buf, sizeof(buf), true, &readline_options);
 
         print("\n");
         rorthox_history_add(&history, buf);

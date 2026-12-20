@@ -57,15 +57,35 @@ struct rorthox_history
 // Stores a non-empty line (cut to RORTHOX_HISTORY_LINE_SIZE - 1 bytes) unless it equals the
 // newest entry; the oldest entry goes when all slots are taken. NULL arguments do nothing.
 void rorthox_history_add(struct rorthox_history *history, const char *line);
-// rorthox_terminal_readline with history: Up shows the previous entry (it stays at the oldest),
-// Down the next one, and Down past the newest brings back the line typed before the first Up.
-// A shown entry is edited like a typed line and is cut to the line's limit. With a history the
+// A Tab handler for readline. <line> is the line so far (terminated), <position> the cursor in it.
+// With <list> false it writes the text to put in at the cursor and its NUL to <insert> (<size>
+// bytes) and returns the text's length, 0 for nothing. With <list> true (echo on, a Tab right after
+// one that added nothing) it may print its candidates, starting with a newline and ending at the
+// start of a line; it returns 1 if it printed, else 0, and <insert> is NULL.
+typedef int (*rorthox_completer)(const char *line, int position, bool list, char *insert, int size);
+
+// Options of rorthox_terminal_readline_history; a NULL field is left out.
+struct rorthox_readline
+{
+    struct rorthox_history *history;
+    // Called on Tab; without one, Tab is a typed character.
+    rorthox_completer complete;
+    // Printed again with the line after the completer printed its candidates.
+    const char *prompt;
+};
+
+// rorthox_terminal_readline with options. History: Up shows the previous entry (it stays at the
+// oldest), Down the next one, and Down past the newest brings back the line typed before the first
+// Up. A shown entry is edited like a typed line and is cut to the line's limit. With a history the
 // line is also capped at RORTHOX_HISTORY_LINE_SIZE - 1 bytes, echo or not. A recalled line that
 // fills the buffer ignores text and waits for Enter; once edited, the read returns as soon as a
 // typed character fills it again. Edits to a recalled line are lost when Up or Down moves to
-// another entry. NULL history is plain rorthox_terminal_readline.
+// another entry. Completer: Tab puts its text in at the cursor if all of it fits (a full line
+// waits for Enter, like a recalled one); with echo, a Tab right after one that added nothing lets
+// it list its candidates, then the prompt and the line are shown again with the cursor where it was.
+// NULL options is plain rorthox_terminal_readline.
 void rorthox_terminal_readline_history(char *out, int max, bool output_while_typing,
-                                       struct rorthox_history *history);
+                                       const struct rorthox_readline *options);
 
 int rorthox_system_run(const char *command);
 

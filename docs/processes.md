@@ -297,11 +297,18 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   Commands may have up to 32 words, including the program name; longer commands print the limit and run nothing.
   While typing, Left/Right, Home/End, Backspace and Delete work anywhere in the line. Up and Down recall the last 16
   lines (a line equal to the newest isn't stored twice; Down past the newest brings back what you had typed);
-  Insert and the page keys are ignored. Built in: `cd [dir]` changes the shell's current directory (to `0:/`
+  Insert and the page keys are ignored. Tab completes the word that ends at the cursor: the first word from the
+  builtins and the files in the `PATH` directories (a trailing `.elf` left off when the rest has no `.`), any other
+  word (or a first word with a `/`) from the entries of the directory it names up to its last `/` (else the current
+  directory), with a `/` after a directory. Names match in any case, the builtins only in their own. One candidate
+  goes in with a space after it (none after a `/`); several put in the rest of their longest common prefix, and when
+  that adds nothing a second Tab lists them (at most 64) under the line and shows the prompt and the line again.
+  Built in: `cd [dir]` changes the shell's current directory (to `0:/`
   without a `dir`), `pwd` prints it, `set` lists the shell's environment and `set NAME=value` sets NAME (an
   empty value removes it). Programs the shell starts begin in its directory with its environment.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`,
-  `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`).
+  `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`;
+  `rorthox_terminal_readline_history` takes a `struct rorthox_readline` with a history and a Tab completer).
 
 ## Known limitations
 
@@ -321,7 +328,8 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   With echo on it also stops at 1023 characters; without echo only the buffer size limits it. Only the shell keeps a
   history; other programs get none. Edits to a recalled line are lost when you move to another entry with Up or
   Down. There's no overwrite mode and no scrolling inside a line: the whole line has to
-  stay on the visible page. The screen is
+  stay on the visible page. Completion doesn't quote: a name with a space in it goes in as two words, and the
+  text that goes in keeps the case typed for the part already there. The screen is
   shared, so if another program prints while a line is being edited, the echo and the cursor get out of step with
   the line.
 - **One shared screen per console.** There's no per-program screen: any program can move the cursor anywhere on

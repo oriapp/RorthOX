@@ -1,4 +1,5 @@
 prog-y := shell
-shell-y := shell.o
+shell-y := shell.o complete.o
 shell.o-src := src/shell.c
+complete.o-src := src/complete.c
 image := main
