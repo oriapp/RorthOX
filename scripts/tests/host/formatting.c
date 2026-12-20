@@ -41,6 +41,9 @@
 
 #include "host.h"
 
+// The one console of tty.c
+#define TTY (&vconsoles[0])
+
 // The kernel's buffer formatter (string.c is built with -Dvsnprintf=kernel_vsnprintf and so on,
 // and this file is built with the same names). Declared here as well in case string.h doesn't.
 int vsnprintf(char *str, size_t size, const char *format, va_list args);
@@ -515,9 +518,10 @@ static void term_setup(void)
     for (int i = 0; i < CELLS; i++)
     {
         vga[i] = '.' | (0x07 << 8);
+        TTY->cells[i] = vga[i];
     }
-    terminal_row = 3;
-    terminal_col = 0;
+    TTY->row = 3;
+    TTY->col = 0;
 }
 
 static void row_text(int row, char *out)
@@ -557,9 +561,9 @@ static void c_print_hex(void)
         term_setup();
         print_hex(cases[i].v);
         expect_row(what, 3, cases[i].want);
-        if (terminal_col != 10 || terminal_row != 3)
+        if (TTY->col != 10 || TTY->row != 3)
         {
-            BAD("%s: position (%d,%d), expected (10,3)", what, terminal_col, terminal_row);
+            BAD("%s: position (%d,%d), expected (10,3)", what, TTY->col, TTY->row);
         }
     }
 }
@@ -598,9 +602,9 @@ static void c_printf_trailing(void)
     {
         BAD("printf(\"ab%%\") returned %d, expected 3", r);
     }
-    if (terminal_col != 3 || terminal_row != 3)
+    if (TTY->col != 3 || TTY->row != 3)
     {
-        BAD("printf(\"ab%%\"): position (%d,%d), expected (3,3)", terminal_col, terminal_row);
+        BAD("printf(\"ab%%\"): position (%d,%d), expected (3,3)", TTY->col, TTY->row);
     }
     term_setup();
     r = kernel_printf(edge("%"));
@@ -636,19 +640,19 @@ static void c_printf_others(void)
     expect_row("printf with newlines", 3, "a");
     expect_row("printf with newlines", 4, "bc");
     expect_row("printf with newlines", 5, "7");
-    if (r != 4 || terminal_row != 6 || terminal_col != 0)
+    if (r != 4 || TTY->row != 6 || TTY->col != 0)
     {
-        BAD("printf with newlines returned %d at (%d,%d), expected 4 at (0,6)", r, terminal_col, terminal_row);
+        BAD("printf with newlines returned %d at (%d,%d), expected 4 at (0,6)", r, TTY->col, TTY->row);
     }
     // Newlines at the bottom scroll.
     term_setup();
-    terminal_row = 24;
+    TTY->row = 24;
     r = kernel_printf(edge("x%i\ny"), 1234567890);
     expect_row("printf scrolling", 23, "x1234567890");
     expect_row("printf scrolling", 24, "y");
-    if (r != 12 || terminal_row != 24)
+    if (r != 12 || TTY->row != 24)
     {
-        BAD("printf scrolling returned %d on row %d, expected 12 on row 24", r, terminal_row);
+        BAD("printf scrolling returned %d on row %d, expected 12 on row 24", r, TTY->row);
     }
 }
 

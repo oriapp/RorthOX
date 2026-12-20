@@ -25,7 +25,11 @@
  * changes no cell; a valid one sets row, column and the CRT cursor, a refused one (-EINVARG)
  * changes none of them; the next output lands at the new place.
  *
- * Usage: tty-screen backspace|scroll|cursor
+ * Group "cells": every case of the three groups above again, and after every tty call (print,
+ * printc, printf, terminal_writechar, terminal_putchar, terminal_backspace, terminal_move_cursor)
+ * the console's own copy of the page (its cells) must equal the VGA page (write-through).
+ *
+ * Usage: tty-screen backspace|scroll|cursor|cells
  * Prints "tty-screen <group> host check: <failed> of <cases> cases failed".
  */
 #include <stdint.h>
@@ -39,6 +43,9 @@
 #undef vprintf
 
 #include "host.h"
+
+// The one console of tty.c
+#define TTY (&vconsoles[0])
 
 void *mmap(void *addr, unsigned long length, int prot, int flags, int fd, long offset);
 int munmap(void *addr, unsigned long length);
@@ -165,34 +172,76 @@ static void model_print(const char *s, int attr)
 
 static void set_position(int col, int row)
 {
-    terminal_col = col;
-    terminal_row = row;
+    TTY->col = col;
+    TTY->row = row;
     want_col = col;
     want_row = row;
 }
+
+static void cells_check(const char *call);
 
 // A fresh terminal: terminal_initialize(black), then every cell a known character and colour,
 // the bytes after the screen a guard pattern, and the model in the same state.
 static void setup(void)
 {
     terminal_initialize(VGA_COLOR_BLACK);
+    cells_check("terminal_initialize");
     for (int i = 0; i < CELLS; i++)
     {
         uint16_t v = (uint16_t)('a' + i % 26) | (uint16_t)((0x10 + i % 7) << 8);
         vga[i] = v;
+        TTY->cells[i] = v;
         want[i] = v;
     }
     for (unsigned long i = SCREEN_BYTES; i < PAGE; i++)
     {
         vga_bytes[i] = GUARD;
     }
-    set_position(terminal_col, terminal_row);
+    set_position(TTY->col, TTY->row);
     cursor_reg = -1;
 }
 
 static int problems;
 
 #define BAD(...) do { if (problems++ < 8) { printf("  FAIL " __VA_ARGS__); printf("\n"); } } while (0)
+
+// Group "cells": after every tty call of a case, the console's cells must equal the VGA page.
+static int check_cells;
+static int tty_calls;
+
+static void cells_check(const char *call)
+{
+    tty_calls++;
+    if (!check_cells)
+    {
+        return;
+    }
+    for (int i = 0; i < CELLS; i++)
+    {
+        if (TTY->cells[i] != vga[i])
+        {
+            BAD("after call %d (%s): cell (%d,%d) holds %c/0x%02x, the VGA page %c/0x%02x", tty_calls, call,
+                i % COLS, i / COLS, TTY->cells[i] & 0xFF, TTY->cells[i] >> 8, vga[i] & 0xFF, vga[i] >> 8);
+            break;
+        }
+    }
+}
+
+static int cells_check_int(int result, const char *call)
+{
+    cells_check(call);
+    return result;
+}
+
+// Every tty call of the cases below goes through cells_check (the macros only apply from here on,
+// so tty.c itself is unchanged).
+#define print(s) (print(s), cells_check("print"))
+#define printc(s, c) (printc(s, c), cells_check("printc"))
+#define terminal_writechar(c, a) (terminal_writechar(c, a), cells_check("terminal_writechar"))
+#define terminal_putchar(x, y, c, a) (terminal_putchar(x, y, c, a), cells_check("terminal_putchar"))
+#define terminal_backspace() (terminal_backspace(), cells_check("terminal_backspace"))
+#define terminal_move_cursor(d) cells_check_int(terminal_move_cursor(d), "terminal_move_cursor")
+#define kernel_printf(...) cells_check_int(kernel_printf(__VA_ARGS__), "printf")
 
 // Compare everything with the model. cursor: also check the CRT cursor.
 static void verify(const char *what, int cursor)
@@ -214,9 +263,9 @@ static void verify(const char *what, int cursor)
             break;
         }
     }
-    if (terminal_col != want_col || terminal_row != want_row)
+    if (TTY->col != want_col || TTY->row != want_row)
     {
-        BAD("%s: position (%d,%d), expected (%d,%d)", what, terminal_col, terminal_row, want_col, want_row);
+        BAD("%s: position (%d,%d), expected (%d,%d)", what, TTY->col, TTY->row, want_col, want_row);
     }
     if (cursor && cursor_reg != want_row * COLS + want_col)
     {
@@ -751,12 +800,13 @@ static const struct test_case cases[] = {
 int main(int argc, char **argv)
 {
     if (argc != 2 || (strcmp(argv[1], "backspace") != 0 && strcmp(argv[1], "scroll") != 0 &&
-                      strcmp(argv[1], "cursor") != 0))
+                      strcmp(argv[1], "cursor") != 0 && strcmp(argv[1], "cells") != 0))
     {
-        printf("usage: tty-screen backspace|scroll|cursor\n");
+        printf("usage: tty-screen backspace|scroll|cursor|cells\n");
         return 2;
     }
     const char *group = argv[1];
+    check_cells = strcmp(group, "cells") == 0;
     height = VGA_HEIGHT;
     if (height > 25)
     {
@@ -782,7 +832,7 @@ int main(int argc, char **argv)
     int total = 0, failed = 0;
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
-        if (strcmp(cases[i].group, group) != 0)
+        if (!check_cells && strcmp(cases[i].group, group) != 0)
         {
             continue;
         }

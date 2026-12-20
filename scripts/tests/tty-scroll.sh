@@ -9,7 +9,9 @@
 #    built with the host C compiler on a VGA page mapped at 0xB8000 with unmapped pages around it:
 #    print, printc, terminal_writechar and kernel printf (literal text, newlines, %i, an unknown
 #    format character) through many scrolls, colours moving with the text, terminal_putchar off
-#    the screen, and 4000 mixed calls, compared cell by cell with a model.
+#    the screen, and 4000 mixed calls, compared cell by cell with a model. Group "cells": every
+#    case of the host check again, and after each tty call the console's back buffer (its own copy
+#    of the page) must equal the VGA page (write-through).
 # 2. QEMU: copy bin/os.bin, add programs/ttytest to the copy only, boot, run "ttytest.elf scroll".
 #    The program writes "# ready ttytest" to the debug log when it has printed a phase and waits
 #    for a key; the screen is read there, so nothing is
@@ -37,6 +39,8 @@ rm -f "$OUT"/*.bin
 echo "tty-scroll: host check of terminal scrolling"
 host_check tty-scroll -- scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c -- scroll
 check "host check: every scroll case passed"        "$HOST_LOG"  "tty-screen scroll host check: 0 of 9 cases failed" line
+host_check tty-cells -- scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c -- cells
+check "host check: cells equal the VGA page in every case" "$HOST_LOG" "tty-screen cells host check: 0 of 23 cases failed" line
 
 # The video memory after the visible page (0xB8FA0) up to 0xBC000: nothing may be written there.
 ABOVE_BYTES=$((0xbc000 - 0xb8fa0))

@@ -19,15 +19,54 @@
 _Static_assert(VGA_WIDTH == RORTHOX_CONSOLE_COLUMNS, "tty width differs from the console programs see");
 _Static_assert(VGA_HEIGHT == RORTHOX_CONSOLE_ROWS, "tty height differs from the console programs see");
 
+#define VGA_CELLS (VGA_WIDTH * VGA_HEIGHT)
+
+/*
+ * A console: its own copy of the 80 x 25 text page (cells, character and colour like the VGA
+ * page), where output goes on (row, col) and its colours. Every write goes to cells; the console
+ * on the screen also writes the same cell to the VGA page (write-through) and moves the CRT
+ * cursor. The page is never read back: scrolling copies from cells (VRAM reads are slow on real
+ * VGA hardware). There is one console for now, and it is always the one on the screen.
+ */
+struct vconsole
+{
+    uint16_t cells[VGA_CELLS];
+    uint16_t row, col;
+    uint8_t colour;     // attribute of cleared cells: white on the background
+    uint8_t background; // background colour of every character written
+};
+
 int terminal_count = 0;
-static int cursor_pos;
 static volatile uint16_t *video_mem = 0;
-static uint16_t terminal_row = 0;
-static uint16_t terminal_col = 0;
-static uint8_t terminal_color = 0;
-static uint8_t termianl_background_color = 0;
+static struct vconsole vconsoles[1];
+static struct vconsole *const vt_visible = &vconsoles[0];
 
 void checkIndent(void);
+
+/// @brief The console that tty output goes to
+static struct vconsole *vt_for_output(void)
+{
+    return &vconsoles[0];
+}
+
+/// @brief Stores one cell of a console, and on the VGA page when the console is on the screen
+static void vt_set_cell(struct vconsole *vt, size_t index, uint16_t entry)
+{
+    vt->cells[index] = entry;
+    if (vt == vt_visible)
+    {
+        video_mem[index] = entry;
+    }
+}
+
+/// @brief Moves the CRT cursor to (x, y), only for the console on the screen
+static void vt_cursor(struct vconsole *vt, uint8_t x, uint8_t y)
+{
+    if (vt == vt_visible)
+    {
+        update_cursor(x, y);
+    }
+}
 
 /// @brief Puts a char into video memory
 /// @param x pos
@@ -36,6 +75,8 @@ void checkIndent(void);
 /// @param colour VGA color
 void terminal_putchar(int x, int y, char c, char colour)
 {
+    struct vconsole *vt = vt_for_output();
+
     // Only cells of the visible screen: anything else would land outside the text page
     if (x < 0 || x >= VGA_WIDTH || y < 0 || y >= VGA_HEIGHT)
     {
@@ -43,33 +84,35 @@ void terminal_putchar(int x, int y, char c, char colour)
     }
 
     const size_t index = (y * VGA_WIDTH) + x;
-    video_mem[index] = vga_entry(c, vga_entry_color(colour, termianl_background_color));
+    vt_set_cell(vt, index, vga_entry(c, vga_entry_color(colour, vt->background)));
     // Whats the math for background color and text color?
-    update_cursor(x, y);
+    vt_cursor(vt, x, y);
 }
 
 /// @brief Simulates delete key: moves back one cell (to the last column of the row above at
 /// column 0) and erases that cell
 void terminal_backspace(void)
 {
-    if (terminal_row == 0 && terminal_col == 0)
+    struct vconsole *vt = vt_for_output();
+
+    if (vt->row == 0 && vt->col == 0)
     {
         return;
     }
 
-    if (terminal_col == 0)
+    if (vt->col == 0)
     {
-        terminal_row--;
-        terminal_col = VGA_WIDTH - 1;
+        vt->row--;
+        vt->col = VGA_WIDTH - 1;
     }
     else
     {
-        terminal_col--;
+        vt->col--;
     }
 
     // Store the blank directly: writing it with terminal_writechar would move the cursor on again
-    terminal_putchar(terminal_col, terminal_row, ' ', terminal_color);
-    update_cursor(terminal_col, terminal_row);
+    terminal_putchar(vt->col, vt->row, ' ', vt->colour);
+    vt_cursor(vt, vt->col, vt->row);
 }
 
 /// @brief Moves the cursor by delta cells (negative = back), across rows, without touching the
@@ -78,8 +121,9 @@ void terminal_backspace(void)
 /// @return 0, or -EINVARG (cursor unchanged) if the new place would be off the page
 int terminal_move_cursor(int delta)
 {
-    const int last_cell = VGA_WIDTH * VGA_HEIGHT - 1;
-    const int position = terminal_row * VGA_WIDTH + terminal_col;
+    struct vconsole *vt = vt_for_output();
+    const int last_cell = VGA_CELLS - 1;
+    const int position = vt->row * VGA_WIDTH + vt->col;
 
     // Compare before adding: position is small, so neither side can overflow, even for INT_MIN or INT_MAX
     if (delta < -position || delta > last_cell - position)
@@ -88,9 +132,9 @@ int terminal_move_cursor(int delta)
     }
 
     const int new_position = position + delta;
-    terminal_row = new_position / VGA_WIDTH;
-    terminal_col = new_position % VGA_WIDTH;
-    update_cursor(terminal_col, terminal_row);
+    vt->row = new_position / VGA_WIDTH;
+    vt->col = new_position % VGA_WIDTH;
+    vt_cursor(vt, vt->col, vt->row);
     return 0;
 }
 
@@ -99,12 +143,14 @@ int terminal_move_cursor(int delta)
 /// @param colour
 void terminal_writechar(char c, char colour)
 {
+    struct vconsole *vt = vt_for_output();
+
     if (c == '\n')
     {
-        terminal_row++;
-        terminal_col = 0;
+        vt->row++;
+        vt->col = 0;
         checkIndent();
-        update_cursor(terminal_col, terminal_row);
+        vt_cursor(vt, vt->col, vt->row);
         return;
     }
 
@@ -114,44 +160,32 @@ void terminal_writechar(char c, char colour)
         return;
     }
 
-    terminal_putchar(terminal_col, terminal_row, c, colour);
-    terminal_col++;
+    terminal_putchar(vt->col, vt->row, c, colour);
+    vt->col++;
     checkIndent();
-    update_cursor(terminal_col, terminal_row);
+    vt_cursor(vt, vt->col, vt->row);
 }
 
-/// @brief moves cursor to coordinates
+// CRT controller (colour mode, Miscellaneous Output bit 0 set): index port, data port, and the
+// cursor location registers (high and low byte of the cell number)
+#define VGA_CTRL_PORT 0x3D4
+#define VGA_DATA_PORT 0x3D5
+#define VGA_CURSOR_HIGH 0x0E
+#define VGA_CURSOR_LOW 0x0F
+
+/// @brief Moves the CRT cursor to (x, y). Callers in this file go through vt_cursor, which
+/// does this only for the console on the screen
 /// @param x pos
 /// @param y pos
 void update_cursor(uint8_t x, uint8_t y)
 {
     const size_t pos = y * VGA_WIDTH + x;
 
-    outb(0x3D4, 0x0F);
-    outb(0x3D5, (uint8_t)(pos & 0xFF));
-    outb(0x3D4, 0x0E);
-    outb(0x3D5, (uint8_t)((pos >> 8) & 0xFF));
+    outb(VGA_CTRL_PORT, VGA_CURSOR_LOW);
+    outb(VGA_DATA_PORT, (uint8_t)(pos & 0xFF));
+    outb(VGA_CTRL_PORT, VGA_CURSOR_HIGH);
+    outb(VGA_DATA_PORT, (uint8_t)((pos >> 8) & 0xFF));
 }
-
-#define VGA_CTRL_PORT 0x3D4
-#define VGA_CTRL_DISABLE_CURSOR 0x0A
-#define VGA_DATA_PORT 0x3D5
-
-// void disable_cursor(void) {
-//     uint8_t cursor_start, cursor_end;
-
-//     // Read current cursor start and end positions
-//     outb(VGA_CTRL_PORT, 0x0B);
-//     cursor_start = insb(VGA_DATA_PORT);
-//     outb(VGA_CTRL_PORT, 0x0C);
-//     cursor_end = insb(VGA_DATA_PORT);
-
-//     // Disable cursor by setting both start and end positions to 0
-//     outb(VGA_CTRL_PORT, VGA_CTRL_DISABLE_CURSOR);
-//     outb(VGA_DATA_PORT, cursor_start & 0xE0);
-//     outb(VGA_CTRL_PORT, VGA_CTRL_DISABLE_CURSOR);
-//     outb(VGA_DATA_PORT, cursor_end & 0x1F);
-// }
 
 /// @brief Initilize values and screen, also deletes BIOS info and etc
 void terminal_background_color(vga_color_t colour);
@@ -160,38 +194,38 @@ void terminal_background_color(vga_color_t colour);
 /// @param bg_colour 
 void terminal_panic(vga_color_t bg_colour)
 {
-    // disable_cursor();
     terminal_initialize(bg_colour);
 }
 
 void terminal_initialize(vga_color_t bg_colour)
 {
+    struct vconsole *vt = vt_for_output();
+
     // Clear the BIOS stuff
     video_mem = (volatile uint16_t *)(0xB8000);
     size_t x, y;
-    terminal_row = 0;
-    terminal_col = 0;
-    termianl_background_color = bg_colour;
-    terminal_color = vga_entry_color(15, termianl_background_color);
+    vt->row = 0;
+    vt->col = 0;
+    vt->background = bg_colour;
+    vt->colour = vga_entry_color(15, vt->background);
 
     for (y = 0; y < VGA_HEIGHT; y++)
     {
         for (x = 0; x < VGA_WIDTH; x++)
         {
             const size_t index = y * VGA_WIDTH + x; // x and y cordinate to into index
-            video_mem[index] = vga_entry(0x00, terminal_color);
+            vt_set_cell(vt, index, vga_entry(0x00, vt->colour));
 
             char copyright[] = "Copyright (C) R C N, GPL-2.0";
             if ((x < sizeof(copyright) / sizeof(char)) && y == 0)
             {
-                (video_mem[index] = vga_entry(copyright[x], terminal_color));
-                terminal_col++;
+                vt_set_cell(vt, index, vga_entry(copyright[x], vt->colour));
+                vt->col++;
             }
             else if ((x <= sizeof(copyright) / sizeof(char)) && y == 0)
             {
-                terminal_col = 0;
-                terminal_row++;
-                cursor_pos++;
+                vt->col = 0;
+                vt->row++;
             }
         }
     }
@@ -224,35 +258,46 @@ void printc(const char *str, unsigned int color)
     }
 }
 
-/// @brief Moves every row up by one, clears the last row and puts the cursor row on it
-static void terminal_scroll(void)
+/// @brief Moves every row of a console up by one, clears the last row and puts the cursor row
+/// on it. The cells move in the console's copy; the console on the screen then gets its whole
+/// page from that copy (the VGA page is never read)
+static void terminal_scroll(struct vconsole *vt)
 {
     size_t i;
 
     // Whole 16-bit cells, so every character keeps its colour
     for (i = 0; i < (VGA_HEIGHT - 1) * VGA_WIDTH; i++)
     {
-        video_mem[i] = video_mem[i + VGA_WIDTH];
+        vt->cells[i] = vt->cells[i + VGA_WIDTH];
     }
-    for (; i < VGA_HEIGHT * VGA_WIDTH; i++)
+    for (; i < VGA_CELLS; i++)
     {
-        video_mem[i] = vga_entry(' ', terminal_color);
+        vt->cells[i] = vga_entry(' ', vt->colour);
     }
-    terminal_row = VGA_HEIGHT - 1;
+    if (vt == vt_visible)
+    {
+        for (i = 0; i < VGA_CELLS; i++)
+        {
+            video_mem[i] = vt->cells[i];
+        }
+    }
+    vt->row = VGA_HEIGHT - 1;
 }
 
 /// @brief call when using video memory directly, avoid overflowing a row or the screen
 void checkIndent(void)
 {
-    if (terminal_col >= VGA_WIDTH)
+    struct vconsole *vt = vt_for_output();
+
+    if (vt->col >= VGA_WIDTH)
     {
-        terminal_col = 0;
-        terminal_row++;
+        vt->col = 0;
+        vt->row++;
     }
 
-    if (terminal_row >= VGA_HEIGHT)
+    if (vt->row >= VGA_HEIGHT)
     {
-        terminal_scroll();
+        terminal_scroll(vt);
     }
 }
 
@@ -306,33 +351,9 @@ void print_hex(unsigned int x)
     print(buf);
 }
 
-// void print_hex(int num) {
-//     char hex[16];
-//     int i = 0;
-//     while (num > 0) {
-//         int rem = num % 16;
-//         if (rem < 10) {
-//             hex[i] = rem + 48;
-//         } else {
-//             hex[i] = rem + 55;
-//         }
-//         i++;
-//         num /= 16;
-//     }
-//     hex[i] = '\0';
-//     strrev(hex); // Reverse the order of characters in the string
-//     int len = strlen(hex);
-//     for (int j = 0; j < 4 - len; j++) {
-//         hex[len+j] = '0';
-//     }
-//     strrev(hex); // Reverse the order of characters in the string again
-//     hex[4] = '\0'; // Make sure the string is null-terminated
-//     hex[0] = '0';
-//     hex[1] = 'x';
-// }
-
 int vprintf(const char *format, va_list args)
 {
+    struct vconsole *vt = vt_for_output();
     int count = 0;
     for (const char *p = format; *p; p++)
     {
@@ -341,14 +362,14 @@ int vprintf(const char *format, va_list args)
         {
             if (*p == '\n')
             {
-                terminal_row++;
-                terminal_col = 0;
+                vt->row++;
+                vt->col = 0;
                 checkIndent();
             }
             else
             {
-                terminal_putchar(terminal_col, terminal_row, *p, 15);
-                terminal_col++;
+                terminal_putchar(vt->col, vt->row, *p, 15);
+                vt->col++;
                 checkIndent();
                 count++;
             }
@@ -376,11 +397,6 @@ int vprintf(const char *format, va_list args)
             count += strlen(bval ? "true" : "false");
             break;
         case 'x': // Hexadecimal value
-            // unsigned int xval = va_arg(args, unsigned int);
-            // char hexstr[100];
-            // itoa_hex(xval, hexstr, 16);
-            // print(hexstr);
-            // count += strlen(hexstr);
             unsigned int xval = va_arg(args, unsigned int);
             print_hex(xval);
             count += 10;
@@ -390,13 +406,9 @@ int vprintf(const char *format, va_list args)
             print_bin(bival);
             count += 32;
             break;
-        // case 'n': // New line
-        //     terminal_row++;
-        //     terminal_col = 0;
-        //     break;
         default:
-            terminal_putchar(terminal_col, terminal_row, *p, 15);
-            terminal_col++;
+            terminal_putchar(vt->col, vt->row, *p, 15);
+            vt->col++;
             checkIndent();
             count++;
             break;
