@@ -11,7 +11,7 @@
 
 #define WINDOW (RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT - RORTHOX_PROGRAM_VIRTUAL_ADDRESS)
 static unsigned char content[3 * 1024 * 1024];
-static unsigned char blank[65536];
+static unsigned char blank[PROGRAM_FILE_ROOM];
 static int blank_size;
 static uint32_t watched;
 static int requests;

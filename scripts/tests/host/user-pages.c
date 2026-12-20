@@ -23,7 +23,7 @@ void *__wrap_kzalloc(size_t size)
     return __real_kzalloc(size);
 }
 
-static unsigned char blank[65536];
+static unsigned char blank[PROGRAM_FILE_ROOM];
 static int blank_size;
 static unsigned char content[3 * PAGE];
 static unsigned char *stale_start, *stale_end;

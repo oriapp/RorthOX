@@ -32,7 +32,7 @@
 #include "loader/formats/elfloader.h"
 #include "task/process.c"
 
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 
 static unsigned char blank[MAX_FILE];
 static int blank_size;

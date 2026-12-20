@@ -54,7 +54,7 @@ static unsigned char file_data[SERVED];
 static uint32_t file_length;
 static uint32_t file_position;
 static int file_open_seen;
-static unsigned char blank[65536];
+static unsigned char blank[PROGRAM_FILE_ROOM];
 static int blank_size;
 
 // The ledger of the load under test.

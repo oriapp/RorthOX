@@ -13,7 +13,7 @@ extern int process_user_span(struct process *, uint32_t, int, uint32_t *) __attr
 extern int task_copy_to_user(struct task *, struct user_ptr, const void *, uint32_t) __attribute__((weak));
 extern int task_copy_from_user(struct task *, void *, struct user_ptr, uint32_t) __attribute__((weak));
 unsigned int alarm(unsigned int);
-static unsigned char blank[65536];
+static unsigned char blank[PROGRAM_FILE_ROOM];
 static int blank_size;
 static int span(struct process *p, uint32_t a, int w, int expected, uint32_t length)
 {

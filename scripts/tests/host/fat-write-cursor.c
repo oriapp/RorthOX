@@ -52,6 +52,7 @@
 #include "disk/disk.h"
 
 void *malloc(unsigned long size);
+void free(void *ptr);
 unsigned int alarm(unsigned int seconds);
 
 #define S FIMG_SECTOR
@@ -481,9 +482,14 @@ static void c_no_space(void)
     free_clusters--;
     int want = free_clusters * cl + cl - 100 + 1;
     const unsigned char **v = fimg_view_live();
-    static unsigned char before[2048 * S];
-    long sectors = fimg_sectors() < 2048 ? fimg_sectors() : 2048;  // everything up to past the last cluster
+    long sectors = fimg_sectors(); // the whole image
     CHECK(data_lba + (long)(last + 1) * spc <= sectors, "the snapshot covers the volume");
+    unsigned char *before = malloc((size_t)sectors * S);
+    CHECK(before != NULL, "snapshot of %ld sectors", sectors);
+    if (before == NULL)
+    {
+        return;
+    }
     for (long s = 0; s < sectors; s++)
     {
         memcpy(before + s * S, (void *)v[s], S);
@@ -502,6 +508,7 @@ static void c_no_space(void)
         differ += memcmp(before + s * S, (void *)v[s], S) != 0;
     }
     CHECK(differ == 0, "%ld sectors changed", differ);
+    free(before);
     CHECK(kalloc_live() == live, "%d heap allocations left (want 0)", kalloc_live() - live);
     CHECK(file_seek(fd, 0, SEEK_CUR) == 100, "position still 100");
     // What fits still works.
@@ -725,7 +732,7 @@ int main(int argc, char **argv)
     }
     for (int k = 0; k < HOLES; k++)
     {
-        holes[k] = 256 * (k + 1) + 100;
+        holes[k] = 256 * (last / 256 + k + 1) + 100; // past the last cluster in use
     }
     if (le16(b + 11) != S || spc != 4 || b[16] != 2 || last >= holes[0] || holes[HOLES - 1] + 16 >= clusters ||
         durable_entry(0, holes[0]) || durable_entry(1, holes[0]))

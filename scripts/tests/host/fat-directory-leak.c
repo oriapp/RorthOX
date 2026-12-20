@@ -48,7 +48,7 @@ int fread(void *ptr, uint32_t size, uint32_t nmemb, int fd);
 extern struct file_descriptor *file_descriptors[RORTHOX_MAX_FILE_DESCRIPTORS];
 
 #define NOT_REACHED 10
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 
 static unsigned char program[MAX_FILE];
 static int program_size;

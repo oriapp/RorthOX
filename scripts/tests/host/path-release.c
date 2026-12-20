@@ -30,7 +30,7 @@ int fclose(int fd);
 int fread(void *ptr, uint32_t size, uint32_t nmemb, int fd);
 extern struct file_descriptor *file_descriptors[RORTHOX_MAX_FILE_DESCRIPTORS];
 
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 
 static int image_fd = -1;
 static struct disk the_disk;

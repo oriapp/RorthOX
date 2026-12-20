@@ -11,14 +11,15 @@
 # CPU fault (`# fault`); then the shell still starts blank.elf, blank.elf is unchanged on the disk (the
 # fuzzer can create, rename and delete files, but not the shipped ones) and fsck.fat finds nothing on the copy.
 #
-# Env: SYSFUZZ_SEED="1 2 3 4" (the seeds, separated by spaces)   SYSFUZZ_CALLS=2000 (calls per seed)
+# Env: SYSFUZZ_SEED="1 2 3 4 530845923" (the seeds, separated by spaces)   SYSFUZZ_CALLS=2000 (calls per seed)
 #      BOOT_TIMEOUT=60   RUN_TIMEOUT=120+CALLS/20 (seconds for one run, and the time QEMU gets: all runs together)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"
 CALLS="${SYSFUZZ_CALLS:-2000}"
-SEEDS="${SYSFUZZ_SEED:-1 2 3 4}"
+# 530845923 makes a file named "a" and, before the launch strings stayed off such names, started it as a program.
+SEEDS="${SYSFUZZ_SEED:-1 2 3 4 530845923}"
 # 50 ms a call (about 2.6 ms under TCG): a long run gets the time it needs; the nightly passes a shorter RUN_TIMEOUT so
 # that a hang fails the check, with the seed in the log, before the job is cancelled.
 RUN_TIMEOUT="${RUN_TIMEOUT:-$((120 + CALLS / 20))}"

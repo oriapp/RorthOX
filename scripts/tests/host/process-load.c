@@ -27,7 +27,7 @@
 #include "task/process.h"
 #include "loader/formats/elfloader.h"
 
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 #define MAX_STEPS 64
 // Exit status of a case whose chosen failure never happened: the steps of that kind are done.
 #define NOT_REACHED 10

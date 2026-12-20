@@ -39,7 +39,7 @@ int fat16_resolve(struct disk *disk);
 extern struct file_descriptor *file_descriptors[RORTHOX_MAX_FILE_DESCRIPTORS];
 
 #define MAX_CASE_ALLOCS 64
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 
 static int image_fd = -1;
 static int read_count;

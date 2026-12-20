@@ -17,8 +17,9 @@
 #
 # QEMU: build the legacy layout (scripts/tests/lib/legacy-fat-image.py history: a 16 MiB file under
 # a much bigger BPB volume, the kernel of this build), add programs/disktest and a copy of
-# blank.elf named diskbad.elf, and point diskbad.elf's first cluster past the end of the image
-# file (its size is below one cluster, so no FAT entry is read). disktest.elf starts diskbad.elf
+# blank.elf (debug info stripped, to keep it under one cluster) named diskbad.elf, and point
+# diskbad.elf's first cluster past the end of the image file (its size is below one cluster,
+# so no FAT entry is read). disktest.elf starts diskbad.elf
 # with syscall 7: QEMU's IDE fails that read with ERR, which used to hang the kernel waiting for
 # DRQ. The syscall must return -EIO (disktest.elf reports it as a TAP result, tap.h), the keyboard
 # must still reach disktest, and blank.elf must start afterwards. QEMU's ide_sector_read trace shows
@@ -67,7 +68,8 @@ check "kernel streamer.o: diskstreamer_read does not call itself" "$OUT/streamer
 # The test image: disktest.elf, and diskbad.elf with its first cluster past the end of the file.
 python3 -B scripts/tests/lib/legacy-fat-image.py history "$OUT/disk-read-before.bin" > "$OUT/legacy.txt"
 mcopy -i "$OUT/disk-read-before.bin" "$PROGRAM" ::disktest.elf
-mcopy -i "$OUT/disk-read-before.bin" "$BLANK_ELF" ::diskbad.elf
+i686-elf-objcopy --strip-debug "$BLANK_ELF" "$OUT/diskbad.elf"
+mcopy -i "$OUT/disk-read-before.bin" "$OUT/diskbad.elf" ::diskbad.elf
 $FATIMG info "$OUT/disk-read-before.bin" > "$OUT/geometry.txt"
 $FATIMG entry "$OUT/disk-read-before.bin" diskbad.elf > "$OUT/diskbad-entry.txt"
 . "$OUT/geometry.txt"

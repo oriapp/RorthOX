@@ -23,6 +23,10 @@ int close(int fd);
 
 #define O_RDONLY 0
 
+// Room for a shipped program read from the image: the program load window (RORTHOX_PROGRAM_VIRTUAL_ADDRESS
+// to _LIMIT from config.h, which the including check has to include before using this).
+#define PROGRAM_FILE_ROOM (RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT - RORTHOX_PROGRAM_VIRTUAL_ADDRESS)
+
 // The wait status encoding of Linux.
 #define WIFEXITED(s) (((s) & 0x7f) == 0)
 #define WEXITSTATUS(s) (((s) >> 8) & 0xff)

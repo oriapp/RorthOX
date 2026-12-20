@@ -186,15 +186,20 @@ static uint32_t out_pointer(unsigned slot)
 // relative ones are for chdir, which takes them (and moves the fuzzer's current directory around).
 static const char *const names[] = {"0:/fz.txt", "0:/fz.txt", "0:/fz.txt", "0:/fz2.txt", "0:/fzdir", "0:/fzdir", "0:/fzdir/a.txt", "0:/fzdir/b.txt", "0:/blank.elf", "0:/fzdir/..", "0:/fz.txt/x", "0:/a b", "0:/FZ.TXT", "0:/", "0:", "/", ".", "..", "x", "fz.txt", "fzdir", "../fzdir/."};
 static const char fillers[] = {'a', 'a', '/', '.', ' ', '~', 'A', (char)0xE9};
+// Syscalls 13 and 20-25 take relative paths, so the fillers above can name a file the fuzzer creates. The strings
+// for the calls that start a program use these, which no file can be named with (VFAT forbids * ? |).
+static const char launch_fillers[] = {'*', '?', '|', '/'};
 // For the calls that start a program. A file the fuzzer made would run as a raw program (any file that isn't
 // ELF does), so its names stay out: blank.elf, a directory, and names no file has.
 static const char *const launch_names[] = {"blank.elf", "blank.elf", "blank.elf", "0:/blank.elf", "0:/fzdir", "0:/", "0:", "nosuch.elf", "..", "0:/nosuch/x.elf"};
 
-// A string of <length> bytes (cut to a page) and a NUL in the page of argument <slot>.
-static uint32_t fill_string(unsigned slot, uint32_t length)
+// A string of <length> bytes (cut to a page) and a NUL in the page of argument <slot>. <launch>: the name of a program
+// to start.
+static uint32_t fill_string(unsigned slot, uint32_t length, bool launch)
 {
     char *s = page_of(slot);
-    char c = fillers[below(sizeof(fillers))];
+    uint32_t k = below(sizeof(fillers));
+    char c = launch ? launch_fillers[k % sizeof(launch_fillers)] : fillers[k];
     if (length > PAGE)
     {
         length = PAGE;
@@ -235,7 +240,7 @@ static uint32_t string_argument(unsigned slot, uint32_t max, bool launch)
     case 3:
     case 4:
     case 5:
-        return fill_string(slot, lengths[below(sizeof(lengths) / sizeof(lengths[0]))]);
+        return fill_string(slot, lengths[below(sizeof(lengths) / sizeof(lengths[0]))], launch);
     default:
     {
         const char *name = launch ? launch_names[below(sizeof(launch_names) / sizeof(launch_names[0]))] : names[below(sizeof(names) / sizeof(names[0]))];
@@ -282,7 +287,7 @@ static uint32_t in_pointer(unsigned slot, uint32_t n, bool launch)
     case 2:
         for (uint32_t i = 0; i < n; i++)
         {
-            page[i] = 'a';
+            page[i] = launch ? launch_fillers[0] : 'a';
         }
         page[below(n)] = 0;
         break;

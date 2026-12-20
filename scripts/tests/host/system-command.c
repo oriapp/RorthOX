@@ -30,7 +30,7 @@
 #include "loader/formats/elfloader.h"
 #include "isr80h/syscall.h"
 
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 #define MAX_STEPS 64
 #define NOT_REACHED 10
 #define ARGS 3

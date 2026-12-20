@@ -70,7 +70,7 @@
 
 extern struct task *current_task;
 
-static unsigned char blank[65536];
+static unsigned char blank[PROGRAM_FILE_ROOM];
 static int blank_size;
 // A flat binary: anything without the ELF magic.
 static unsigned char raw[3 * PAGING_PAGE_SIZE + 100];

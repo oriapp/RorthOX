@@ -54,7 +54,7 @@
 
 extern struct task *current_task;
 
-static unsigned char blank[65536];
+static unsigned char blank[PROGRAM_FILE_ROOM];
 static int blank_size;
 static struct process *caller;
 static struct command_argument args[4];

@@ -40,7 +40,7 @@
 #include "task/process.h"
 #include "loader/formats/elfloader.h"
 
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 #define MAX_PHDRS 8
 #define PAGE 4096u
 #define NOT_REACHED 10

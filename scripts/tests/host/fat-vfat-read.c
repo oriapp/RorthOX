@@ -37,7 +37,7 @@ void *malloc(unsigned long size);
 
 #define MAX_CASES 1024
 #define MAX_TEXT (256 * 1024)
-#define MAX_FILE (64 * 1024)
+#define MAX_FILE PROGRAM_FILE_ROOM
 
 struct vcase
 {
