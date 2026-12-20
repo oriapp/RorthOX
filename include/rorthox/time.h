@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Timer ticks per second counted by syscall 19 (get_ticks); the kernel's PIT driver asserts its rate against it
+#define RORTHOX_TICKS_PER_SECOND 100
+
 // Date and time of the CMOS clock as it keeps them (no time zone), written by syscall 32 (get_time)
 struct rorthox_time
 {

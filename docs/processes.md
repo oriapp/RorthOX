@@ -68,7 +68,8 @@ OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrin
 and the partial tick that is running, so the whole ticks that follow add up to at least the time asked for, counted
 in ticks as they arrive. `sleep(1)` therefore waits 3 ticks and `sleep(1000)` 102.
 
-`rorthox_get_ticks()` counts delivered PIT ticks since boot, nominally 100 Hz, not wall-clock time. It wraps
+`rorthox_get_ticks()` counts delivered PIT ticks since boot, nominally 100 Hz (`RORTHOX_TICKS_PER_SECOND` in
+`include/rorthox/time.h`; the PIT driver asserts its rate against it), not wall-clock time. It wraps
 modulo 2^32; use unsigned subtraction (`uint32_t elapsed = now - start`) for bounded intervals. Every value is
 valid, including values with the high bit set: this call does not return errors.
 

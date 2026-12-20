@@ -1,0 +1,3 @@
+prog-y := uptime
+uptime-y := uptime.o
+image := bin

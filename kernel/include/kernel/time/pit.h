@@ -1,8 +1,10 @@
 #ifndef _KERNEL_TIME_PIT
 #define _KERNEL_TIME_PIT
 #include <stdint.h>
+#include "../../../../include/rorthox/time.h"
 
 #define PIT_FREQUENCY_HZ 100
+_Static_assert(PIT_FREQUENCY_HZ == RORTHOX_TICKS_PER_SECOND, "PIT rate differs from the tick rate programs see");
 // Channel 0 drives IRQ 0 of the master PIC.
 #define PIT_IRQ 0
 
