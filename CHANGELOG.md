@@ -3,6 +3,35 @@
 What changed in RorthOX, newest first. Each section is one batch of work; the short hash is the last code commit of it.
 There are no tagged releases. `git log` has the rest.
 
+## Shell and nice things (2026-12-20, 235b62b)
+
+- The boot area grew to 511 sectors (261,632 bytes) and the boot sector reads the kernel in several ATA commands. A drive
+  error stops the boot with `BE` on the screen. Images with the earlier layouts still read (`old-image-read` checks the 256-reserved-sector one).
+- The shell recalls earlier lines with Up and Down, and completes commands and paths with Tab.
+- Each process has a current directory (`chdir` 35, `getcwd` 36; the shell's `cd` and `pwd`) and the file syscalls take
+  relative paths, `.` and `..` and a trailing `/`. A file used as a directory gives `-ENOTDIR`.
+- Each process has an environment (`get_environment` 37, `getenv`/`setenv` in the library). The shell searches `PATH`
+  (`0:/bin/;0:/`), expands `$NAME` and has `set`.
+- Processes have pids. `getpid` (38) and `spawn` (39) start a program and return its pid, `wait` (40) collects its
+  exit status (what it passed to `exit`, `-EPERM` after a pledge kill, `-EFAULT` after a CPU exception). The shell runs
+  programs with `spawn` and `wait`, prints a status other than 0, and starts a command ending in `&` in the background.
+- Errors say what went wrong: a user pointer the process doesn't own gives `-EFAULT` instead of `-EINVARG`, and nine
+  codes are new (17 to 25): `-ENOTDIR`, `-ECHILD`, `-EFAULT`, `-ERANGE`, `-EEXIST`, `-EISDIR`, `-ENOTEMPTY`, `-ESRCH`
+  and `-EINTR`.
+- `0:/bin` holds `ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit` and `worm`, all read-only.
+- Four virtual consoles, Alt+F1 to Alt+F4, each with its own screen, cursor and keyboard owner and a shell of its own.
+- `process_list` (41) and `ps` list the processes with their parent, console and state.
+- Ctrl+letter gives a control code, Ctrl+C ends the program in front, and `kill` (42, also a shell built-in) ends any
+  process except a console's shell, with status `-EINTR`.
+- Two programs for fun: `edit`, a small text editor, and `worm`.
+- The ATA driver moves sector data with `rep insw` and `rep outsw`, and waits for IRQ 14 before each data block so other
+  tasks keep running during a long transfer.
+- Nightly fixes: a test walked 200+ instructions through code that `-O2` inlines (the test was wrong, the kernel was
+  fine), and a PS/2 fuzz crash in the LED code is fixed and kept as a corpus case. Host tests that sized their program
+  buffers at 64 KiB now use the program window.
+- 172 tests. The kernel is 138,060 bytes in the test profile and 113,452 in release (of 261,632 reserved). 43 syscalls
+  (39 in release).
+
 ## Devices: keyboard, clock, interrupt-driven disk, blocking kernel (2026-12-18, dcc79fc)
 
 - The keypad works with Num Lock off (arrows, Home, End and the rest) and with it on (digits). Lock keys toggle once per

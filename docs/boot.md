@@ -20,8 +20,8 @@ The default path is my own boot sector:
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
 5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT and kernel heap,
    runs the initcalls (PIT, filesystems, keyboard, disk, see [docs/build.md](build.md#initcalls)), sets up the
-   TSS and paging, checks the CPU and sets up the FPU (`fpu_init`), loads `0:/shell.elf` and drops into ring 3 with
-   `iret`.
+   TSS and paging, checks the CPU and sets up the FPU (`fpu_init`), loads `0:/shell.elf` once for each of the four
+   consoles (console 1 first) and drops into ring 3 with `iret` into console 1's shell.
 
 Interrupts stay off while the kernel runs. They are on only in user mode (`task_return` sets EFLAGS.IF), so every
 timer tick, key press and syscall enters the kernel from ring 3. The one exception is the idle loop in `task_next`:

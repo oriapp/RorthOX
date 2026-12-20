@@ -22,8 +22,9 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Memory:** a 100 MiB kernel heap, one page directory per process, an 8 MiB allocation budget per process, and user pages that can reach only their own memory ([memory](docs/memory.md)).
 - **Disk and FAT16:** ATA PIO reads and writes, long names, subdirectories, and creating, writing, removing and renaming files and directories in a fixed, flushed order ([filesystem](docs/filesystem.md)).
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 16 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
-- **Syscalls:** 35 calls, numbered 0 to 34 (31 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
+- **Syscalls:** 43 calls, numbered 0 to 42 (39 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
 - **Console and keyboard:** VGA text on four consoles (Alt+F1 to Alt+F4, a shell on each), a kernel `printf`, a PS/2 keyboard with lock keys and a keypad that works with Num Lock on or off, and a shell with line editing, history and Tab completion ([processes](docs/processes.md#consoles), [devices](docs/devices.md#keyboard)).
+- **Shell and programs:** a current directory with relative paths, an environment with `PATH`, `spawn`/`wait` with exit statuses, background jobs (`&`), `ps`, Ctrl+C and `kill`, and the programs in `0:/bin` (`ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit`, `worm`) ([processes](docs/processes.md)).
 - **Program lookup:** the shell searches the directories in `PATH` (and tries `.elf`); syscalls 6 and 7 search `PROGRAM_SEARCH_PATHS` ([processes](docs/processes.md#program-lookup)).
 
 ## Documentation
@@ -71,9 +72,9 @@ builds for i686. `make all` gives:
 | File | What |
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
-| `bin/kernel.bin` | the kernel (121,672 bytes in the test profile, 101,160 in release) |
+| `bin/kernel.bin` | the kernel (138,060 bytes in the test profile, 113,452 in release; the disk reserves 261,632) |
 | `bin/os.bin` | the disk image with `shell.elf`, `blank.elf`, `dmesg.elf` and `strace.elf` in the root (the release image has no `strace.elf`) and `ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit` and `worm` in `bin/` (16,879,616 bytes) |
-| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,244,928 bytes) |
+| `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,261,312 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
 
@@ -146,7 +147,7 @@ gdb-multiarch -x scripts/gdb/rorthox.gdb  # in a second terminal: symbols, conne
 ```
 
 `make debug` boots the debug image under TCG with the gdbstub on `127.0.0.1:1234`. The gdb script adds
-`rx-tasks`, `rx-current`, `rx-pagewalk <address>`, `rx-log [n]`, `rx-syscalls`, `rx-kbd` and `rx-irqs`, and
+`rx-tasks`, `rx-current`, `rx-pagewalk <address>`, `rx-log [n]`, `rx-syscalls`, `rx-kbd`, `rx-irqs`, `rx-ata`, `rx-locks`, `rx-procs` and `rx-consoles`, and
 `.vscode/launch.json` is meant to do the same from VS Code (not tried there yet). `make run` boots the debug image without gdb.
 `make debug-faults` logs every interrupt, exception and CPU reset to `build/qemu.log`.
 `make replay-record` records a whole run (keys included) and `make replay` runs it again, instruction for

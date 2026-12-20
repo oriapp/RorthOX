@@ -208,6 +208,15 @@ waits for it and moves the LED update on, and IRQ 14 reads the drive's
 status and wakes the task waiting for the disk (from ring 3 it also switches
 to it).
 
+The consoles and kills follow the same rule. The four consoles' text pages (`kernel/arch/i686/tty.c`)
+change only with interrupts off and nothing there blocks, so there is no lock on them: Alt+F1 to Alt+F4 switch
+the console on the screen inside the keyboard's IRQ callback, and a key goes to the keyboard owner of that console
+(`process_give_keyboard` and the hand-back in `kernel/task/process.c`). Ctrl+C and `kill` (syscall 42) don't end
+anything where they run: `process_kill` only sets `kill_pending` on the process and wakes it if it sleeps or waits
+for a key or a child. The process then ends as itself, on its own kernel stack, the next time it enters or leaves
+the kernel (`kernel/idt/idt.c`, `kernel/task/task.c`), so a task is still freed only from its own context. A task
+inside a disk wait or holding `fs_lock` finishes that call first; the lock is never held when it ends.
+
 Code that blocks takes the one lock the kernel has, the filesystem lock
 (`fs_lock`/`fs_unlock` in `kernel/fs/file.c`). A disk wait blocks its task
 (`task_block`) until IRQ 14 or the next tick, and other tasks run meanwhile,
@@ -232,12 +241,11 @@ caller, because code without a caller is removed.
 
 Each of these fits better later, when something needs it:
 
-- **A device model** (block device ops, a console list): logging and the interrupt-driven
-  disk will show what they need. Building them now would be guessing.
+- **A device model** (block device ops): logging and the interrupt-driven disk will show what
+  they need. Building it now would be guessing. (The four consoles are a plain array of structs in `tty.c`.)
 - **Linked lists with `container_of`**: the task list and the FAT descriptor list are the only lists with
   removals, and a wait queue (task.h) is a plain FIFO through `task->wait_next`, because a task waits on at most one.
 - **Splitting the VFS into volume and per-file operations**: the old and the byte-level
-  calls return different results, so it is done together with relative paths.
+  calls return different results. Relative paths didn't need it: `path_resolve` turns them into absolute text before
+  the VFS sees them.
 - **Renaming `kernel/isr80h` or moving code under `arch/`**: do it once, together.
-- **Syscall tracing, a syscall fuzzer**: they need a debug build
-  profile; the table already gives them the names and argument counts.

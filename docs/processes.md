@@ -162,8 +162,7 @@ nothing starts and nothing stays allocated. The argument block's parser is `kern
 
 Limits for now: a background child keeps its slot until it ends or is killed ([Ending a
 process](#ending-a-process)), so a program that fills the slots with children that never end leaves none for the
-shell's next command until they are killed (6 and 7 allow the same). A recorded parent is a pid, and pids are reused after the counter wraps: a process can outlive
-its parent and then name a pid that a later process got.
+shell's next command until they are killed (6 and 7 allow the same). When a parent ends, its children's `parent_pid` goes to 0 (see "Process ids wrap" under Known limitations).
 
 ## Waiting for a child
 
@@ -176,7 +175,7 @@ for; one started with 6 or 7 leaves nothing. The status is:
 - `-EFAULT` when a CPU exception ended it.
 
 When a spawned child ends while its parent is alive, the kernel keeps `{pid, status}` in the parent until the
-parent waits for it; a parent keeps at most one record per process slot (12) and a full set drops the oldest (with a
+parent waits for it; a parent keeps at most one record per process slot (16) and a full set drops the oldest (with a
 warning in the kernel log). A child whose parent ended first leaves no record, even for a later process that gets
 the parent's pid. A record is read once: a second `wait` for the same pid gets `-ECHILD`, and so does a
 wait for a pid that is not a living or unreaped spawned child of the caller (the caller itself, the shell, a
@@ -287,7 +286,7 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   step over it) that is checked at every task switch and every return to ring 3, and for the stack the kernel leaves
   when it picks the next task; a stack that overflowed stops the machine with a `Kernel stack overflow` panic naming
   the slot. There's no guard page, so an overflow is found afterwards, not prevented.
-- **Syscalls:** 35 calls, numbered 0 to 34 (31 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
+- **Syscalls:** 43 calls, numbered 0 to 42 (39 in the release profile) through `int 0x80`, with the number in `eax` and the arguments in `ebx`, `ecx`,
   `edx`, `esi`, `edi` and `ebp`; the result comes back in `eax` and every other register as it was. A number with no
   syscall behind it returns `-ENOSYS` (-15). Every string or
   list a syscall reads from user memory goes through a checked copy: only memory the program owns and has mapped, so
@@ -363,10 +362,34 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   without `&`, and Ctrl+C (or `kill <pid>` from another console) ends it. A program that a CPU exception or a
   pledge ends still prints `Process was terminated`; a normal exit or a kill prints nothing, the shell reports the
   status.
-- **Any program can kill.** `kill` has no ownership rule: any program with the `proc` promise (which starting a
-  program needs too) can end any process but a console's shell, on any console, its own parent included.
-- **Keyboard.** See [devices](devices.md#known-limitations): no LEDs, a 1024-key queue, Pause swallows two bytes.
-  Shift doesn't flip the keypad between digits and the navigation keys.
+- **Any program can kill, list and watch.** `kill` has no ownership rule: any program with the `proc` promise (which
+  starting a program needs too) can end any process but a console's shell, on any console, its own parent included.
+  `process_list` has none either: the same program sees every process on every console, with its parent, state and
+  name. And it can take its console's keyboard (next item).
+- **Syscalls 6 and 7 take the keyboard without asking.** A program started with 6 or 7 gets its console's keys
+  whoever had them, so a background job (`prog &`) that runs another program this way takes the keys from the
+  program in front, which then waits until that child ends. `spawn` checks that the caller has the keys and doesn't
+  do this. Adding the check would change what 6 and 7 do, so it isn't there yet.
+- **A console without a shell stays dead.** A console's shell is never ended by `kill` or Ctrl+C, but a CPU
+  exception can still end it. Nothing hands that console's keys to anyone after that: they are dropped until reboot.
+  Shift and Alt state, and the "key queue full" log line, are shared by all consoles, not kept per console.
+- **Orphans keep running.** Ending a process (Ctrl+C or `kill`) doesn't end its children. They go on, with a parent
+  that is gone (`parent_pid` 0 in `ps`) and, if they were in the background, nobody waiting for them. They keep their
+  slot until they end or are killed.
+- **The current directory is a string.** A process keeps its `cwd` as text, not as a reference to the directory.
+  After `rmdir` or `mv` of that directory (or of one of its parents) by anyone, relative paths that go through it
+  fail with `-ENOENT` until the process changes directory. `..` is resolved as text, so `cd ..` still works.
+- **Process ids wrap.** After 2^31 - 1 process starts the counter begins at 1 again and skips pids that are alive.
+  When a process ends the kernel clears the `parent_pid` of its children and the keyboard hand-back that names it, so
+  a new process with the same pid doesn't become their parent. A finished child's status that its parent never read
+  stays in the parent's records, though, and `wait` for a new child that got the same pid would return that old
+  status instead of waiting. Reaching it takes about two billion process starts, so I haven't seen it happen.
+- **A writable `PATH` directory can hold a planted command.** The shell takes the first match in `PATH`
+  order, `0:/bin/;0:/`. The programs in `0:/bin/` are read-only and come first, but the directory itself is not, so a program with `cpath`
+  can add a file there (say `0:/bin/ls`) and the shell runs it instead of the real one. The same goes for any other
+  writable directory on the list (`0:/`, or one you add with `set PATH=...`).
+- **Keyboard.** See [devices](devices.md#known-limitations): the LEDs were only tried in QEMU, a 1024-key queue,
+  Pause swallows two bytes. Shift doesn't flip the keypad between digits and the navigation keys.
 - **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.
   With echo on it also stops at 1023 characters; without echo only the buffer size limits it. Only the shell keeps a
   history; other programs get none. Edits to a recalled line are lost when you move to another entry with Up or

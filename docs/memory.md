@@ -17,8 +17,8 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
-| 0x100000-0x11DB47 | kernel image (`kernel.bin`, test and debug profiles, 121,672 bytes; release 101,160; the disk reserves 261,632) |
-| 0x11E000-0x13D51F | kernel `.bss` (test and debug profiles) |
+| 0x100000-0x121B4B | kernel image (`kernel.bin`, test and debug profiles, 138,060 bytes; release 113,452; the disk reserves 261,632) |
+| 0x122000-0x145403 | kernel `.bss` (test and debug profiles) |
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
