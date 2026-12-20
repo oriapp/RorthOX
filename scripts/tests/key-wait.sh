@@ -4,8 +4,9 @@
 # the CPU, the kernel halts when no other task can run, and the next key for its process wakes it
 # with the key as the result.
 #
-# programs/keywait runs as shell.elf, the only task (the shell would poll for keys and keep the CPU
-# busy), and writes "# ready keywait" before each step; the test acts on the lines it writes
+# programs/keywait runs as shell.elf, the only task that runs (the shell would poll for keys and keep the
+# CPU busy; the copies the kernel starts on consoles 2 to 4 only wait for a key that never comes), and
+# writes "# ready keywait" before each step; the test acts on the lines it writes
 # (programs/keywait/keywait.c has the steps), never on the screen or on a delay:
 #   - a key typed while it sleeps comes back at once when it calls (no other key is sent before
 #     the next ready line, so a call that waited anyway would never return);

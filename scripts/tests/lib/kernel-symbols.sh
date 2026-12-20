@@ -7,7 +7,7 @@
 #   SYM_TASK_NEXT      task_next
 #   SYM_TSS            tss, the TSS (esp0 at offset 4 is the top of the running task's kernel stack)
 #   SYM_KERNEL_CHUNK   kernel_chunk (static in kernel.c), the kernel's page directory
-#   SYM_TASK_TAIL, SYM_CURRENT_PROCESS (the keyboard owner), SYM_PROCESSES (static in process.c,
+#   SYM_TASK_TAIL, SYM_CURRENT_PROCESS (keyboard_owners: its first entry is console 1's keyboard owner), SYM_PROCESSES (static in process.c,
 #   the process slots), SYM_ISR80H_HANDLER
 #   TASK_WAIT_KEY      the value of TASK_WAIT_KEY (the state of a task that waits for a key, syscall 33)
 #   TASK_REGISTERS_OFFSET, TASK_STATE_OFFSET, TASK_WAKE_OFFSET, TASK_NEXT_OFFSET,
@@ -16,6 +16,7 @@
 #   WAIT_QUEUE_HEAD_OFFSET  offset of head (the first waiter) in struct wait_queue
 #   FRAME_CS_OFFSET    offset of cs in struct interrupt_frame
 #   MAX_PROCESSES      the number of process slots
+#   CONSOLES           the number of consoles, each with its shell from boot
 # Statics are not in build/kernel.map, so the kernel objects are linked once more as an ELF.
 # That link uses ld directly while bin/kernel.bin is linked through gcc, so the result is checked
 # against the real link: every global named in build/kernel.map must have the same address in the
@@ -53,7 +54,7 @@ kernel_link_symbols() {
     SYM_PAUSE=$(sym IRQ_ON_AND_PAUSE)
     SYM_KERNEL_CHUNK=$(sym kernel_chunk)
     SYM_TASK_TAIL=$(sym task_tail)
-    SYM_CURRENT_PROCESS=$(sym current_process)
+    SYM_CURRENT_PROCESS=$(sym keyboard_owners)
     SYM_PROCESSES=$(sym processes)
     SYM_ISR80H_HANDLER=$(sym isr80h_handler)
     SYM_TASK_NEXT=$(sym task_next)
@@ -105,8 +106,8 @@ kernel_symbols() {
     TASK_REGISTERS_OFFSET='' TASK_STATE_OFFSET='' TASK_WAKE_OFFSET='' TASK_NEXT_OFFSET=''
     TASK_PROCESS_OFFSET='' TASK_DIRECTORY_OFFSET='' PROCESS_FILENAME_OFFSET=''
     TASK_PREV_OFFSET='' TASK_ID_OFFSET='' PROCESS_ID_OFFSET='' PROCESS_TASK_OFFSET='' FRAME_CS_OFFSET=''
-    MAX_PROCESSES='' TASK_WAIT_KEY='' TASK_KERNEL_ESP_OFFSET='' WAIT_QUEUE_HEAD_OFFSET=''
-    kernel_link_symbols "$out" current_task task_head task_tail current_process isr80h_handler IRQ_ON_AND_PAUSE task_next ||
+    MAX_PROCESSES='' CONSOLES='' TASK_WAIT_KEY='' TASK_KERNEL_ESP_OFFSET='' WAIT_QUEUE_HEAD_OFFSET=''
+    kernel_link_symbols "$out" current_task task_head task_tail keyboard_owners isr80h_handler IRQ_ON_AND_PAUSE task_next ||
         rc=$?
     [ "$rc" -ne 2 ] || return 1
     [ "$rc" -eq 0 ] || linked=bad
@@ -130,6 +131,7 @@ char process_task_offset[offsetof(struct process, task) + 1];
 char wait_queue_head_offset[offsetof(struct wait_queue, head) + 1];
 char frame_cs_offset[offsetof(struct interrupt_frame, cs) + 1];
 char max_processes[RORTHOX_MAX_PROCESSES + 1];
+char consoles[RORTHOX_CONSOLES + 1];
 char task_wait_key[TASK_WAIT_KEY + 1];
 EOF
     if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I include -I include -I build/config -c "$fix.c" -o "$fix.o" \
@@ -150,6 +152,7 @@ EOF
         WAIT_QUEUE_HEAD_OFFSET=$(off wait_queue_head_offset)
         FRAME_CS_OFFSET=$(off frame_cs_offset)
         MAX_PROCESSES=$(off max_processes)
+        CONSOLES=$(off consoles)
         TASK_WAIT_KEY=$(off task_wait_key)
     else
         echo "  struct task offsets: the fixture does not compile, see $fix.log"
@@ -157,8 +160,8 @@ EOF
     echo "  struct task: registers at $TASK_REGISTERS_OFFSET, state at $TASK_STATE_OFFSET, wake_tick at $TASK_WAKE_OFFSET," \
         "next at $TASK_NEXT_OFFSET, process at $TASK_PROCESS_OFFSET, page_directory at $TASK_DIRECTORY_OFFSET;" \
         "struct process: filename at $PROCESS_FILENAME_OFFSET"
-    echo "  task_tail $SYM_TASK_TAIL, current_process $SYM_CURRENT_PROCESS, processes $SYM_PROCESSES" \
-        "($MAX_PROCESSES slots), isr80h_handler $SYM_ISR80H_HANDLER; struct task: prev at $TASK_PREV_OFFSET," \
+    echo "  task_tail $SYM_TASK_TAIL, keyboard_owners $SYM_CURRENT_PROCESS, processes $SYM_PROCESSES" \
+        "($MAX_PROCESSES slots, $CONSOLES consoles), isr80h_handler $SYM_ISR80H_HANDLER; struct task: prev at $TASK_PREV_OFFSET," \
         "id at $TASK_ID_OFFSET; struct process: id at $PROCESS_ID_OFFSET, task at $PROCESS_TASK_OFFSET;" \
         "struct interrupt_frame: cs at $FRAME_CS_OFFSET"
     [ "$linked" = ok ] &&
@@ -169,7 +172,7 @@ EOF
         [ -n "$SYM_TASK_TAIL" ] && [ -n "$SYM_CURRENT_PROCESS" ] && [ -n "$SYM_PROCESSES" ] &&
         [ -n "$SYM_ISR80H_HANDLER" ] && [ -n "$TASK_PREV_OFFSET" ] && [ -n "$TASK_ID_OFFSET" ] &&
         [ -n "$PROCESS_ID_OFFSET" ] && [ -n "$PROCESS_TASK_OFFSET" ] && [ -n "$FRAME_CS_OFFSET" ] &&
-        [ -n "$MAX_PROCESSES" ] && [ -n "$TASK_WAIT_KEY" ] && [ -n "$SYM_TASK_NEXT" ] && [ -n "$TASK_KERNEL_ESP_OFFSET" ] &&
+        [ -n "$MAX_PROCESSES" ] && [ -n "$CONSOLES" ] && [ -n "$TASK_WAIT_KEY" ] && [ -n "$SYM_TASK_NEXT" ] && [ -n "$TASK_KERNEL_ESP_OFFSET" ] &&
         [ -n "$WAIT_QUEUE_HEAD_OFFSET" ] && return 0
     echo "  ERROR: kernel symbols or struct offsets missing, or the relinked kernel does not match (see above)" >&2
     return 1

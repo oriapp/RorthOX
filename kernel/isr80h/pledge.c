@@ -62,13 +62,15 @@ static void pledge_kill(uint32_t nr, uint32_t missing)
     klog_warn("pledge", "pid %d %s: %s needs %s", process->pid, process->filename, syscall_names[nr], category);
     process->exit_status = -EPERM;
     protocol_line(PROTOCOL_PLEDGE, itoa(nr), process->filename);
+    // The line below goes to the program's own console: once the task is freed no task runs
+    int console = process->console;
     int res = process_terminate(process);
     if (res < 0)
     {
         PANIC("pledge: Cannot terminate process", __FILE__, __LINE__);
     }
     // As for a CPU exception, unlike a normal exit
-    print("Process was terminated\n");
+    vt_write_to(console, "Process was terminated\n");
     syscall_record_end();
     task_next();
 }

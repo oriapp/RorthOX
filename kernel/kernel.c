@@ -75,19 +75,23 @@ void kernel_main(void)
     enable_paging();
     klog_debug("kernel", "paging on");
 
-    fpu_init();             // before the first task_switch, which process_load_switch below runs (FXRSTOR faults with CR0.EM or TS set); keeps PG/WP
+    fpu_init(); // before the first task_switch, which task_run_first_ever_task below runs (FXRSTOR faults with CR0.EM or TS set); keeps PG/WP
 
     protocol_line(PROTOCOL_PROFILE, RORTHOX_PROFILE, 0);
 
-    // Needs the heap, fs, disk and paging
-    struct process *process = 0;
-    int res = process_load_switch("0:/shell.elf", &process, RORTHOX_PLEDGE_ALL); // the first program may make every call
-    if (res != RORTHOX_ALL_OK)
+    // Needs the heap, fs, disk and paging. A shell on each console, console 1's first: it is
+    // the first program (slot 0, pid 1), the first task that runs, and its keys come first.
+    for (int console = 0; console < RORTHOX_CONSOLES; console++)
     {
-        klog_err("kernel", "shell.elf: %s (%d, %s)", errname(res), res, errmsg(res)); // the panic report's log tail says why
-        panic("Failed to load shell.elf\n");
+        struct process *process = 0;
+        int res = process_load_console("0:/shell.elf", &process, console, RORTHOX_PLEDGE_ALL); // the shells may make every call
+        if (res != RORTHOX_ALL_OK)
+        {
+            klog_err("kernel", "shell.elf: %s (%d, %s)", errname(res), res, errmsg(res)); // the panic report's log tail says why
+            panic("Failed to load shell.elf\n");
+        }
+        trace_process_start(process, 0); // strace=shell.elf traces the shells too
     }
-    trace_process_start(process, 0); // strace=shell.elf traces the first program too
 
     printc(";- >", VGA_COLOR_LIGHT_CYAN);
     printf("%s", __TIMESTAMP__);

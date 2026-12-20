@@ -142,6 +142,12 @@ struct process
     int exits_count;
     bool exits_dropped_logged;
     struct wait_queue child_wait;
+
+    // The console the process writes to and reads keys from (0 to RORTHOX_CONSOLES - 1): its
+    // starter's, or the one it leads. A console leader is the shell started on its console at
+    // boot: the keyboard goes back to it when nobody else on the console has it.
+    uint8_t console;
+    bool console_leader;
 };
 
 // The ring is indexed modulo its size: exits_head and exits_count stay below it.
@@ -170,15 +176,25 @@ int process_load(const char *filename, struct process **process, uint32_t promis
 // promises is the new process's set of syscall categories: its starter's, or all for the first program.
 // starter is the process that starts it (its current directory and environment are inherited),
 // NULL for none (0:/ and the default environment).
-// process_load, process_load_switch and process_load_for_slot load with no starter.
+// process_load and process_load_for_slot load with no starter.
 int process_load_with_arguments(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
                                 const struct process *starter);
 // process_load_with_arguments for spawn: the same load with options (never NULL) on top.
 int process_load_spawn(const char *filename, struct process **process, struct command_argument *root_argument, uint32_t promises,
                        const struct process *starter, const struct process_spawn_options *options);
-int process_load_switch(const char *filename, struct process **process, uint32_t promises);
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises);
+// Loads filename at boot as the leader of console (0-based), before any task has run: the default
+// environment plus CONSOLE=<console + 1>, current directory 0:/, and the keys of that console.
+int process_load_console(const char *filename, struct process **process, int console, uint32_t promises);
+// The keyboard owner of the console on the screen: the process keys go to, NULL for none.
 struct process *process_current(void);
+// The keyboard owner of console, NULL for none (or a console out of range).
+struct process *process_keyboard_owner(int console);
+// Puts console on the screen (Alt+F1 to Alt+F4): keys go to its owner from now on. Nothing
+// changes when it is already there. IRQ1 callback, IF=0.
+void console_show(int console);
+// The console of the process whose task runs, -1 when none runs (tty output goes there).
+int process_output_console(void);
 struct process *process_get(int process_id);
 // The live process with this pid, NULL if there is none (also for pid <= 0).
 struct process *process_find_pid(int pid);

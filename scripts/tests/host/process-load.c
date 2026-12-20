@@ -148,9 +148,14 @@ static int check_success(const char *what, const struct host_snapshot *before, s
         say("%s: the new task is not the new tail of the list\n", what);
         return 1;
     }
-    if (after.current_task != before->current_task || after.current_process != before->current_process)
+    int owners_changed = 0;
+    for (int i = 0; i < RORTHOX_CONSOLES; i++)
     {
-        say("%s: the current task or the keyboard process changed\n", what);
+        owners_changed |= after.keyboard_owners[i] != before->keyboard_owners[i];
+    }
+    if (after.current_task != before->current_task || owners_changed)
+    {
+        say("%s: the current task or a keyboard owner changed\n", what);
         return 1;
     }
     if (out->id != 1 || kalloc_size(out->stack) != USER_PROGRAM_STACK_SIZE || !out->task->page_directory)

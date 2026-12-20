@@ -109,7 +109,8 @@ with its NUL, at most 32 of them and nothing after the last NUL. A `NAME` is 1-3
 spaces are fine). The limits are in `include/rorthox/environment.h`.
 
 The first program gets `PATH=` and the `DEFAULT_PATH` of `config.mk` (`0:/bin/;0:/`: directories separated by `;`,
-because paths contain `:`; the read-only shipped programs come first). A program started with syscall 6 or 7 gets a
+because paths contain `:`; the read-only shipped programs come first). The shells the kernel starts at boot, one per
+console, get that and `CONSOLE=<n>`, the console they run on (1 to 4). A program started with syscall 6 or 7 gets a
 copy of its starter's environment. The kernel checks an environment once, when it stores it
 (`kernel/task/environment.c`), and never changes it after: `get_environment` (syscall 37) copies the whole block
 and returns its length, or refuses a buffer the program can't write (`-EFAULT`; all `size` bytes are checked), a
@@ -156,7 +157,7 @@ timer tick or when the caller waits. It takes:
 
 The child begins in the caller's current directory, with the caller's promises (pledge) and trace request, and
 its parent is the caller. The kernel copies the path and both blocks once and checks all of them before it loads
-anything; on any error (`-EFAULT` for a path or block it can't read, `-EINVARG`, `-ENOENT`, `-EISDIR`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 12 slots are taken)
+anything; on any error (`-EFAULT` for a path or block it can't read, `-EINVARG`, `-ENOENT`, `-EISDIR`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 16 slots are taken)
 nothing starts and nothing stays allocated. The argument block's parser is `kernel/task/args.c`.
 
 Limits for now: a background child keeps its slot until it ends, and nothing can end another process yet, so a
@@ -184,9 +185,26 @@ stranger). The caller uses no CPU while it waits; any child that ends wakes it a
 for a pid below 1 or an unknown flag, `-EFAULT` for a `status` the caller can't write; that is checked before it waits, and the
 record stays for a later `wait`.
 
-The keyboard goes back too: a process that ends while it has the keyboard hands it to the process it took it from
-(usually its parent, but a foreground child of a background program took it from the program in front), if that one
-is still alive; otherwise to the process in the lowest slot, as before.
+The keyboard goes back too: a process that ends while it has its console's keyboard hands it to the process it took
+it from (usually its parent, but a foreground child of a background program took it from the program in front), if
+that one is still alive; otherwise to the console's shell (the one the kernel started there at boot), and if that
+has ended too, to nobody: keys typed on that console are dropped.
+
+## Consoles
+
+There are four consoles (`RORTHOX_CONSOLES` in `kernel/config.h`), each with its own 80 x 25 screen, cursor and
+keyboard owner. The kernel starts `0:/shell.elf` on each at boot, console 1's first (it is pid 1, in slot 0), each
+with `CONSOLE=<n>` in its environment; console 1's shell writes `# ready shell` to the debug log before each prompt,
+the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console on the screen
+([keyboard](devices.md#keyboard)), and the kernel logs `console <n> shown`.
+
+- A program runs on the console of the program that started it, and everything it prints goes to that console's
+  screen, on the screen or not. A console that isn't shown keeps its text and cursor and gets them back when it
+  is shown again. The kernel's boot lines go to console 1.
+- Keys go to the keyboard owner of the console on the screen. A program that starts another with 6, 7 or `spawn`
+  (in the foreground) hands it its console's keys; the keys of other consoles don't move.
+- When a CPU exception or a pledge ends a program, `Process was terminated` goes to that program's console.
+- A kernel panic takes the console on the screen, and Alt+F1 to Alt+F4 no longer switch.
 
 ## What works
 
@@ -200,7 +218,7 @@ is still alive; otherwise to the process in the lowest slot, as before.
   writable only when the segment is) and flat binaries up to 1 MiB, loaded at 0x400000 and run in ring 3 with their own
   16 KiB stack. Program page padding is zeroed before the program runs. Checked syscall copies still accept only the requested allocation bytes,
   raw file bytes, ELF segment bytes and the stack, not page padding.
-- **Tasks:** 12 process slots, a round-robin task switch on every timer tick, command-line arguments passed to
+- **Tasks:** 16 process slots (four of them taken by the console shells), a round-robin task switch on every timer tick, command-line arguments passed to
   `main(argc, argv)`. Programs can use x87, MMX and SSE instructions, and each task has its own copy of those
   registers (`ST0-7`, `XMM0-7`, the control words and `MXCSR`: 512 bytes in the FXSAVE format). A new task starts
   clean (x87 control word 0x037F, `MXCSR` 0x1F80, every register empty and zero). The kernel saves and loads the
@@ -284,8 +302,8 @@ is still alive; otherwise to the process in the lowest slot, as before.
   stay on the visible page. The screen is
   shared, so if another program prints while a line is being edited, the echo and the cursor get out of step with
   the line.
-- **One shared screen.** There's no per-program console: any program can move the cursor anywhere on the page
-  (syscall 11) and overwrite text that the kernel or another program printed.
+- **One shared screen per console.** There's no per-program screen: any program can move the cursor anywhere on
+  its console's page (syscall 11) and overwrite text that the kernel or another program on that console printed.
 - **FPU and SSE.** Only the legacy FXSAVE state is switched (x87, MMX, `XMM0-7`, `MXCSR`). There's no XSAVE:
   CR4.OSXSAVE stays off, so AVX instructions are invalid opcodes. A CPU without SSE can't boot RorthOX at all.
   An unmasked SSE error should be a #XM (vector 19) that ends the program, but QEMU's TCG never raises #XM (it
@@ -310,7 +328,7 @@ is still alive; otherwise to the process in the lowest slot, as before.
   the keys either.
 - **A key wait can last for good.** A program waiting in `getkey_wait` (syscall 33) that lost the keyboard to a
   program started after it gets it back when that program ends while it still has the keyboard (see
-  [Waiting for a child](#waiting-for-a-child)); otherwise only if it is the process in the lowest slot when the
+  [Waiting for a child](#waiting-for-a-child)); otherwise only if it is its console's shell when the
   keyboard has nowhere else to go. Otherwise it waits forever and keeps its slot, its memory and its open files:
   nothing can end it from outside.
 - **A wait can last for good.** `wait` without `RORTHOX_WAIT_NOHANG` has no timeout, and nothing can end a

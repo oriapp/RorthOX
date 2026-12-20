@@ -485,10 +485,30 @@ __attribute__((weak)) int process_load_spawn(const char *filename, struct proces
 {
     return -EINVARG;
 }
-// spawn asks for the keyboard owner (kernel/task/process.c) when the load succeeds.
-__attribute__((weak)) struct process *process_current(void)
+// spawn asks for the keyboard owner of the caller's console (kernel/task/process.c) when the load succeeds.
+__attribute__((weak)) struct process *process_keyboard_owner(int console)
 {
     return 0;
+}
+// The consoles (kernel/arch/i686/tty.c) for the checks that link process.c, idt.c or pledge.c
+// without tty.c: console 1 is on the screen, and lines about ended processes go nowhere.
+__attribute__((weak)) int vt_visible_console(void)
+{
+    return 0;
+}
+__attribute__((weak)) int vt_show(int console)
+{
+    return 0;
+}
+// A line for a process that has just ended goes to the screen through print, like the kernel's: a check that
+// counts prints (host_prints) sees it. Checks that define no print get nothing.
+__attribute__((weak)) void print(const char *str);
+__attribute__((weak)) void vt_write_to(int console, const char *str)
+{
+    if (print)
+    {
+        print(str);
+    }
 }
 // kernel/isr80h/process.c's sleep sets the waiting task's result (kernel/arch/i686/syscall.c); a
 // check that runs a sleep links the real one.

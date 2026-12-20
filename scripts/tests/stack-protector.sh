@@ -51,8 +51,8 @@ run_log
     echo "ended=$(log_count "$Q_END_ERE")"
     # the report shows the timer's interrupts (the shell and ssptest ran on ticks): an item 0:<count> above 0
     echo "timer counted=$(log_count '^irqs:.* 0:[1-9][0-9]*( |$)')"
-    # the report's task line names the program, its pid and its parent's (the shell's), both 1 or more
-    echo "task line=$(log_count '^task: pid=[1-9][0-9]* parent=[1-9][0-9]* .*ssptest\.elf$')"
+    # the report's task line names the program, its pid and its parent's (the shell's), both 1 or more, and its console (1)
+    echo "task line=$(log_count '^task: pid=[1-9][0-9]* parent=[1-9][0-9]* console=1 .*ssptest\.elf$')"
 } > "$OUT/state.txt"
 
 # The backtrace, named by symbolize.sh, and by nm (which shares no code with it) from the frames' addresses.
@@ -87,7 +87,7 @@ check "kind -1 is refused (result 3)"           "$OUT/state.txt" "ok 3=1" line
 check "no failed result"                        "$OUT/state.txt" "not ok=0" line
 check "kind 1 panicked the kernel: one panic"   "$OUT/state.txt" "panics=1" line
 check "the report counts the timer's interrupts"  "$OUT/state.txt" "timer counted=1" line
-check "the task line names ssptest, its pid and its parent" "$OUT/state.txt" "task line=1" line
+check "the task line names ssptest, its pid, its parent and its console" "$OUT/state.txt" "task line=1" line
 check "backtrace names __stack_chk_fail"        "$OUT/state.txt" "fail frame=1" line
 check "the program never came back from kind 1" "$OUT/state.txt" "ended=0" line
 check "backtrace names debug_fault_stack_smash" "$OUT/state.txt" "smash frame=1" line

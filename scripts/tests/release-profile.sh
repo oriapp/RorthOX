@@ -3,7 +3,8 @@
 # The release build has no test hooks: the test-only syscalls 26 and 27 are not there (nor is the tracer's
 # syscall 29 or any of its symbols; nor is syscall 31, the stack protector's fault hook), and nothing
 # reaches the debug port (0xE9) or the exit device (0xF4). The syscall filter (30) stays: both images answer
-# it. programs/profprobe replaces shell.elf in
+# it. programs/profprobe replaces shell.elf in (only console 1's copy probes; the copies the kernel starts on
+# the other consoles end at once)
 # a copy of the release image and calls 26 and 27 with raw "int 0x80" (the release library has no
 # stubs for them), with arguments a real handler refuses (an unowned pointer, the code 200), and a
 # number that nothing implements. That unused number gives -ENOSYS on both images, and release must

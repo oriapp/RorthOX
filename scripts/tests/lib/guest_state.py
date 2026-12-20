@@ -4,8 +4,9 @@ which process owns the keyboard. The screen shows what a program printed, not th
 guest_state.py <gdb socket> <results file> <tag> name=hex... option=value...
 
 The names are the kernel symbols and offsets from kernel-symbols.sh: isr80h_handler, current_task,
-task_head, task_tail, current_process, processes, max (process slots), next, prev, tid (the task
-id), process, directory, state (struct task), id, task, filename (struct process) and cs (struct
+task_head, task_tail, current_process (keyboard_owners: its first entry is console 1's keyboard
+owner), processes, max (process slots), consoles, next, prev, tid (the task id), process, directory,
+state (struct task), id, task, filename (struct process) and cs (struct
 interrupt_frame); task_next and pause (IRQ_ON_AND_PAUSE), kernel_chunk and wait_key (the value of
 TASK_WAIT_KEY). The getkey syscall number and the ring-3 code selector come from build/config/.
 
@@ -31,7 +32,8 @@ At the rendezvous, with the guest stopped, it checks:
   <tag>_list_consistent next/prev links, task_tail, every task's process points back to the task
                         and sits in its slot, the slots hold exactly the listed processes,
                         current_task is in the list
-  <tag>_task_count      tasks= tasks in the list
+  <tag>_task_count      tasks= tasks in the list besides the shells of consoles 2 and up (each
+                        console has its shell from boot; console 1's shell is the first task)
   <tag>_keyboard_owner  owner=first|last: current_process is that task's process
   <tag>_same_shell      shell=<file>: the first task, its process and its task id are the ones
                         saved there (task ids only go up, so a shell started again has a new one)
@@ -91,14 +93,14 @@ def main():
     sock, result_path, tag = sys.argv[1:4]
     args = dict(a.split("=", 1) for a in sys.argv[4:])
     k = {n: int(args.pop(n), 16) for n in ("isr80h_handler", "current_task", "task_head", "task_tail",
-                                            "current_process", "processes", "max", "next", "prev", "tid", "process",
+                                            "current_process", "processes", "max", "consoles", "next", "prev", "tid", "process",
                                             "directory", "id", "task", "filename", "cs", "task_next", "pause",
                                             "kernel_chunk", "state", "wait_key")}
     config = read_config("build/config/rorthox-config.h")
     k["getkey"] = read_config("build/config/rorthox-syscalls.h")["SYSCALL_GETKEY"]
     k["user_cs"] = config["USER_CODE_SEGMENT"]
     at = args.get("at", "first")
-    want = int(args.get("tasks", "1"))
+    want = int(args.get("tasks", "1")) + k["consoles"] - 1
     timeout = float(args.get("timeout", "20"))
     res = Results(result_path)
     r = None

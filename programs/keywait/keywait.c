@@ -57,6 +57,13 @@ int main(int argc, char **argv)
         print("keywait: started by the kernel as shell.elf (no arguments), or as 'keywait.elf hold'\n");
         return 1;
     }
+    // The kernel starts shell.elf on every console: the copies on consoles 2 to 4 only wait for a key
+    // that never comes (their console is never shown), so console 1's is the program that runs
+    const char *console = getenv("CONSOLE");
+    while (console && strncmp(console, "1", 2) != 0)
+    {
+        rorthox_getkey_wait();
+    }
 
     tap_ready("keywait");
     sleep(EARLY_SLEEP_MS);

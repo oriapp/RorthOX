@@ -3,13 +3,14 @@
 # Every task enters the kernel on a stack of its own (TSS esp0 is set at each switch), and a guard at the
 # bottom of each stack slot catches an overflow.
 #
-# A copy of bin/os.bin gets programs/stktest as shell.elf and stktest.elf: the first process starts the
-# second, which starts the third, and all three sleep(50) in a loop (so each enters the kernel from ring 3
-# again and again and sleeps most of the time). With QEMU's gdbstub on a Unix socket,
+# A copy of bin/os.bin gets programs/stktest as shell.elf and stktest.elf: the first process (console 1's
+# shell) starts the second, which starts the third, and all three sleep(50) in a loop (so each enters the
+# kernel from ring 3 again and again and sleeps most of the time); the copies on the other consoles only
+# wait for a key. With QEMU's gdbstub on a Unix socket,
 # scripts/tests/lib/kernel_stacks.py breaks at every syscall entry once "# ready stktest" is on the debug
 # log, and checks, from the TSS and the CPU frame the entry left (hardware state, no other interface):
-#   - esp0 is one distinct stack top per task: the first process keeps the old top, the others lie a
-#     whole slot lower each, all in the TSS stack region;
+#   - esp0 is one distinct stack top per task: the first process keeps the old top, the others lie their
+#     slot number of whole slots lower, all in the TSS stack region;
 #   - each entry's frame sits right below that task's own top and the kernel stack pointer is in its
 #     own slot;
 #   - an entry of another task never moves the frame of the first one (a shared stack would);

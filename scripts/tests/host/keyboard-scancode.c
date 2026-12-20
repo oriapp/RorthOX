@@ -54,6 +54,10 @@ static int is_keypad_key(int code)
 static int checks, failed, input, reads, pushed, value;
 static int model_caps, model_caps_down, model_left, model_right, model_extended;
 static int model_numlock = 1, model_numlock_down, model_pause;
+/* Left and right Alt; with either down, F1-F4 (3B-3E) show console 0-3 */
+static int model_lalt, model_ralt;
+/* console_show calls for the last byte, and the console of the last one */
+static int shows, shown;
 static struct keyboard *device;
 static INTERRUPT_CALLBACK_FUNCTION irq;
 
@@ -114,10 +118,17 @@ void keyboard_push(uint16_t key)
 static int page_switches;
 void kernel_page() { page_switches++; }
 int task_page() { page_switches++; return 0; }
+// Alt+F1 to Alt+F4 (kernel/task/process.c)
+void console_show(int console)
+{
+    shows++;
+    shown = console;
+}
 
 static void send(int code)
 {
     int want = 0;
+    int want_show = -1;
     if (code == 0xfa || code == 0xfe)
         ; /* ACK and RESEND of the LED command: no key, and an E0 or E1 before them still waits */
     else if (model_pause)
@@ -125,7 +136,11 @@ static void send(int code)
     else if (model_extended)
     {
         model_extended = 0;
-        if (!(code & 0x80))
+        if (code == 0x38)
+            model_ralt = 1; /* right Alt */
+        else if (code == 0xb8)
+            model_ralt = 0;
+        else if (!(code & 0x80))
             want = extended_keys[code];
     }
     else if (code == 0xe0)
@@ -152,20 +167,29 @@ static void send(int code)
             model_numlock_down = 1;
         }
         if (code == 0xc5) model_numlock_down = 0;
+        if (code == 0x38)
+            model_lalt = 1;
+        if (code == 0xb8)
+            model_lalt = 0;
         int shift = model_left || model_right;
         want = shift ? shifted[code] : regular[code];
         if (regular[code] >= 'a' && regular[code] <= 'z')
             want = regular[code] - ((shift != model_caps) ? 32 : 0);
         if (!model_numlock && is_keypad_key(code))
             want = keypad_nav[code];
+        /* F1-F4 give no key; with Alt they show a console */
+        if ((model_lalt || model_ralt) && code >= 0x3b && code <= 0x3e)
+            want_show = code - 0x3b;
     }
     input = code;
-    reads = pushed = value = page_switches = 0;
+    reads = pushed = value = page_switches = shows = 0;
+    shown = -1;
     irq(NULL); /* the driver doesn't read the frame */
     expect(reads == 1, "one port read", code, reads, 1);
     expect(page_switches == 0, "no kernel_page/task_page", code, page_switches, 0);
     expect(pushed == (want != 0), "push count", code, pushed, want != 0);
     expect(value == want, "key", code, value, want);
+    expect(shows == (want_show >= 0) && shown == want_show, "console shown", code, shown, want_show);
     int caps = keyboard_get_capslock(device);
     expect(caps == model_caps, "caps state", code, caps, model_caps);
 }
@@ -434,6 +458,56 @@ int main(void)
         expect(ok, sequences[s].name, s, log_count, sequences[s].nwant);
     }
     printf("interrupt: fake shifts, Print Screen, Ctrl+Pause and cut-off Pause sequences checked\n");
+
+    /* Alt+F1 to Alt+F4: QEMU's sendkey bytes (alt-f1..f4, alt_r-f2, ctrl-alt-f2) and what a
+     * person can do on a real keyboard (a held F-key repeats, keys let go in any order). Each
+     * byte's console_show calls are checked by send(); here the console each sequence ends on and
+     * that no key came out. */
+    static const struct
+    {
+        const char *name;
+        int bytes[12], nbytes, shows, last;
+    } alt_sequences[] = {
+        {"alt-f1", {0x38, 0x3b, 0xbb, 0xb8}, 4, 1, 0},
+        {"alt-f2", {0x38, 0x3c, 0xbc, 0xb8}, 4, 1, 1},
+        {"alt-f3", {0x38, 0x3d, 0xbd, 0xb8}, 4, 1, 2},
+        {"alt-f4", {0x38, 0x3e, 0xbe, 0xb8}, 4, 1, 3},
+        {"alt_r-f2", {0xe0, 0x38, 0x3c, 0xbc, 0xe0, 0xb8}, 6, 1, 1},
+        {"ctrl-alt-f2", {0x1d, 0x38, 0x3c, 0xbc, 0xb8, 0x9d}, 6, 1, 1},
+        {"Ctrl+right Alt+F3", {0xe0, 0x1d, 0xe0, 0x38, 0x3d, 0xbd, 0xe0, 0xb8, 0xe0, 0x9d}, 10, 1, 2},
+        {"Alt held, F2 repeats", {0x38, 0x3c, 0x3c, 0x3c, 0xbc, 0xb8}, 6, 3, 1},
+        {"Alt let go before F1", {0x38, 0x3b, 0xb8, 0xbb}, 4, 1, 0},
+        {"F2 without Alt", {0x3c, 0xbc}, 2, 0, -1},
+        {"Alt let go, then F2", {0x38, 0xb8, 0x3c, 0xbc}, 4, 0, -1},
+        {"right Alt let go, then F2", {0xe0, 0x38, 0xe0, 0xb8, 0x3c, 0xbc}, 6, 0, -1},
+        {"both Alts, right let go, F4", {0x38, 0xe0, 0x38, 0xe0, 0xb8, 0x3e, 0xbe, 0xb8}, 8, 1, 3},
+        {"Alt with F5 and F1 break only", {0x38, 0x3f, 0xbf, 0xbb, 0xb8}, 5, 0, -1},
+        {"Alt with E0 3B", {0x38, 0xe0, 0x3b, 0xe0, 0xbb, 0xb8}, 6, 0, -1},
+        {"Alt+Shift+F1", {0x38, 0x2a, 0x3b, 0xbb, 0xaa, 0xb8}, 6, 1, 0},
+    };
+    for (unsigned s = 0; s < sizeof(alt_sequences) / sizeof(alt_sequences[0]); s++)
+    {
+        reset(0, 1);
+        /* Both Alts up, whatever came before */
+        send(0xb8);
+        send(0xe0);
+        send(0xb8);
+        log_clear();
+        int total = 0, last = -1;
+        for (int i = 0; i < alt_sequences[s].nbytes; i++)
+        {
+            send(alt_sequences[s].bytes[i]);
+            total += shows;
+            if (shows)
+                last = shown;
+        }
+        expect(total == alt_sequences[s].shows && last == alt_sequences[s].last && log_count == 0,
+               alt_sequences[s].name, s, total, alt_sequences[s].shows);
+        /* A letter afterwards is still the plain letter */
+        send(0x1e);
+        expect(value == 'a', "letter after an Alt sequence", s, value, 'a');
+    }
+    printf("interrupt: Alt+F1 to Alt+F4 show consoles 1 to 4 with either Alt, Ctrl too, and give no key\n");
 
     expect(outb_calls >= 2 && !outb_bad, "port enable command, then only LED commands", 0, outb_calls, 2);
     printf("ports: init wrote 0xAE to 0x64 first, then only LED commands and LED bytes to 0x60\n");

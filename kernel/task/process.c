@@ -21,8 +21,9 @@
 #include "include/kernel/protocol.h"
 #include "keyboard/keyboard.h"
 
-// The current process that is running
-struct process *current_process = 0;
+// The keyboard owner of each console: the process its keys go to, NULL for none (keys typed on
+// that console are dropped). Changed only with IF=0.
+struct process *keyboard_owners[RORTHOX_CONSOLES];
 
 static struct process *processes[RORTHOX_MAX_PROCESSES] = {};
 
@@ -34,9 +35,33 @@ static void process_init(struct process *process)
     memset(process, 0, sizeof(struct process));
 }
 
+struct process *process_keyboard_owner(int console)
+{
+    if (console < 0 || console >= RORTHOX_CONSOLES)
+    {
+        return NULL;
+    }
+    return keyboard_owners[console];
+}
+
 struct process *process_current(void)
 {
-    return current_process;
+    return process_keyboard_owner(vt_visible_console());
+}
+
+void console_show(int console)
+{
+    KASSERT(irqs_disabled());
+    if (vt_show(console))
+    {
+        klog_info("tty", "console %d shown", console + 1);
+    }
+}
+
+int process_output_console(void)
+{
+    struct task *task = task_current();
+    return task && task->process ? task->process->console : -1;
 }
 
 struct process *process_get(int process_id)
@@ -79,10 +104,12 @@ int process_alloc_pid(void)
     }
 }
 
-// Makes process the keyboard owner without recording where the keys came from.
-static void process_give_keyboard(struct process *process)
+// Makes process the keyboard owner of console without recording where the keys came from
+// (process NULL: nobody gets that console's keys).
+static void process_give_keyboard(int console, struct process *process)
 {
-    current_process = process;
+    KASSERT(console >= 0 && console < RORTHOX_CONSOLES && (!process || process->console == console));
+    keyboard_owners[console] = process;
     // The new keyboard owner may already wait for a key (syscall 33). Keys only queue for the
     // owner, which wakes at once, so its queue should be empty; deliver anyway rather than wait.
     keyboard_wake_waiter(process);
@@ -90,12 +117,13 @@ static void process_give_keyboard(struct process *process)
 
 int process_switch(struct process *process)
 {
+    struct process *owner = keyboard_owners[process->console];
     // The keys go back to the owner before it when this one ends (process_unlink).
-    if (process != current_process)
+    if (process != owner)
     {
-        process->keyboard_from_pid = current_process ? current_process->pid : 0;
+        process->keyboard_from_pid = owner ? owner->pid : 0;
     }
-    process_give_keyboard(process);
+    process_give_keyboard(process->console, process);
     return 0;
 }
 
@@ -378,38 +406,35 @@ static int process_free_program_data(struct process *process)
     return res;
 }
 
-static void process_switch_to_any(void)
+// The leader of console (its boot shell), NULL once it has ended
+static struct process *process_console_leader(int console)
 {
-    int i;
-    for (i = 0; i < RORTHOX_MAX_PROCESSES; i++)
+    for (int i = 0; i < RORTHOX_MAX_PROCESSES; i++)
     {
-        if (processes[i])
+        if (processes[i] && processes[i]->console_leader && processes[i]->console == console)
         {
-            process_give_keyboard(processes[i]);
-            return;
+            return processes[i];
         }
     }
-
-    PANIC("No processes to switch to", __FILE__, __LINE__); // Can load shell instead of panic
+    return NULL;
 }
 
 static void process_unlink(struct process *process)
 {
     processes[process->id] = 0x00;
 
-    if (current_process == process)
+    int console = process->console;
+    if (keyboard_owners[console] == process)
     {
         // Back to the process that had the keys before this one took them, if it is still alive
-        // (usually the parent, but a foreground child of a background job took them from another).
+        // and on this console (usually the parent, but a foreground child of a background job
+        // took them from another), else to the console's leader, else to nobody.
         struct process *previous = process_find_pid(process->keyboard_from_pid);
-        if (previous)
+        if (!previous || previous->console != console)
         {
-            process_give_keyboard(previous);
+            previous = process_console_leader(console);
         }
-        else
-        {
-            process_switch_to_any();
-        }
+        process_give_keyboard(console, previous);
     }
 }
 
@@ -878,17 +903,6 @@ int process_load(const char *filename, struct process **process, uint32_t promis
     return process_load_with_arguments(filename, process, NULL, promises, NULL);
 }
 
-int process_load_switch(const char *filename, struct process **process, uint32_t promises)
-{
-    int res = process_load(filename, process, promises);
-    if (res == 0)
-    {
-        process_switch(*process);
-    }
-
-    return res;
-}
-
 // Discard an unpublished process, including argument allocations that could not be revoked.
 // Its directory was never active; destroy even partial user maps before freeing backing.
 static void process_discard(struct process *process)
@@ -913,6 +927,36 @@ static void process_discard(struct process *process)
 int process_load_for_slot(const char *filename, struct process **process, int process_slot, uint32_t promises)
 {
     return process_load_for_slot_with_arguments(filename, process, process_slot, NULL, promises, NULL, NULL);
+}
+
+int process_load_console(const char *filename, struct process **process, int console, uint32_t promises)
+{
+    _Static_assert(RORTHOX_CONSOLES >= 1 && RORTHOX_CONSOLES <= 9, "CONSOLE=<n> is one digit");
+    KASSERT(irqs_disabled() && console >= 0 && console < RORTHOX_CONSOLES && !keyboard_owners[console]);
+    struct process *leader = NULL;
+    int res = process_load(filename, &leader, promises);
+    if (res < 0)
+    {
+        return res;
+    }
+    KASSERT(leader);
+    // Nothing has run yet (no task runs before the first iret, and boot loads don't wait for
+    // IRQ 14), so this is still part of the load: the program never sees another environment.
+    int size = leader->environment_size;
+    const char name[] = "CONSOLE=";
+    KASSERT(size + (int)sizeof(name) + 1 <= (int)sizeof(leader->environment));
+    memcpy(leader->environment + size, (void *)name, sizeof(name) - 1);
+    size += sizeof(name) - 1;
+    leader->environment[size++] = (char)('1' + console);
+    leader->environment[size++] = 0;
+    KASSERT(environment_validate(leader->environment, size) == 0);
+    leader->environment_size = (uint16_t)size;
+    leader->console = console;
+    leader->console_leader = true;
+    process_switch(leader);
+    klog_info("proc", "pid %d leads console %d", leader->pid, console + 1);
+    *process = leader;
+    return 0;
 }
 
 // The path as the loader read it, for the lines that name the process ("# end <path>", the
@@ -994,6 +1038,8 @@ static int process_load_for_slot_with_arguments(const char *filename, struct pro
     // The set is fixed before the program runs: it never starts with more than its starter.
     _process->promises = promises;
     process_set_cwd(_process, starter ? starter->cwd : "0:/");
+    // Output and keys on the starter's console (console 1 without a starter)
+    _process->console = starter ? starter->console : 0;
     process_set_environment(_process, starter, options);
     res = process_load_data(filename, _process, options != NULL);
     if (res < 0)

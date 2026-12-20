@@ -764,7 +764,8 @@ static int keys_case(int variant, int unused)
         }
         return 0;
     }
-    // P, which C took the keyboard from, ends first: then C hands it to the lowest slot.
+    // P, which C took the keyboard from, ends first: then C hands it to the console's leader (the
+    // caller, like the shell on console 1).
     end_with(p, 0);
     if (process_current() != c)
     {
@@ -772,9 +773,76 @@ static int keys_case(int variant, int unused)
         return 1;
     }
     end_with(c, 0);
-    if (process_current() != process_get(0))
+    if (process_current() != caller)
     {
-        printf("keys: C ended after its giver, the keyboard is not the lowest slot's\n");
+        printf("keys: C ended after its giver, the keyboard is not the console leader's\n");
+        return 1;
+    }
+    return 0;
+}
+
+// The console on the screen (kernel/arch/i686/tty.c): set by the consoles case
+static int visible_console;
+int vt_visible_console(void)
+{
+    return visible_console;
+}
+
+// Each console has its own keyboard owner: a program inherits its starter's console, takes only
+// that console's keys, and when it ends they go back on that console (to the process it took
+// them from, else to the console's leader, else to nobody), never to another console's process.
+static int consoles_case(int variant, int unused)
+{
+    start(1);
+    // A second console's shell: a leader on console 2 with the keys of console 2
+    struct process *leader = spawn_child(caller);
+    leader->console = 1;
+    leader->console_leader = true;
+    process_switch(leader);
+    struct process *b = spawn_child(leader);
+    struct process *c = spawn_child(b);
+    if (b->console != 1 || c->console != 1)
+    {
+        printf("consoles: children are on consoles %d and %d, not on their starter's\n", b->console + 1, c->console + 1);
+        return 1;
+    }
+    process_switch(b);
+    process_switch(c);
+    if (process_keyboard_owner(0) != caller || process_keyboard_owner(1) != c)
+    {
+        printf("consoles: a switch on console 2 moved console 1's keys\n");
+        return 1;
+    }
+    visible_console = 0;
+    struct process *front1 = process_current();
+    visible_console = 1;
+    struct process *front2 = process_current();
+    if (front1 != caller || front2 != c)
+    {
+        printf("consoles: the keys of the console on the screen don't go to its owner\n");
+        return 1;
+    }
+    if (variant == 0)
+    {
+        // B, which C took the keys from, ends first: C's keys then go to console 2's leader, not to
+        // the lowest slot (the caller, on console 1)
+        end_with(b, 0);
+        end_with(c, 0);
+        if (process_keyboard_owner(1) != leader || process_keyboard_owner(0) != caller)
+        {
+            printf("consoles: C ended after its giver, console 2's keys are not its leader's\n");
+            return 1;
+        }
+        return 0;
+    }
+    // Console 2's leader ends first, then B and C: nobody gets console 2's keys, console 1 keeps its owner
+    end_with(leader, 0);
+    end_with(b, 0);
+    end_with(c, 0);
+    if (process_keyboard_owner(1) != NULL || process_keyboard_owner(0) != caller || process_current() != NULL)
+    {
+        printf("consoles: console 2 has no process left, but its keys go to pid %d\n",
+               process_keyboard_owner(1) ? process_keyboard_owner(1)->pid : 0);
         return 1;
     }
     return 0;
@@ -863,6 +931,8 @@ int main(int argc, char **argv)
     run(reused_pid_case, 0, 0, 0, "reused pid");
     run(keys_case, 0, 0, 0, "keys");
     run(keys_case, 1, 0, 0, "keys");
+    run(consoles_case, 0, 0, 0, "consoles");
+    run(consoles_case, 1, 0, 0, "consoles");
     printf("process-exit host check: %d of %d cases failed\n", failed, cases);
     return failed != 0;
 }

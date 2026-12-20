@@ -48,6 +48,13 @@ static void add_result(const char *name, int value)
 
 int main(int argc, char **argv)
 {
+    // The kernel starts shell.elf on every console: only console 1's copy probes, the others end at
+    // once (so in release no task is left when the probe ends)
+    const char *console = getenv("CONSOLE");
+    if (console && strncmp(console, "1", 2) != 0)
+    {
+        return 0;
+    }
     add_result("unused", raw_syscall(UNUSED_SYSCALL, 0));
     add_result("write_bad", raw_syscall(26, 0x10));
     add_result("write_ok", raw_syscall(26, (uint32_t)"profprobe line"));

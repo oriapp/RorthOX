@@ -39,8 +39,10 @@
  *     own state; P must still have the error pending when it comes back and end at its FWAIT, and
  *     W must keep its state and never have an error pending. "fputest.elf pendexit" and
  *     "fputest.elf pendfault" end by exit / a page fault with the error pending, W running.
- * As the first program (no arguments, started as shell.elf): loads its state (I) and sleeps in
- *     100 ms steps until a key comes (the kernel idles meanwhile, no other task exists), checks,
+ * As the first program (no arguments, started as shell.elf on every console): the copies on consoles
+ *     2 to 4 wait for a key that never comes (their console is never shown). Console 1's copy sleeps
+ *     once so that they get there first, then loads its state (I) and sleeps in
+ *     100 ms steps until a key comes (the kernel idles meanwhile, no other task runs), checks,
  *     starts "shell.elf fresh idle" with its state loaded, sleeps, checks again, then sleeps for ever.
  *
  * Results go to the debug log (tap.h), one line per call: "ok <n> <who>" or "not ok <n> <who> # <the first failed
@@ -624,6 +626,17 @@ static int idle(void)
     struct tally t;
     struct expected e;
     const struct pattern *p = &pattern_i;
+    const char *console = getenv("CONSOLE");
+    if (console && strncmp(console, "1", 2) != 0)
+    {
+        while (1)
+        {
+            rorthox_getkeyblock();
+        }
+    }
+    // The other consoles' copies run now and block; after this no other task runs, so this task
+    // is never switched away from while its state is loaded
+    sleep(500);
     begin(&t, p->who, "idle");
     load(p, &e, 1);
     tap_ready(p->who);

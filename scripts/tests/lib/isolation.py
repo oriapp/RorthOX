@@ -367,7 +367,8 @@ class Attack:
         r.add_breakpoint(ret)
         eip = r.cont(15)
         r.remove_breakpoint(ret)
-        slots = struct.unpack("<12I", r.read(self.kernel["processes"], 48))
+        n = self.config["RORTHOX_MAX_PROCESSES"]
+        slots = struct.unpack("<%dI" % n, r.read(self.kernel["processes"], 4 * n))
         gone = eip == ret and r.reg("eax") == 0 and process not in slots and self.probe_task not in self.tasks()
         self.add("slot_cleared", gone, "returned to %s with %#x, slots %s" %
                  (self.where(eip, {}), r.reg("eax"), [hex(s) for s in slots if s]))

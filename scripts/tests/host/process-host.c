@@ -442,7 +442,7 @@ void print(const char *str)
 extern struct task *current_task;
 extern struct task *task_head;
 extern struct task *task_tail;
-extern struct process *current_process;
+extern struct process *keyboard_owners[RORTHOX_CONSOLES];
 
 int host_snapshot_take(struct host_snapshot *s, char *message, int size)
 {
@@ -450,7 +450,10 @@ int host_snapshot_take(struct host_snapshot *s, char *message, int size)
     s->head = task_head;
     s->tail = task_tail;
     s->current_task = current_task;
-    s->current_process = current_process;
+    for (int i = 0; i < RORTHOX_CONSOLES; i++)
+    {
+        s->keyboard_owners[i] = keyboard_owners[i];
+    }
     for (int i = 0; i < RORTHOX_MAX_PROCESSES && i < 32; i++)
     {
         s->slots[i] = process_get(i);
@@ -506,10 +509,13 @@ int host_snapshot_compare(const struct host_snapshot *a, const struct host_snaps
         host_snprintf(message, size, "the current task changed");
         return 1;
     }
-    if (a->current_process != b->current_process)
+    for (int i = 0; i < RORTHOX_CONSOLES; i++)
     {
-        host_snprintf(message, size, "the keyboard process (current_process) changed");
-        return 1;
+        if (a->keyboard_owners[i] != b->keyboard_owners[i])
+        {
+            host_snprintf(message, size, "the keyboard owner of console %d changed", i + 1);
+            return 1;
+        }
     }
     for (int i = 0; i < RORTHOX_MAX_PROCESSES && i < 32; i++)
     {
@@ -541,6 +547,8 @@ struct process *host_load_caller(void)
         printf("could not load the caller process (%d)\n", res);
         exit(2);
     }
+    // Like the kernel's shell on console 1: the keyboard comes back to it
+    caller->console_leader = true;
     process_switch(caller);
     current_task = caller->task;
     if (task_head != caller->task || task_tail != caller->task)

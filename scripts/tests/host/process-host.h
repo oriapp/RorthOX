@@ -15,6 +15,7 @@
 
 #include <setjmp.h>
 #include <stdint.h>
+#include "config.h"
 
 // kernel/string/string.c brings its own snprintf (which calls itself through vsprintf), so the
 // checks format with the C library's checked variant instead.
@@ -77,7 +78,7 @@ extern int host_prints;
 void host_reset(void);
 
 // What a failed load must leave as it was: the task list (in order, both ways), the current
-// task, the process with the keyboard (current_process), the process slots, the live heap
+// task, the keyboard owner of each console (keyboard_owners), the process slots, the live heap
 // allocations and the open files.
 void host_file_size(uint32_t size);
 extern int host_short_read_at;
@@ -94,7 +95,7 @@ struct host_snapshot
     struct task *tasks[HOST_MAX_TASKS];
     int task_count;
     struct task *head, *tail, *current_task;
-    struct process *current_process;
+    struct process *keyboard_owners[RORTHOX_CONSOLES];
     struct process *slots[32];
     int live;
     int open_files;

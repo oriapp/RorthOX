@@ -19,7 +19,8 @@
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
 #   rx-locks                    the filesystem lock: owner, depth and waiters; the task waiting for the disk
-#   rx-procs                    the process table: slot, pid, parent pid, unread child exits, task state, path, current directory; * = gets the keys
+#   rx-procs                    the process table: slot, pid, parent pid, console, unread child exits, task state, path, current directory; * = gets the keys
+#   rx-consoles                 the consoles: which is on the screen, each one's keyboard owner, leader and cursor
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
 # use `hbreak` for anything set before the kernel is loaded.
@@ -70,6 +71,11 @@ def rx_setup():
             print("rorthox.gdb: %s not found (make PROFILE=debug all)" % symbols)
     if target != "none" and not rx_connected():
         gdb.execute("target remote " + target)
+
+
+def rx_keyboard_owner():
+    """The process that gets the keys: the keyboard owner of the console on the screen (0 for none)."""
+    return gdb.parse_and_eval("keyboard_owners")[int(gdb.parse_and_eval("vt_visible"))]
 
 
 def rx_queue_name(address):
@@ -140,7 +146,7 @@ class RxCurrent(gdb.Command):
             process = task["process"]
             path = rx_text(process["filename"]) if int(process) != 0 else "(no process)"
             print("current task: %d  %s" % (int(task["id"]), path))
-        process = gdb.parse_and_eval("current_process")
+        process = rx_keyboard_owner()
         if int(process) == 0:
             print("current process: none")
         else:
@@ -323,7 +329,7 @@ class RxKbd(gdb.Command):
         if int(leds["resync"]):
             line += ", one more update to come"
         print(line)
-        process = gdb.parse_and_eval("current_process")
+        process = rx_keyboard_owner()
         if int(process) == 0:
             print("keys go to: no process")
         else:
@@ -420,8 +426,8 @@ class RxLocks(gdb.Command):
 
 
 class RxProcs(gdb.Command):
-    """The process table: slot, pid, parent pid, unread child exits (wait), task state, program path and current directory. * marks the
-    process that gets the keys."""
+    """The process table: slot, pid, parent pid, console, unread child exits (wait), task state, program path and current
+    directory. * marks the process that gets the keys."""
 
     STATES = {0: "runnable", 1: "sleeping", 2: "waiting for a key", 3: "blocked"}
 
@@ -431,7 +437,7 @@ class RxProcs(gdb.Command):
     def invoke(self, arg, from_tty):
         rx_need_target()
         table = gdb.parse_and_eval("processes")
-        owner = int(gdb.parse_and_eval("current_process"))
+        owner = int(rx_keyboard_owner())
         first, last = table.type.range()
         count = 0
         for slot in range(first, last + 1):
@@ -445,12 +451,41 @@ class RxProcs(gdb.Command):
             else:
                 number = int(task["state"])
                 state = self.STATES.get(number, "state %d?" % number)
-            print("%s slot %-2d pid %-3d parent %-3d exits %-2d %-18s %-24s cwd %s" %
-                  ("*" if int(process) == owner else " ", slot, int(p["pid"]), int(p["parent_pid"]), int(p["exits_count"]), state,
+            print("%s slot %-2d pid %-3d parent %-3d console %d exits %-2d %-18s %-24s cwd %s" %
+                  ("*" if int(process) == owner else " ", slot, int(p["pid"]), int(p["parent_pid"]), int(p["console"]) + 1,
+                   int(p["exits_count"]), state,
                    rx_text(p["filename"]), rx_text(p["cwd"])))
             count += 1
         if count == 0:
             print("no processes yet")
+
+
+class RxConsoles(gdb.Command):
+    """The consoles (Alt+F1 to Alt+F4): * marks the one on the screen; for each its keyboard owner, its
+    leader (the shell started on it at boot) and where its cursor is."""
+
+    def __init__(self):
+        super().__init__("rx-consoles", gdb.COMMAND_USER)
+
+    def invoke(self, arg, from_tty):
+        rx_need_target()
+        visible = int(gdb.parse_and_eval("vt_visible"))
+        owners = gdb.parse_and_eval("keyboard_owners")
+        consoles = gdb.parse_and_eval("vconsoles")
+        table = gdb.parse_and_eval("processes")
+        first, last = owners.type.range()
+        for n in range(first, last + 1):
+            owner = owners[n]
+            keys = "keys to pid %d %s" % (int(owner["pid"]), rx_text(owner["filename"])) if int(owner) else "keys to nobody"
+            leader = "none"
+            low, high = table.type.range()
+            for slot in range(low, high + 1):
+                p = table[slot]
+                if int(p) and bool(p["console_leader"]) and int(p["console"]) == n:
+                    leader = "pid %d" % int(p["pid"])
+            vt = consoles[n]
+            print("%s console %d  %-40s leader %-8s cursor row %d col %d" %
+                  ("*" if n == visible else " ", n + 1, keys, leader, int(vt["row"]), int(vt["col"])))
 
 
 RxTasks()
@@ -463,5 +498,6 @@ RxIrqs()
 RxAta()
 RxLocks()
 RxProcs()
+RxConsoles()
 rx_setup()
 end

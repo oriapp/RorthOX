@@ -318,6 +318,9 @@ static void panic_task(void)
         line_dec(&line, task->process->pid);
         line_str(&line, " parent=");
         line_dec(&line, task->process->parent_pid);
+        // Consoles are 1 to 4 for people (Alt+F1 to Alt+F4)
+        line_str(&line, " console=");
+        line_dec(&line, task->process->console + 1);
         line_str(&line, " ");
         line_str(&line, panic_task_state(task->state));
         line_str(&line, " ");

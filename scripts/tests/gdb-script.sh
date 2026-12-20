@@ -2,7 +2,7 @@
 #
 # The gdb commands of scripts/gdb/rorthox.gdb, run by a batch gdb against the debug image while the
 # shell waits for keys:
-#   - rx-tasks lists one task, the current one, and it runs 0:/shell.elf;
+#   - rx-tasks lists one task per console (the shells), and the current one runs 0:/shell.elf;
 #   - rx-log 5 prints the kernel log ring's newest 5 lines: the debug build sends every level to
 #     debugcon too, so they are the last 5 kernel log lines there;
 #   - rx-pagewalk finds the same physical page for the program's first page as QEMU's own walk
@@ -13,7 +13,9 @@
 #   - rx-ata reports the disk counters: IRQ 14 has been taken (the request the polled boot reads leave
 #     latched is delivered once the first program runs) and no command has timed out or failed;
 #   - rx-procs lists the shell, which gets the keys, in its current directory 0:/; it is the first
-#     program, so its pid is 1 and its parent 0.
+#     program, so its pid is 1 and its parent 0;
+#   - rx-consoles shows console 1 on the screen with its keys going to that shell (pid 1), and a
+#     leader (the shell from boot) on every console.
 # gdb reaches the gdbstub's Unix socket through scripts/tests/lib/unix_pipe.py (gdb itself connects only
 # to TCP ports), so tests running side by side don't share port 1234.
 #
@@ -52,7 +54,7 @@ fail() {
     exit 1
 }
 
-echo "gdb-script: rx-tasks, rx-log, rx-pagewalk, rx-kbd, rx-irqs, rx-ata, rx-locks and rx-procs with the shell waiting"
+echo "gdb-script: rx-tasks, rx-log, rx-pagewalk, rx-kbd, rx-irqs, rx-ata, rx-locks, rx-procs and rx-consoles with the shells waiting"
 QEMU_FLAGS="-gdb unix:$GDB_DIR/gdb,server=on,wait=off" qemu_start "$OUT/os.bin" "$OUT"
 wait_shell 60 || fail "shell did not start"
 if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
@@ -61,7 +63,8 @@ if RORTHOX_SYMBOLS=out/debug/bin/kernel.debug \
     -ex 'echo @tasks\n' -ex 'rx-tasks' -ex 'echo @log\n' -ex 'rx-log 5' \
     -ex 'echo @walk\n' -ex 'rx-pagewalk 0x400000' -ex 'echo @qemu\n' -ex 'monitor gva2gpa 0x400000' \
     -ex 'echo @kbd\n' -ex 'rx-kbd' -ex 'echo @irqs\n' -ex 'rx-irqs' -ex 'echo @ata\n' -ex 'rx-ata' \
-    -ex 'echo @locks\n' -ex 'rx-locks' -ex 'echo @procs\n' -ex 'rx-procs' -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
+    -ex 'echo @locks\n' -ex 'rx-locks' -ex 'echo @procs\n' -ex 'rx-procs' -ex 'echo @consoles\n' -ex 'rx-consoles' \
+    -ex 'echo @end\n' -ex 'detach' < /dev/null > "$OUT/gdb.log" 2>&1; then status=0; else status=$?; fi
 sed 's/^/  /' "$OUT/gdb.log"
 echo "exit=$status" > "$OUT/gdb-status.txt"
 section() { awk -v start="@$1" '$0 == start { on = 1; next } /^@/ { on = 0 } on' "$OUT/gdb.log"; }
@@ -74,13 +77,15 @@ section irqs > "$OUT/irqs.txt"
 section ata > "$OUT/ata.txt"
 section locks > "$OUT/locks.txt"
 section procs > "$OUT/procs.txt"
+section consoles > "$OUT/consoles.txt"
 klog_lines "$Q_LOG" | tail -n 5 > "$OUT/klog-tail.txt"
 qemu_stop || :
 
 check "gdb ran the script and the commands"        "$OUT/gdb-status.txt" "exit=0" line
 check "no Python errors from the commands"         "$OUT/gdb.log" "Python Exception" absent
-check_that "rx-tasks lists one task" \
-    test "$(grep -cE '^[* ] task ' "$OUT/tasks.txt")" = 1
+consoles=$(kernel_config RORTHOX_CONSOLES) || fail "no RORTHOX_CONSOLES"
+check_that "rx-tasks lists one task per console" \
+    test "$(grep -cE '^[* ] task ' "$OUT/tasks.txt")" = "$consoles"
 check_that "the current task runs 0:/shell.elf" \
     grep -qE '^\* task .* 0:/shell\.elf$' "$OUT/tasks.txt"
 check_that "rx-log 5 prints the last 5 kernel log lines" \
@@ -100,4 +105,8 @@ check_that "rx-locks: the filesystem lock is free and nobody waits for it or for
 check_that "rx-procs: the shell gets the keys and is in 0:/" grep -qE '^\* slot .* [^ ]*shell.elf +cwd 0:/$' "$OUT/procs.txt"
 check_that "rx-procs: the shell, the first program, is pid 1 with parent 0" \
     grep -qE '^\* slot +[0-9]+ +pid 1 +parent 0 .*shell\.elf ' "$OUT/procs.txt"
+check_that "rx-consoles: console 1 on the screen, its keys to the shell (pid 1)" \
+    grep -qE '^\* console 1 +keys to pid 1 0:/shell\.elf ' "$OUT/consoles.txt"
+check_that "rx-consoles: every console has its shell as leader" \
+    test "$(grep -cE '^[* ] console [0-9]+ .* leader pid [0-9]+ ' "$OUT/consoles.txt")" = "$consoles"
 finish gdb-script

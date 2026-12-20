@@ -22,7 +22,7 @@ it does not leave holes in the kernel mappings needed during entry and return.
 | below 0x200000 | kernel boot stack (top 0x200000) |
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
-| 0x500000-0x5FFFFF | kernel stacks for interrupts and syscalls from ring 3: 64 KiB per process id, slot `id` ends at 0x600000 - id x 0x10000 (TSS `esp0` is set to the running task's slot top; 12 slots use 0x540000-0x5FFFFF), each with a 4 KiB canary at its bottom. The idle loop runs on the stack of the task that went idle; there is no separate idle stack |
+| 0x500000-0x5FFFFF | kernel stacks for interrupts and syscalls from ring 3: 64 KiB per process id, slot `id` ends at 0x600000 - id x 0x10000 (TSS `esp0` is set to the running task's slot top; 16 slots use all of it), each with a 4 KiB canary at its bottom. The idle loop runs on the stack of the task that went idle; there is no separate idle stack |
 | 0x01000000-0x073FFFFF | kernel heap (100 MiB), so the machine needs 128 MiB of RAM |
 
 The values shared between C, NASM, the linker scripts and the shell scripts live in one place, `config.mk`: among

@@ -75,6 +75,22 @@ unsigned char insb(unsigned short port)
     return 0;
 }
 
+// tty.c asserts that interrupts are off in vt_show, which these checks never call
+int irqs_disabled(void)
+{
+    return 1;
+}
+void PANIC(const char *msg, const char *file, int line)
+{
+    _exit(3);
+}
+
+// tty.c writes to the console of the running process: none runs here
+int process_output_console(void)
+{
+    return -1;
+}
+
 static int problems;
 
 #define BAD(...) do { if (problems++ < 12) { printf("  FAIL " __VA_ARGS__); printf("\n"); } } while (0)

@@ -6,6 +6,8 @@
 # Whole sequences only a real keyboard sends (fake shifts, Shift/Alt Print Screen, Ctrl+Pause, a
 # cut-off Pause) give exactly their keys. ACK and RESEND (0xFA, 0xFE) give no key in any state,
 # and init writes the port enable command first, then only LED commands (keyboard-leds checks those).
+# Alt (left 38, right E0 38) with F1-F4 shows console 1-4 and gives no key, for QEMU's sendkey
+# bytes and real-keyboard orders (typematic F-key, either key let go first, Ctrl held too).
 # Env: HOST_CC=cc. No QEMU boot in this host bounds/mapping check.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -31,6 +33,8 @@ check "navigation keys ran" "$h" \
     "interrupt: E0 navigation keys give their key values, breaks give nothing" line
 check "real-keyboard sequences ran" "$h" \
     "interrupt: fake shifts, Print Screen, Ctrl+Pause and cut-off Pause sequences checked" line
+check "Alt+F1 to Alt+F4 ran" "$h" \
+    "interrupt: Alt+F1 to Alt+F4 show consoles 1 to 4 with either Alt, Ctrl too, and give no key" line
 check "port enable first, then only LED commands" "$h" \
     "ports: init wrote 0xAE to 0x64 first, then only LED commands and LED bytes to 0x60" line
 check "every mapping and state check passed" "$h" "keyboard-scancode host check: passed" line

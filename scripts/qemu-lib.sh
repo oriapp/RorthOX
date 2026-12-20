@@ -233,6 +233,18 @@ wait_screen() {
     return 1
 }
 
+# kernel_config <NAME>: the value of a kernel config macro as the kernel is compiled (the preprocessor with the kernel
+# headers, so it does not matter where the macro is defined or how it is written), as a plain integer. Prints nothing
+# and returns 1 when the macro is missing or not an integer expression, so a test that needs it stops on an error
+# instead of going on with an empty value.
+kernel_config() {
+    local text
+    text=$(printf '#include "config.h"\n%s\n' "$1" |
+        i686-elf-gcc -E -P -std=gnu99 -ffreestanding -I build/config -I kernel -x c - 2> /dev/null | tail -n 1) || return 1
+    [[ "$text" =~ ^[0-9\(\)\ +*-]+$ ]] || { echo "  kernel_config: $1 is not an integer in the kernel headers" >&2; return 1; }
+    echo $((text))
+}
+
 # log_count <ere>: the number of lines in the debug log that match <ere>.
 log_count() {
     local n

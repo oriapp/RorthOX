@@ -9,7 +9,8 @@
 #                                  stop at the next getkey syscall of the shell (at=first) or of the
 #                                  last task (at=last), or while that task waits for a key (syscall 33)
 #                                  and the guest is idle or between two tasks, with the expected number
-#                                  of tasks (tasks=1), check the task list, slots and keyboard owner,
+#                                  of tasks (tasks=1: the shell, besides the other consoles' shells),
+#                                  check the task list, slots and keyboard owner,
 #                                  then let the guest run on. Writes "PASS/FAIL <tag>_..." lines to <results> and its
 #                                  output to <results>.log; returns 1 if a check failed. Options
 #                                  that save state at the stop (screen=, memory=, monitor=): see
@@ -23,7 +24,7 @@ guest_state_setup() {
     kernel_symbols_or_stop "$1" guest-state || return 1
     GUEST_STATE_ARGS="isr80h_handler=$SYM_ISR80H_HANDLER current_task=$SYM_CURRENT_TASK task_head=$SYM_TASK_HEAD"
     GUEST_STATE_ARGS+=" task_tail=$SYM_TASK_TAIL current_process=$SYM_CURRENT_PROCESS processes=$SYM_PROCESSES"
-    GUEST_STATE_ARGS+=" max=$MAX_PROCESSES next=$TASK_NEXT_OFFSET prev=$TASK_PREV_OFFSET tid=$TASK_ID_OFFSET"
+    GUEST_STATE_ARGS+=" max=$MAX_PROCESSES consoles=$CONSOLES next=$TASK_NEXT_OFFSET prev=$TASK_PREV_OFFSET tid=$TASK_ID_OFFSET"
     GUEST_STATE_ARGS+=" process=$TASK_PROCESS_OFFSET"
     GUEST_STATE_ARGS+=" directory=$TASK_DIRECTORY_OFFSET id=$PROCESS_ID_OFFSET task=$PROCESS_TASK_OFFSET"
     GUEST_STATE_ARGS+=" filename=$PROCESS_FILENAME_OFFSET cs=$FRAME_CS_OFFSET"

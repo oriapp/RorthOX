@@ -25,11 +25,19 @@
  * changes no cell; a valid one sets row, column and the CRT cursor, a refused one (-EINVARG)
  * changes none of them; the next output lands at the new place.
  *
- * Group "cells": every case of the three groups above again, and after every tty call (print,
- * printc, printf, terminal_writechar, terminal_putchar, terminal_backspace, terminal_move_cursor)
- * the console's own copy of the page (its cells) must equal the VGA page (write-through).
+ * Group "consoles" (9J2): terminal_initialize clears all four consoles; output to a hidden
+ * console stays in its cells (VGA page and CRT cursor untouched), also when it scrolls; vt_show
+ * copies a console's page and cursor exactly, and showing the console on the screen again or one
+ * that doesn't exist does nothing; output goes to the running process's console (a stub of
+ * process_output_console), else to the one on the screen; vt_write_to writes to the console it
+ * names; a panic takes the console on the screen, keeps all later output there and stops switches.
  *
- * Usage: tty-screen backspace|scroll|cursor|cells
+ * Group "cells": every case of the groups above again, and after every tty call (print,
+ * printc, printf, terminal_writechar, terminal_putchar, terminal_backspace, terminal_move_cursor,
+ * vt_show, vt_write_to, terminal_panic) the cells of the console on the screen must equal the
+ * VGA page (write-through).
+ *
+ * Usage: tty-screen backspace|scroll|cursor|consoles|cells
  * Prints "tty-screen <group> host check: <failed> of <cases> cases failed".
  */
 #include <stdint.h>
@@ -44,8 +52,33 @@
 
 #include "host.h"
 
-// The one console of tty.c
+// The consoles of tty.c: console 1 (index 0) is on the screen in every group but "consoles"
 #define TTY (&vconsoles[0])
+#define VISIBLE (&vconsoles[vt_visible])
+
+// The console of the running process (process.c in the kernel): none (-1) but in group
+// "consoles", where a case sets it
+static int running_console = -1;
+int process_output_console(void)
+{
+    return running_console;
+}
+
+// vt_show asserts that interrupts are off (the keyboard interrupt is its only caller). The checks
+// run "with interrupts off"; the case vt_show_needs_irqs_off turns them on and expects the PANIC,
+// which comes back to the case instead of stopping the host process.
+static int irqs_off = 1;
+static void *panic_jump[5];
+static int panicked;
+int irqs_disabled(void)
+{
+    return irqs_off;
+}
+void PANIC(const char *msg, const char *file, int line)
+{
+    panicked = 1;
+    __builtin_longjmp(panic_jump, 1);
+}
 
 void *mmap(void *addr, unsigned long length, int prot, int flags, int fd, long offset);
 int munmap(void *addr, unsigned long length);
@@ -205,7 +238,8 @@ static int problems;
 
 #define BAD(...) do { if (problems++ < 8) { printf("  FAIL " __VA_ARGS__); printf("\n"); } } while (0)
 
-// Group "cells": after every tty call of a case, the console's cells must equal the VGA page.
+// Group "cells": after every tty call of a case, the cells of the console on the screen must
+// equal the VGA page.
 static int check_cells;
 static int tty_calls;
 
@@ -218,10 +252,11 @@ static void cells_check(const char *call)
     }
     for (int i = 0; i < CELLS; i++)
     {
-        if (TTY->cells[i] != vga[i])
+        if (VISIBLE->cells[i] != vga[i])
         {
-            BAD("after call %d (%s): cell (%d,%d) holds %c/0x%02x, the VGA page %c/0x%02x", tty_calls, call,
-                i % COLS, i / COLS, TTY->cells[i] & 0xFF, TTY->cells[i] >> 8, vga[i] & 0xFF, vga[i] >> 8);
+            BAD("after call %d (%s): cell (%d,%d) of console %d holds %c/0x%02x, the VGA page %c/0x%02x", tty_calls,
+                call, i % COLS, i / COLS, vt_visible, VISIBLE->cells[i] & 0xFF, VISIBLE->cells[i] >> 8, vga[i] & 0xFF,
+                vga[i] >> 8);
             break;
         }
     }
@@ -242,6 +277,9 @@ static int cells_check_int(int result, const char *call)
 #define terminal_backspace() (terminal_backspace(), cells_check("terminal_backspace"))
 #define terminal_move_cursor(d) cells_check_int(terminal_move_cursor(d), "terminal_move_cursor")
 #define kernel_printf(...) cells_check_int(kernel_printf(__VA_ARGS__), "printf")
+#define vt_show(n) cells_check_int(vt_show(n), "vt_show")
+#define vt_write_to(n, s) (vt_write_to(n, s), cells_check("vt_write_to"))
+#define terminal_panic(c) (terminal_panic(c), cells_check("terminal_panic"))
 
 // Compare everything with the model. cursor: also check the CRT cursor.
 static void verify(const char *what, int cursor)
@@ -764,6 +802,351 @@ static void cu_after_scroll(void)
     verify("print and scroll after a move", 1);
 }
 
+// --- group consoles: four consoles, one on the screen (9J2) ---
+
+static uint16_t page_before[CELLS];
+
+static void save_page(void)
+{
+    for (int i = 0; i < CELLS; i++)
+    {
+        page_before[i] = vga[i];
+    }
+}
+
+// The VGA page is what save_page saw, and nothing after the page was written
+static void page_unchanged(const char *what)
+{
+    for (int i = 0; i < CELLS; i++)
+    {
+        if (vga[i] != page_before[i])
+        {
+            BAD("%s: cell (%d,%d) of the VGA page changed to %c/0x%02x", what, i % COLS, i / COLS, vga[i] & 0xFF,
+                vga[i] >> 8);
+            return;
+        }
+    }
+    for (unsigned long i = SCREEN_BYTES; i < PAGE; i++)
+    {
+        if (vga_bytes[i] != GUARD)
+        {
+            BAD("%s: byte 0x%lx after the screen was written", what, VGA_ADDRESS + i);
+            return;
+        }
+    }
+}
+
+// The VGA page holds exactly console n's cells, and the CRT cursor is at its place
+static void page_is(int n, const char *what)
+{
+    for (int i = 0; i < CELLS; i++)
+    {
+        if (vga[i] != vconsoles[n].cells[i])
+        {
+            BAD("%s: cell (%d,%d) is %c/0x%02x, console %d has %c/0x%02x", what, i % COLS, i / COLS, vga[i] & 0xFF,
+                vga[i] >> 8, n + 1, vconsoles[n].cells[i] & 0xFF, vconsoles[n].cells[i] >> 8);
+            return;
+        }
+    }
+    if (cursor_reg != vconsoles[n].row * COLS + vconsoles[n].col)
+    {
+        BAD("%s: VGA cursor at %d, console %d's is at %d", what, cursor_reg, n + 1,
+            vconsoles[n].row * COLS + vconsoles[n].col);
+    }
+}
+
+// Console n holds text (white on black) at (col, row)
+static void console_has(int n, int col, int row, const char *text, const char *what)
+{
+    for (int i = 0; text[i]; i++)
+    {
+        uint16_t cell = vconsoles[n].cells[row * COLS + col + i];
+        if (cell != ((uint8_t)text[i] | (WHITE << 8)))
+        {
+            BAD("%s: console %d cell (%d,%d) is %c/0x%02x, expected %c", what, n + 1, col + i, row, cell & 0xFF,
+                cell >> 8, text[i]);
+            return;
+        }
+    }
+}
+
+// Console 1's page is what the model says (it was hidden for a while)
+static void console1_page_is_model(const char *what)
+{
+    for (int i = 0; i < CELLS; i++)
+    {
+        if (vga[i] != want[i])
+        {
+            BAD("%s: cell (%d,%d) is %c/0x%02x, expected %c/0x%02x", what, i % COLS, i / COLS, vga[i] & 0xFF,
+                vga[i] >> 8, want[i] & 0xFF, want[i] >> 8);
+            return;
+        }
+    }
+}
+
+static void vt_initialize_all(void)
+{
+    setup();
+    for (int n = 0; n < RORTHOX_CONSOLES; n++)
+    {
+        // Console 1's cells are the pattern setup() wrote; the others as terminal_initialize left them
+        // (not the wording of the header on row 0: it holds something, and every console the same)
+        if (n > 0)
+        {
+            if (vconsoles[n].cells[0] == (WHITE << 8))
+            {
+                BAD("terminal_initialize: console %d has no header on row 0", n + 1);
+            }
+            for (int i = 0; i < CELLS; i++)
+            {
+                if (i >= COLS && vconsoles[n].cells[i] != (WHITE << 8))
+                {
+                    BAD("terminal_initialize: console %d cell (%d,%d) is not blank", n + 1, i % COLS, i / COLS);
+                    break;
+                }
+                if (vconsoles[n].cells[i] != vconsoles[1].cells[i])
+                {
+                    BAD("terminal_initialize: console %d differs from console 2 at cell (%d,%d)", n + 1, i % COLS,
+                        i / COLS);
+                    break;
+                }
+            }
+        }
+        if (vconsoles[n].row != 1 || vconsoles[n].col != 0)
+        {
+            BAD("terminal_initialize: console %d at (%d,%d), expected (0,1)", n + 1, vconsoles[n].col, vconsoles[n].row);
+        }
+    }
+    if (vt_visible_console() != 0)
+    {
+        BAD("console %d is on the screen after terminal_initialize, expected 1", vt_visible_console() + 1);
+    }
+}
+
+static void vt_hidden_write(void)
+{
+    setup();
+    save_page();
+    running_console = 1;
+    print("hidden\nline");
+    printc("two", WHITE);
+    terminal_writechar('!', WHITE);
+    terminal_backspace();
+    kernel_printf("%i", 42);
+    if (terminal_move_cursor(-2) != 0)
+    {
+        BAD("cursor move on a hidden console refused");
+    }
+    page_unchanged("output to a hidden console");
+    if (cursor_reg != -1)
+    {
+        BAD("output to a hidden console moved the CRT cursor to %d", cursor_reg);
+    }
+    console_has(1, 0, 1, "hidden", "output to a hidden console");
+    console_has(1, 0, 2, "linetwo42", "output to a hidden console");
+    if (vconsoles[1].col != 7 || vconsoles[1].row != 2)
+    {
+        BAD("hidden console at (%d,%d), expected (7,2)", vconsoles[1].col, vconsoles[1].row);
+    }
+    // Console 1 didn't move
+    if (TTY->col != want_col || TTY->row != want_row)
+    {
+        BAD("console 1 moved to (%d,%d)", TTY->col, TTY->row);
+    }
+}
+
+static void vt_show_copies(void)
+{
+    setup();
+    running_console = 2;
+    printc("blue", 0x01);
+    print("\nthird console");
+    if (vt_show(2) != 1 || vt_visible_console() != 2)
+    {
+        BAD("vt_show(2) didn't put console 3 on the screen");
+    }
+    page_is(2, "console 3 shown");
+    if ((vga[COLS] & 0xFF) != 'b' || (vga[COLS] >> 8) != 0x01)
+    {
+        BAD("console 3's coloured text is not on the screen");
+    }
+    save_page();
+    cursor_reg = -1;
+    if (vt_show(2) != 0)
+    {
+        BAD("showing the console on the screen again returned 1");
+    }
+    page_unchanged("console 3 shown again");
+    if (cursor_reg != -1)
+    {
+        BAD("showing the console on the screen again wrote the CRT cursor");
+    }
+    // Out of range: nothing
+    if (vt_show(-1) != 0 || vt_show(RORTHOX_CONSOLES) != 0 || vt_visible_console() != 2)
+    {
+        BAD("vt_show of a console that doesn't exist changed the screen");
+    }
+    page_unchanged("vt_show out of range");
+    // Console 1's page comes back exactly, cursor too
+    if (vt_show(0) != 1)
+    {
+        BAD("vt_show(0) returned 0");
+    }
+    page_is(0, "console 1 shown again");
+    console1_page_is_model("console 1 shown again");
+}
+
+static void vt_output_follows_process(void)
+{
+    setup();
+    vt_show(1);
+    // Console 1 is hidden now: its output stays in its cells
+    running_console = 0;
+    save_page();
+    cursor_reg = -1;
+    print("one");
+    model_print("one", WHITE);
+    page_unchanged("output to console 1 while console 2 is shown");
+    if (cursor_reg != -1)
+    {
+        BAD("output to hidden console 1 moved the CRT cursor");
+    }
+    // The shown console writes through, and moves the CRT cursor
+    running_console = 1;
+    print("two");
+    console_has(1, 0, 1, "two", "output to the shown console");
+    page_is(1, "output to the shown console");
+    // No process: the console on the screen
+    running_console = -1;
+    print("boot");
+    console_has(1, 3, 1, "boot", "output with no process");
+    page_is(1, "output with no process");
+    vt_show(0);
+    console1_page_is_model("console 1 shown again");
+    verify("console 1 shown again", 1);
+}
+
+static void vt_hidden_scroll(void)
+{
+    setup();
+    save_page();
+    running_console = 3;
+    char line[40];
+    for (int n = 1; n <= 30; n++)
+    {
+        numbered(line, "hidden ", n, 20);
+        line[20] = '\n';
+        line[21] = 0;
+        print(line);
+    }
+    page_unchanged("30 lines on a hidden console");
+    // The console started at row 1: after 30 lines line 30 is on row 23, line 7 on row 0
+    numbered(line, "hidden ", 30, 20);
+    line[20] = 0;
+    console_has(3, 0, 23, line, "hidden console scrolled");
+    numbered(line, "hidden ", 7, 20);
+    line[20] = 0;
+    console_has(3, 0, 0, line, "hidden console scrolled");
+    if (vconsoles[3].row != 24 || vconsoles[3].col != 0)
+    {
+        BAD("hidden console at (%d,%d) after 30 lines, expected (0,24)", vconsoles[3].col, vconsoles[3].row);
+    }
+    vt_show(3);
+    page_is(3, "scrolled console shown");
+}
+
+static void vt_write_to_console(void)
+{
+    setup();
+    running_console = 0;
+    save_page();
+    vt_write_to(2, "ended\n");
+    page_unchanged("vt_write_to a hidden console");
+    console_has(2, 0, 1, "ended", "vt_write_to");
+    // Output goes back to the running process's console
+    print("x");
+    model_print("x", WHITE);
+    verify("print after vt_write_to", 1);
+    // Out of range: the console on the screen
+    vt_write_to(RORTHOX_CONSOLES, "y");
+    model_print("y", WHITE);
+    verify("vt_write_to a console that doesn't exist", 1);
+}
+
+static void vt_panic_takes_screen(void)
+{
+    setup();
+    running_console = 1;
+    print("before");
+    vt_show(1);
+    running_console = 2;
+    terminal_panic(VGA_COLOR_RED);
+    // The console on the screen was cleared in red, with the same header on row 0 as terminal_initialize
+    // wrote on the consoles nobody touched (console 4)
+    uint16_t red = (WHITE | (VGA_COLOR_RED << 4)) << 8;
+    if (vga[COLS] != red || vga[CELLS - 1] != red)
+    {
+        BAD("panic screen: cells 0x%04x 0x%04x", vga[COLS], vga[CELLS - 1]);
+    }
+    for (int i = 0; i < COLS; i++)
+    {
+        if ((vga[i] & 0xFF) != (vconsoles[3].cells[i] & 0xFF) || (vga[i] >> 8) != (red >> 8))
+        {
+            BAD("panic screen: row 0 cell %d is 0x%04x, the header there is %c", i, vga[i], vconsoles[3].cells[i] & 0xFF);
+            break;
+        }
+    }
+    if ((vga[0] & 0xFF) == 0)
+    {
+        BAD("panic screen: no header on row 0");
+    }
+    // Every later write goes there, whatever process the kernel thinks runs
+    print("panic text");
+    kernel_printf("%i", 7);
+    if ((vga[COLS] & 0xFF) != 'p' || (vga[COLS + 10] & 0xFF) != '7')
+    {
+        BAD("panic output did not reach the screen");
+    }
+    if ((vconsoles[2].cells[COLS] & 0xFF) == 'p')
+    {
+        BAD("panic output went to the running process's hidden console");
+    }
+    vt_write_to(3, "z");
+    if ((vga[COLS + 11] & 0xFF) != 'z')
+    {
+        BAD("vt_write_to after a panic did not reach the screen");
+    }
+    // The panic screen stays: no console switch
+    save_page();
+    if (vt_show(0) != 0 || vt_visible_console() != 1)
+    {
+        BAD("Alt+F1 after a panic switched the console");
+    }
+    page_unchanged("Alt+F1 after a panic");
+}
+
+// vt_show with interrupts on is a kernel bug: it panics before it touches anything
+static void vt_show_needs_irqs_off(void)
+{
+    setup();
+    save_page();
+    irqs_off = 0;
+    if (__builtin_setjmp(panic_jump) == 0)
+    {
+        vt_show(2);
+    }
+    irqs_off = 1;
+    if (!panicked)
+    {
+        BAD("vt_show with interrupts on did not panic");
+    }
+    if (vt_visible_console() != 0)
+    {
+        BAD("vt_show with interrupts on changed the console on the screen");
+    }
+    page_unchanged("vt_show with interrupts on");
+}
+
 struct test_case
 {
     const char *group;
@@ -772,37 +1155,46 @@ struct test_case
 };
 
 static const struct test_case cases[] = {
-    { "backspace", "backspace at (0,0) changes nothing", bs_origin },
-    { "backspace", "backspace in the middle of a row", bs_middle },
-    { "backspace", "backspace at column 0 goes to column 79 of the row above", bs_row_start },
-    { "backspace", "the next character lands on the erased cell", bs_row_start_then_char },
-    { "backspace", "terminal_backspace() at column 0", bs_direct },
-    { "backspace", "print of 80 characters, backspace and a replacement", bs_print },
-    { "backspace", "84 backspaces across two rows", bs_across_rows },
-    { "backspace", "backspaces past (0,0) stop there", bs_to_origin },
-    { "backspace", "backspace on the last row", bs_last_row },
-    { "scroll", "the screen is 80 x 25", sc_size },
-    { "scroll", "print of 64 lines scrolls", sc_print_lines },
-    { "scroll", "80-character blocks wrap and scroll", sc_wrap },
-    { "scroll", "printc colours move with the text", sc_colours },
-    { "scroll", "terminal_writechar scrolls", sc_putchar },
-    { "scroll", "printf literal text, newline and %i scroll", sc_printf },
-    { "scroll", "printf literal text and unknown format wrap and scroll", sc_printf_wrap },
-    { "scroll", "terminal_putchar ignores positions off the screen", sc_putchar_bounds },
-    { "scroll", "4000 mixed output calls stay on the screen", sc_stress },
-    { "cursor", "moves within a row, then a character lands there", cu_row },
-    { "cursor", "moves across rows, then print and backspace", cu_rows },
-    { "cursor", "first and last cell, one past each refused", cu_edges },
-    { "cursor", "INT_MIN, INT_MAX and off-page moves change nothing", cu_extremes },
-    { "cursor", "moves on a scrolled screen", cu_after_scroll },
+    {"backspace", "backspace at (0,0) changes nothing", bs_origin},
+    {"backspace", "backspace in the middle of a row", bs_middle},
+    {"backspace", "backspace at column 0 goes to column 79 of the row above", bs_row_start},
+    {"backspace", "the next character lands on the erased cell", bs_row_start_then_char},
+    {"backspace", "terminal_backspace() at column 0", bs_direct},
+    {"backspace", "print of 80 characters, backspace and a replacement", bs_print},
+    {"backspace", "84 backspaces across two rows", bs_across_rows},
+    {"backspace", "backspaces past (0,0) stop there", bs_to_origin},
+    {"backspace", "backspace on the last row", bs_last_row},
+    {"scroll", "the screen is 80 x 25", sc_size},
+    {"scroll", "print of 64 lines scrolls", sc_print_lines},
+    {"scroll", "80-character blocks wrap and scroll", sc_wrap},
+    {"scroll", "printc colours move with the text", sc_colours},
+    {"scroll", "terminal_writechar scrolls", sc_putchar},
+    {"scroll", "printf literal text, newline and %i scroll", sc_printf},
+    {"scroll", "printf literal text and unknown format wrap and scroll", sc_printf_wrap},
+    {"scroll", "terminal_putchar ignores positions off the screen", sc_putchar_bounds},
+    {"scroll", "4000 mixed output calls stay on the screen", sc_stress},
+    {"cursor", "moves within a row, then a character lands there", cu_row},
+    {"cursor", "moves across rows, then print and backspace", cu_rows},
+    {"cursor", "first and last cell, one past each refused", cu_edges},
+    {"cursor", "INT_MIN, INT_MAX and off-page moves change nothing", cu_extremes},
+    {"cursor", "moves on a scrolled screen", cu_after_scroll},
+    {"consoles", "terminal_initialize clears every console, console 1 on the screen", vt_initialize_all},
+    {"consoles", "output to a hidden console leaves the VGA page and the CRT cursor alone", vt_hidden_write},
+    {"consoles", "vt_show copies the page and cursor exactly; again or out of range does nothing", vt_show_copies},
+    {"consoles", "output goes to the running process's console, else the one on the screen", vt_output_follows_process},
+    {"consoles", "a hidden console scrolls in its own cells", vt_hidden_scroll},
+    {"consoles", "vt_write_to writes to the named console whatever runs", vt_write_to_console},
+    {"consoles", "a panic takes the console on the screen and keeps it", vt_panic_takes_screen},
+    {"consoles", "vt_show asserts that interrupts are off", vt_show_needs_irqs_off},
 };
 
 int main(int argc, char **argv)
 {
     if (argc != 2 || (strcmp(argv[1], "backspace") != 0 && strcmp(argv[1], "scroll") != 0 &&
-                      strcmp(argv[1], "cursor") != 0 && strcmp(argv[1], "cells") != 0))
+                      strcmp(argv[1], "cursor") != 0 && strcmp(argv[1], "cells") != 0 &&
+                      strcmp(argv[1], "consoles") != 0))
     {
-        printf("usage: tty-screen backspace|scroll|cursor|cells\n");
+        printf("usage: tty-screen backspace|scroll|cursor|consoles|cells\n");
         return 2;
     }
     const char *group = argv[1];

@@ -106,7 +106,7 @@ static int parent(void)
         return tap_done();
     }
 
-    kernel_block("the block is PATH=<DEFAULT_PATH>, nothing written after it");
+    kernel_block("the block is the expected one, nothing written after it");
     memset(got, MARK, BIG);
     int res = rorthox_get_environment(got, expect_length);
     tap_ok(res == expect_length && memcmp(got, expect, expect_length) == 0, "exact fit");
@@ -156,8 +156,12 @@ static int parent(void)
     // Full: 32 entries, or 1024 bytes. A refusal changes nothing.
     unsigned int before = 0;
     rorthox_environment(&before);
+    // The entries the block came with (each ends in its NUL), then FOO, EMPTY and COPY
+    int first = 3;
+    for (int i = 0; i < expect_length; i++)
+        first += expect[i] == 0;
     char entry[8] = "V00";
-    int count = 4; // PATH, FOO, EMPTY, COPY
+    int count = first;
     bool filled = true;
     for (; count < 32; count++)
     {
@@ -170,7 +174,7 @@ static int parent(void)
     tap_ok(!getenv("ONEMORE"), "the 33rd entry isn't there");
     set("replace in a full environment", "V10", "2", 0);
     bool emptied = true;
-    for (count = 4; count < 32; count++)
+    for (count = first; count < 32; count++)
     {
         entry[1] = (char)('0' + count / 10);
         entry[2] = (char)('0' + count % 10);

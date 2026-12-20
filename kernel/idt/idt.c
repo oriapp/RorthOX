@@ -130,12 +130,14 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
     protocol_line(PROTOCOL_FAULT, itoa(interrupt), task->process->filename);
     // The status wait reports for a program a CPU exception ended
     task->process->exit_status = -EFAULT;
+    // The line below goes to the program's own console: once the task is freed no task runs
+    int console = task->process->console;
     if (process_terminate(task->process) < 0)
     {
         exception_fatal_stop(interrupt, frame, cr2, "Failed to terminate faulting process");
     }
     // A normal exit prints nothing (the parent gets the status); a program the CPU stopped does
-    print("Process was terminated\n");
+    vt_write_to(console, "Process was terminated\n");
 
     task_next();
 }

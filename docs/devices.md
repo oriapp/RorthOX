@@ -40,6 +40,10 @@ but waits for one instead of returning 0. Only make codes give keys; releases gi
 - **The separate navigation keys** (arrows, Home, End, Insert, Delete, Page Up, Page Down, all with the E0 prefix)
   give their `KEY_*` code whatever the Num Lock state. Print Screen, the fake shifts some keyboards send around them,
   and Pause give nothing.
+- **Consoles:** Alt+F1 to Alt+F4 (left or right Alt, also with Ctrl held) show console 1 to 4 and give no key
+  (see [consoles](processes.md#consoles)). Keys go only to the console on the screen. Showing the console that is
+  already there does nothing, so a held F-key switches once. The other F-keys, and Alt with other keys, give what
+  they gave before (nothing, or the plain key).
 
 ### LEDs
 

@@ -29,8 +29,12 @@ _Static_assert(ELF_FILE_LIMIT_BYTES > 0 && ELF_FILE_LIMIT_BYTES <= RORTHOX_HEAP_
 #define RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END (RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START - USER_PROGRAM_STACK_SIZE)
 
 #define RORTHOX_MAX_PROGRAM_ALLOCATIONS 1024
-#define RORTHOX_MAX_PROCESSES 12
+// Four console shells (one per console) and twelve programs. The TSS stack region holds
+// exactly 16 kernel stacks (task.h).
+#define RORTHOX_MAX_PROCESSES 16
 
+// Virtual consoles (Alt+F1 to Alt+F4), each with its own screen, keyboard owner and shell
+#define RORTHOX_CONSOLES 4
 
 #define RORTHOX_KEYBOARD_BUFFER_SIZE 1024
 #endif

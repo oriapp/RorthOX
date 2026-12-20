@@ -21,6 +21,9 @@
 #   end wakes waits on; children of 6/7 and children whose parent ended leave none, and a new process
 #   that gets an ended parent's pid inherits neither its children nor the keyboard they took from it;
 #   the keyboard goes back to the process it was taken from.
+# - consoles: a program is on its starter's console and takes only that console's keys; when it
+#   ends they go back on that console, to the console's leader once the giver has ended, and to
+#   nobody once the leader has ended too; another console's owner never changes.
 #
 # Env: HOST_CC=cc
 

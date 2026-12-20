@@ -4,6 +4,7 @@
 #include "kernel.h"
 #include "idt/idt.h"
 #include "task/task.h"
+#include "task/process.h"
 #include "status.h"
 #include "include/kernel/time/pit.h"
 #include <stdint.h>
@@ -22,6 +23,12 @@
 #define CLASSIC_KEYBOARD_SCROLLLOCK_R 0xC6
 #define CLASSIC_KEYBOARD_EXTENDED   0xE0
 #define CLASSIC_KEYBOARD_PAUSE      0xE1
+// Left Alt; right Alt is the same pair after E0 (E0 38, E0 B8)
+#define CLASSIC_KEYBOARD_ALT 0x38
+#define CLASSIC_KEYBOARD_ALT_R 0xB8
+// F1 to F4 (3B-3E): with either Alt down they show console 1 to 4
+#define CLASSIC_KEYBOARD_F1 0x3B
+#define CLASSIC_KEYBOARD_F4 0x3E
 
 // Pause sends E1 1D 45 E1 9D C5 and no break. Each E1 drops the two bytes after it, so the 45
 // inside never toggles Num Lock and a cut-off sequence loses at most two bytes.
@@ -80,6 +87,8 @@ static const kybd_scancode shift_modified_scancodes[] = {
 typedef struct {
     unsigned int lshift : 1;
     unsigned int rshift : 1;
+    unsigned int lalt : 1;
+    unsigned int ralt : 1;
 } kybd_modifier_key_states;
 static kybd_modifier_key_states modifier_keys;
 static int extended;
@@ -254,6 +263,8 @@ int classic_keyboard_init(void)
     keyboard_set_capslock(&classic_keyboard, KEYBOARD_CAPS_LOCK_OFF);
     modifier_keys.lshift = 0;
     modifier_keys.rshift = 0;
+    modifier_keys.lalt = 0;
+    modifier_keys.ralt = 0;
     extended = 0;
     pause_bytes_left = 0;
     numlock = 1;
@@ -312,10 +323,22 @@ static int classic_keyboard_is_keypad_digit(uint8_t scancode)
     return scancode >= 0x47 && scancode <= 0x53 && scancode != 0x4A && scancode != 0x4E;
 }
 
-// The byte after E0. It never reaches the modifier keys, so fake shifts change no state and only
-// makes of the keys in extended_scancodes give a key.
+// The byte after E0. Only right Alt (E0 38, E0 B8) reaches the modifier keys, so fake shifts
+// change no state, and only makes of the keys in extended_scancodes give a key. QEMU sends fake
+// Alt releases and presses around Alt+Print Screen (B8 38, E0 B8 E0 38): each side's state still
+// ends where the real keys left it.
 static void classic_keyboard_handle_extended(uint8_t scancode)
 {
+    if (scancode == CLASSIC_KEYBOARD_ALT)
+    {
+        modifier_keys.ralt = 1;
+        return;
+    }
+    if (scancode == CLASSIC_KEYBOARD_ALT_R)
+    {
+        modifier_keys.ralt = 0;
+        return;
+    }
     if (scancode & CLASSIC_KEYBOARD_KEY_RELEASED)
     {
         return;
@@ -413,8 +436,23 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
     case CLASSIC_KEYBOARD_RSHIFT_R:
         modifier_keys.rshift = 0;
         break;
+    case CLASSIC_KEYBOARD_ALT:
+        modifier_keys.lalt = 1;
+        break;
+    case CLASSIC_KEYBOARD_ALT_R:
+        modifier_keys.lalt = 0;
+        break;
     default:
         break;
+    }
+
+    // Alt+F1 to Alt+F4 (either Alt, Ctrl may be down too) show console 1 to 4 and give no key. A
+    // held F-key repeats its make: showing the console on the screen again does nothing.
+    if ((modifier_keys.lalt || modifier_keys.ralt) && scancode >= CLASSIC_KEYBOARD_F1 &&
+        scancode <= CLASSIC_KEYBOARD_F4)
+    {
+        console_show(scancode - CLASSIC_KEYBOARD_F1);
+        return;
     }
 
     // With Num Lock off the keypad digits and the decimal point are navigation keys (breaks are

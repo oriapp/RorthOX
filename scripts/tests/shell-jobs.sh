@@ -17,8 +17,9 @@
 #   set PATH    after "set PATH=0:/T": "tonly" runs 0:/T/tonly.elf and "ronly" no longer runs
 #   getenv      a program the shell started reports PATH as 0:/T (the shell's environment)
 #   $NAME       after "set X=val", "args $X $NOPE y" reaches the program as "args val y"
-#   reaping     13 background programs in a row, each ending with status 3: the kernel never has to drop
-#               an unread exit status (it keeps 12 per parent), and a foreground program still ends first
+#   reaping     one background program more than the kernel keeps exit statuses for (one per process
+#               slot), each ending with status 3, in a row: the kernel never has to drop an unread exit
+#               status, and a foreground program still ends first
 #
 # Needs mtools. Env: BOOT_TIMEOUT=60   RUN_TIMEOUT=60
 
@@ -37,6 +38,9 @@ mcopy -i "$IMAGE" "$PROGRAM" ::ronly.elf
 mcopy -i "$IMAGE" "$PROGRAM" ::u.elf
 mmd -i "$IMAGE" ::T
 mcopy -i "$IMAGE" "$PROGRAM" ::T/tonly.elf
+# One background program more than the kernel keeps exit statuses for
+JOBS=$(($(kernel_config RORTHOX_MAX_PROCESSES || echo -1) + 1))
+[ "$JOBS" -gt 1 ] || { echo "shell-jobs: no RORTHOX_MAX_PROCESSES" >&2; exit 1; }
 
 # first_line <ere> <file>: the number of the first line of <file> that matches, or 0.
 first_line() { awk -v re="$1" '$0 ~ re { print NR; found = 1; exit } END { if (!found) print 0 }' "$2"; }
@@ -73,9 +77,10 @@ if wait_shell "$BOOT_TIMEOUT"; then
     tap_check "background: the program's results and plan" "$Q_RUN_LOG"
 
     # Background programs that end with a status nobody asked for are reaped before the next prompt: the kernel keeps
-    # the exit status of at most 12 unread children per parent and logs a warning when it drops one. 13 of them
-    # in a row (0:/u.elf, a short name to type), then a foreground program still waits for its own end.
-    for _ in $(seq 13); do
+    # the exit status of at most RORTHOX_MAX_PROCESSES unread children per parent and logs a warning when it drops
+    # one. One more than that in a row (0:/u.elf, a short name to type), then a foreground program still waits for its
+    # own end.
+    for _ in $(seq "$JOBS"); do
         shell_cmd u.elf "u status &" || true
         end_program "$RUN_TIMEOUT" || true
     done
@@ -125,9 +130,9 @@ check_that "after set PATH=0:/T, ronly runs nothing (the shell asked again)" tes
 check_that "a program the shell started got the shell's PATH" test "${env_note:-}" = "# env 4 0:/T"
 check_that "\$X expands to its value, an unset \$NOPE vanishes, other words stay" test \
     "${args_notes:-}" = "# argv 0 0:/taptest.elf|# argv 1 args|# argv 2 val|# argv 3 y|"
-check_that "the 13 background programs all ended, with status 3" test \
-    "$(kernel_lines exit | grep -c '^# exit 3 ' || true)" = 13
-check_that "13 background programs in a row: the kernel dropped no unread exit status (the shell reaps them)" test \
+check_that "the $JOBS background programs all ended, with status 3" test \
+    "$(kernel_lines exit | grep -c '^# exit 3 ' || true)" = "$JOBS"
+check_that "$JOBS background programs in a row: the kernel dropped no unread exit status (the shell reaps them)" test \
     "$(klog_lines "$Q_LOG" | grep -c 'dropping the oldest' || true)" = 0
 check_that "after them a foreground program is waited for: its end before the next ready marker, status 0" test \
     "${last_end:-0}" -gt 0 -a "${last_end:-0}" -lt "${last_ready:-0}" -a "${last_status:-none}" = 0

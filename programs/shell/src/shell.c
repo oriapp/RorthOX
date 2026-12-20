@@ -9,7 +9,7 @@
 
 // A current directory with its NUL at most (syscalls 35 and 36).
 #define SHELL_PATH_SIZE 260
-// Background programs the shell still has to reap: more than there are process slots.
+// Background programs the shell still has to reap: as many as there are process slots.
 #define SHELL_JOBS 16
 // How much of a background program's name the shell keeps for its status line.
 #define SHELL_JOB_NAME_SIZE 32
@@ -245,12 +245,22 @@ static void shell_run(char **words, bool background)
 
 int main(int argc, char const *argv[])
 {
+    // The kernel starts a shell on each console with CONSOLE=1 to 4. The marker before each prompt
+    // names the shell: "shell" on console 1, "shell2" to "shell4" on the others.
+    char ready[16] = "shell";
+    const char *console = getenv("CONSOLE");
+    if (console && strlen(console) == 1 && console[0] >= '2' && console[0] <= '9')
+    {
+        ready[5] = console[0];
+        ready[6] = 0;
+    }
+
     print("Codename Spectrum\n");
     print(RORTHOX_NAME " v" RORTHOX_VERSION "\n");
     while (1) {
         shell_reap();
         print("> ");
-        tap_ready("shell");
+        tap_ready(ready);
         char buf[1024];
         rorthox_terminal_readline_history(buf, sizeof(buf), true, &history);
 

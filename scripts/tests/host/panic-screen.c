@@ -85,6 +85,12 @@ unsigned char insb(unsigned short port)
     return 0;
 }
 
+// tty.c writes to the console of the running process: none runs here
+int process_output_console(void)
+{
+    return -1;
+}
+
 static int screen_touched(void)
 {
     for (int i = 0; i < CELLS; i++)

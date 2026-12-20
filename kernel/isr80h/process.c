@@ -318,7 +318,7 @@ SYSCALL_DEFINE6(spawn, struct user_ptr, path_address, struct user_ptr, argv, uns
     trace_process_start(child, caller);
     // Only the keyboard owner hands the keys on: a caller in the background starts a background
     // child either way, so it can't take the keys from the program in front.
-    if (!(flags & RORTHOX_SPAWN_BACKGROUND) && process_current() == caller)
+    if (!(flags & RORTHOX_SPAWN_BACKGROUND) && process_keyboard_owner(caller->console) == caller)
     {
         process_switch(child);
     }

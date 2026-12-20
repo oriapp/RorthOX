@@ -1,7 +1,8 @@
 /*
  * Test program for scripts/tests/kernel-stacks.sh (only copied into that test's image).
  *
- * The test copies it to shell.elf, so the kernel starts it with no arguments as the first process.
+ * The test copies it to shell.elf, so the kernel starts it with no arguments as the first process
+ * (and as the shell of every other console, where it only waits).
  * Each level starts the next one ("stktest.elf 1", then "stktest.elf 2") and then all three tasks do
  * the same forever: sleep 50 ms, so every one of them enters the kernel again and again from ring 3
  * and spends most of its time asleep. The program writes "# ready stktest" once the third task runs.
@@ -73,6 +74,19 @@ static int nap(int depth, bool reader)
 int main(int argc, char **argv)
 {
     int level = argc == 2 ? argv[1][0] - '0' : 0;
+
+    // The kernel starts shell.elf on every console. Only console 1's copy starts the three tasks;
+    // the others wait for a key that never comes (their console is never shown), so after their
+    // start they never enter the kernel again.
+    const char *console = getenv("CONSOLE");
+    if (level == 0 && console && strncmp(console, "1", 2) != 0)
+    {
+        while (napping)
+        {
+            rorthox_getkeyblock();
+        }
+        return 0;
+    }
 
     if (level < LAST_LEVEL)
     {

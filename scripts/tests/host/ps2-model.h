@@ -23,7 +23,8 @@
  *                    (PS2_LED_TIMEOUT_TICKS): more than one LED update in flight
  *   answer_keys      a key pushed for an ACK or RESEND byte
  *   read_errors      not exactly one 0x60 read per IRQ, or a read of another port
- *   bad_keys         a key outside 1-255 and the KEY_* codes
+ *   bad_keys         a key outside 1-255 and the KEY_* codes, or a console_show of a console
+ *                    that doesn't exist
  *   bad_bytes        a write that is neither 0xAE to 0x64 nor 0xED or an LED byte (0-7) to 0x60
  * ps2.status_reads_max is the most status reads in one IRQ or in init.
  */
@@ -248,6 +249,15 @@ void keyboard_push(uint16_t key)
         ps2.keys[ps2.nkeys] = key;
     }
     ps2.nkeys++;
+}
+
+// Alt+F1 to Alt+F4 (kernel/task/process.c): a console that doesn't exist counts as a bad key
+void console_show(int console)
+{
+    if (console < 0 || console >= RORTHOX_CONSOLES)
+    {
+        ps2.bad_keys++;
+    }
 }
 
 static void ps2_note_status_reads(int before)

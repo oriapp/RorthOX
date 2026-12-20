@@ -11,6 +11,7 @@
 #include "io/io.h"
 #include "string/string.h"
 #include "status.h"
+#include "include/kernel/assert.h"
 
 #include "include/kernel/tty.h"
 #include "include/kernel/vga.h"
@@ -26,7 +27,12 @@ _Static_assert(VGA_HEIGHT == RORTHOX_CONSOLE_ROWS, "tty height differs from the 
  * page), where output goes on (row, col) and its colours. Every write goes to cells; the console
  * on the screen also writes the same cell to the VGA page (write-through) and moves the CRT
  * cursor. The page is never read back: scrolling copies from cells (VRAM reads are slow on real
- * VGA hardware). There is one console for now, and it is always the one on the screen.
+ * VGA hardware). Alt+F1 to Alt+F4 put another console on the screen (vt_show).
+ *
+ * Output goes to the console of the process whose task runs (each program writes to its own
+ * console, on the screen or not), to the console on the screen when no process runs (boot), to
+ * the console vt_write_to names while it runs, and to the console on the screen once a panic
+ * started (terminal_panic). Console state changes only with IF=0 and nothing here blocks.
  */
 struct vconsole
 {
@@ -38,22 +44,45 @@ struct vconsole
 
 int terminal_count = 0;
 static volatile uint16_t *video_mem = 0;
-static struct vconsole vconsoles[1];
-static struct vconsole *const vt_visible = &vconsoles[0];
+static struct vconsole vconsoles[RORTHOX_CONSOLES];
+// The console on the screen, 0 (console 1) at boot
+static int vt_visible;
+// Set by the first panic: from then on every write goes to the console on the screen
+static int vt_panic;
+// The console vt_write_to writes to while it runs, -1 otherwise
+static int vt_forced = -1;
+
+// The console of the process whose task runs, -1 when none runs (process.c)
+int process_output_console(void);
 
 void checkIndent(void);
+
+int vt_visible_console(void)
+{
+    return vt_visible;
+}
 
 /// @brief The console that tty output goes to
 static struct vconsole *vt_for_output(void)
 {
-    return &vconsoles[0];
+    // After a panic: no task lookup, so a fault or a failed check on the way can't move it
+    if (vt_panic)
+    {
+        return &vconsoles[vt_visible];
+    }
+    int console = vt_forced >= 0 ? vt_forced : process_output_console();
+    if (console < 0 || console >= RORTHOX_CONSOLES)
+    {
+        console = vt_visible;
+    }
+    return &vconsoles[console];
 }
 
 /// @brief Stores one cell of a console, and on the VGA page when the console is on the screen
 static void vt_set_cell(struct vconsole *vt, size_t index, uint16_t entry)
 {
     vt->cells[index] = entry;
-    if (vt == vt_visible)
+    if (vt == &vconsoles[vt_visible])
     {
         video_mem[index] = entry;
     }
@@ -62,10 +91,37 @@ static void vt_set_cell(struct vconsole *vt, size_t index, uint16_t entry)
 /// @brief Moves the CRT cursor to (x, y), only for the console on the screen
 static void vt_cursor(struct vconsole *vt, uint8_t x, uint8_t y)
 {
-    if (vt == vt_visible)
+    if (vt == &vconsoles[vt_visible])
     {
         update_cursor(x, y);
     }
+}
+
+int vt_show(int console)
+{
+    KASSERT(irqs_disabled());
+    // The panic screen stays, and showing the console on the screen again (a held key repeats)
+    // does nothing
+    if (vt_panic || console < 0 || console >= RORTHOX_CONSOLES || console == vt_visible)
+    {
+        return 0;
+    }
+    vt_visible = console;
+    struct vconsole *vt = &vconsoles[console];
+    for (size_t i = 0; i < VGA_CELLS; i++)
+    {
+        video_mem[i] = vt->cells[i];
+    }
+    update_cursor(vt->col, vt->row);
+    return 1;
+}
+
+void vt_write_to(int console, const char *str)
+{
+    int saved = vt_forced;
+    vt_forced = console;
+    print(str);
+    vt_forced = saved;
 }
 
 /// @brief Puts a char into video memory
@@ -190,19 +246,22 @@ void update_cursor(uint8_t x, uint8_t y)
 /// @brief Initilize values and screen, also deletes BIOS info and etc
 void terminal_background_color(vga_color_t colour);
 
-/// @brief call on system panic, shutdown!
-/// @param bg_colour 
+/// @brief call on system panic, shutdown! The panic takes over the console on the screen: from
+/// here on all output goes there, whatever runs
+/// @param bg_colour
 void terminal_panic(vga_color_t bg_colour)
 {
+    if (vt_visible < 0 || vt_visible >= RORTHOX_CONSOLES)
+    {
+        vt_visible = 0;
+    }
+    vt_panic = 1;
     terminal_initialize(bg_colour);
 }
 
-void terminal_initialize(vga_color_t bg_colour)
+/// @brief Clears a console to bg_colour with the copyright line on top
+static void vt_reset(struct vconsole *vt, vga_color_t bg_colour)
 {
-    struct vconsole *vt = vt_for_output();
-
-    // Clear the BIOS stuff
-    video_mem = (volatile uint16_t *)(0xB8000);
     size_t x, y;
     vt->row = 0;
     vt->col = 0;
@@ -227,6 +286,24 @@ void terminal_initialize(vga_color_t bg_colour)
                 vt->col = 0;
                 vt->row++;
             }
+        }
+    }
+}
+
+/// @brief Clears every console (the console on the screen alone after a panic)
+void terminal_initialize(vga_color_t bg_colour)
+{
+    // Clear the BIOS stuff
+    video_mem = (volatile uint16_t *)(0xB8000);
+    if (vt_panic)
+    {
+        vt_reset(&vconsoles[vt_visible], bg_colour);
+    }
+    else
+    {
+        for (int i = 0; i < RORTHOX_CONSOLES; i++)
+        {
+            vt_reset(&vconsoles[i], bg_colour);
         }
     }
 
@@ -274,7 +351,7 @@ static void terminal_scroll(struct vconsole *vt)
     {
         vt->cells[i] = vga_entry(' ', vt->colour);
     }
-    if (vt == vt_visible)
+    if (vt == &vconsoles[vt_visible])
     {
         for (i = 0; i < VGA_CELLS; i++)
         {

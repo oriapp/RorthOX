@@ -1145,6 +1145,16 @@ int main(int argc, char **argv)
 {
     if (argc == 0)
     {
+        // The kernel starts shell.elf on every console: the copies on consoles 2 to 4 only wait for a
+        // key that never comes (their console is never shown), so console 1's is the program that runs
+        const char *console = getenv("CONSOLE");
+        while (console && strncmp(console, "1", 2) != 0)
+        {
+            rorthox_getkeyblock();
+        }
+        // They run now and wait; after this only this program (and its child) goes idle, always
+        // from a sleep
+        sleep(500);
         return idle_boot();
     }
     const char *mode = argc > 1 ? argv[1] : "";

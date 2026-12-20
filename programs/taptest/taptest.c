@@ -7,6 +7,10 @@
  *   taptest.elf status          one passed check, then main returns 3: the kernel logs that status
  *   taptest.elf args <word>...  a "# argv <i> <word>" note for every argument, one passed check
  *   taptest.elf nap             sleeps one second, then one passed check (for the shell's jobs: shell-jobs.sh)
+ *   taptest.elf holdfault <file>  waits (up to a minute) until <file> exists, prints a line on its console,
+ *                               one passed check and the plan, then writes to address 0 (consoles.sh: a
+ *                               program that runs and ends on a hidden console)
+ *   taptest.elf touch <file>    creates <file>, one passed check
  *   taptest.elf env <NAME>      a "# env <length> <value>" note with getenv(NAME) (length -1: not set), one passed check
  *   taptest.elf badptr          syscalls 26 and 27 given bad pointers, lines and codes: each must
  *                               return a negative error, and syscall 26 must write nothing; lines
@@ -20,6 +24,7 @@
 #include <stdbool.h>
 #include "rorthox.h"
 #include "stdlib.h"
+#include "stdio.h"
 #include "string.h"
 #include "tap.h"
 #include "rorthox-config.h"
@@ -160,6 +165,34 @@ int main(int argc, char **argv)
         sleep(1000);
         tap_ok(true, "napped");
         return tap_done();
+    }
+    if (strncmp(mode, "touch", 6) == 0 && argc > 2)
+    {
+        int fd = rorthox_open(argv[2], RORTHOX_FILE_WRITE);
+        tap_ok(fd > 0, "file created");
+        if (fd > 0)
+        {
+            rorthox_close(fd);
+        }
+        return tap_done();
+    }
+    if (strncmp(mode, "holdfault", 10) == 0 && argc > 2)
+    {
+        for (int i = 0; i < 6000; i++)
+        {
+            int fd = rorthox_open(argv[2], RORTHOX_FILE_READ);
+            if (fd > 0)
+            {
+                rorthox_close(fd);
+                break;
+            }
+            sleep(10);
+        }
+        printf("holdfault: still here\n");
+        tap_ok(true, "released");
+        tap_done();
+        *(volatile int *)0 = 1;
+        return 2;
     }
     if (strncmp(mode, "env", 4) == 0)
     {

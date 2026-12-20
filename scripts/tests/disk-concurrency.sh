@@ -19,8 +19,8 @@
 #            the other's whole loop (the lock is handed on, not grabbed again).
 #  loaders:  while one task loads the 4 MiB program, another starts small programs 20 times: every
 #            start succeeds and every program ends (two loads at once would pick the same process
-#            slot), and afterwards the process table has all its slots free again (the shell and
-#            the starter take two, every other slot takes a program that lives at the same time).
+#            slot), and afterwards the process table has all its slots free again (the four console
+#            shells and the starter take five, every other slot takes a program that lives at the same time).
 #  crashers: programs that end, or fault, with a file open while another task writes a large file
 #            (they start while it writes, so they very likely end while it holds the lock):
 #            all end, the data they wrote is on the image, no handle stays open (kernel table).
@@ -57,7 +57,8 @@ for f in bin/os.bin "$PROGRAM" build/kernelfull.o; do
 done
 # The number of process slots, and where the kernel's table of open files is and how big, from the linked kernel.
 kernel_symbols_or_stop "$OUT" disk-concurrency || exit 1
-HOLDERS=$((0x$MAX_PROCESSES - 2))
+# Every slot but the shells' (one per console) and the starter's
+HOLDERS=$((0x$MAX_PROCESSES - 0x$CONSOLES - 1))
 read -r FD_TABLE FD_BYTES < <(i686-elf-nm -S "$OUT/kernel.elf" | awk '$4 == "file_descriptors" { print "0x" $1, "0x" $2 }') || true
 [ -n "${FD_BYTES:-}" ] || { echo "disk-concurrency: setup failed: file_descriptors not in the kernel" >&2; exit 1; }
 FD_BYTES=$((FD_BYTES))

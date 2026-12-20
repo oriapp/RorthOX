@@ -7,7 +7,7 @@
 # child modes), taptest.elf, a text file NOTE.TXT and a directory SUB. Two runs at the shell:
 #   1. "spawntst.elf refuse": every refusal returns its error, aimed at taptest.elf, which never
 #      starts (no "# end" for it); then BACKGROUND children until -EISTKN, which must be every slot
-#      but the shell's and spawntst's (so no refusal took one); they end when spawntst writes GO.TXT.
+#      but the console shells' and spawntst's (so no refusal took one); they end when spawntst writes GO.TXT.
 #   2. "spawntst.elf": two children with argv "report a b" and env X=1 report exactly those and
 #      their own pid (the one spawn returned, different each time), a child spawned by a relative
 #      path after chdir SUB reports that directory and an empty environment; a key sent while a
@@ -36,7 +36,7 @@ mcopy -i "$IMAGE" "$TAPTEST" ::taptest.elf
 printf 'not a program\n' > "$OUT/note.txt"
 mcopy -i "$IMAGE" "$OUT/note.txt" ::NOTE.TXT
 mmd -i "$IMAGE" ::SUB
-max=$(awk '$1 == "#define" && $2 == "RORTHOX_MAX_PROCESSES" { print $3 }' kernel/config.h)
+max=$(kernel_config RORTHOX_MAX_PROCESSES) && consoles=$(kernel_config RORTHOX_CONSOLES) || { echo "spawn-start: no process limits" >&2; exit 1; }
 
 CHILD_END='^# end ([^ ]*/)?spchild[.]elf$'
 # note <name> <file>: the value of the parent's note "# <name> <value>".
@@ -93,7 +93,7 @@ check "no kernel panic (debug log)" "$Q_LOG" "$Q_PANIC" absent
 tap_check "refusals: every error as the contract says" "$OUT/refuse.log"
 check_that "refusals: taptest.elf never started" \
     test "$(kernel_lines end "$OUT/refuse.log" | grep -cE '(^|/)taptest\.elf$')" = 0
-check_that "refusals: children took every slot but the shell's and spawntst's" test "${slots:-x}" = "$((max - 2))"
+check_that "refusals: children took every slot but the console shells' and spawntst's" test "${slots:-x}" = "$((max - consoles - 1))"
 check_that "refusals: every child ended with status 0" \
     test "$(kernel_lines "exit 0" "$OUT/refuse.log" | grep -cE '(^|/)spchild\.elf$')" = "${slots:-x}"
 check_that "refusals and their children kept no heap block" test "${#counts[@]}" -ge 2 -a "${counts[0]}" = "${counts[1]:-}"

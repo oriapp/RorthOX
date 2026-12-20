@@ -3,8 +3,9 @@
 # Sleep with every task asleep (syscall 12): the kernel halts in its idle loop with interrupts on
 # until a timer tick makes a task due, and IRQs that come in meanwhile return to that loop.
 #
-# A copy of bin/os.bin gets programs/libtest as shell.elf (and as libtest.elf), so the program the
-# kernel starts is the only task. With no arguments it times its sleeps with the tick syscall (19)
+# A copy of bin/os.bin gets programs/libtest as shell.elf (and as libtest.elf). The copies the kernel starts on
+# consoles 2 to 4 only wait for a key, and console 1's sleeps half a second first so they get there before it
+# starts, so it is the only task that runs. With no arguments it times its sleeps with the tick syscall (19)
 # and reads no kernel memory. It sleeps 5000 ms alone, then starts
 # "libtest.elf idlechild", which sleeps 6000 ms, and sleeps 3000 ms itself (both asleep, different
 # deadlines), then sleeps forever. The program reports on the debug log (tap.h) that each sleep

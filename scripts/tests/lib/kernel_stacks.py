@@ -3,11 +3,15 @@
 kernel_stacks.py <socket> <map> <results> task_process=<offset> process_id=<offset> task_state=<offset>
                  task_kernel_esp=<offset>   (offsets in hex)
 
-Three tasks (process ids 0, 1 and 2: programs/stktest) sleep in a loop. At every syscall entry
+Three tasks (programs/stktest: the first one is process 0, the shell of console 1, and the two it starts
+get the next free slots after the other consoles' shells, which only wait for a key and never enter
+the kernel again) sleep in a loop. The process ids are the slot numbers; the three are the first three
+ids seen, and an entry from a fourth is an error. At every syscall entry
 (isr80h_handler) the debugger reads the TSS esp0 and the CPU frame the entry left there, and it
 checks, once every task has been seen four times:
-  - the first process keeps the old stack top, and each next one lies a whole slot lower (same distance
-    every time, the slots inside the TSS stack region); the slot size is what the first two differ by;
+  - the first process keeps the old stack top, and each one's top lies its slot number of whole slots
+    below it (same distance every time, the slots inside the TSS stack region); the slot size is what
+    two of them differ by, over the distance of their slot numbers;
   - every entry's frame (eip cs eflags esp ss, user code and data selectors) lies right below that
     task's own top, and the kernel stack pointer is inside the task's own slot;
   - an entry of another task never changes the frame at the first process's top (the three tasks'
@@ -16,9 +20,9 @@ checks, once every task has been seen four times:
 Then it waits for a stop at which a task is blocked on the disk wait (the last process reads its file on a
 throttled drive: the wait queue of the ATA channel holds it) and checks that the stack pointer saved for it
 lies inside its own slot, where it resumes.
-Then, while the task of process 1 sleeps, it writes 0 over the lowest word of its slot and lets the guest
-run: the next switch to that task must reach PANIC before the task enters the kernel again (the shell
-script looks at the panic report on the debug log).
+Then, while the task of the second process sleeps, it writes 0 over the lowest word of its slot and lets
+the guest run: the next switch to that task must reach PANIC before the task enters the kernel again
+(the shell script looks at the panic report on the debug log).
 """
 
 import struct
@@ -57,14 +61,14 @@ def main():
     try:
         tops, frames, tasks = {}, {}, {}
         inside, kept = [], []
-        seen = {0: 0, 1: 0, 2: 0}
+        seen = {}
         shell = None   # the first process's top and its last frame
         deadline = time.monotonic() + 60
-        while min(seen.values()) < STOPS and time.monotonic() < deadline:
+        while (len(seen) < 3 or min(seen.values()) < STOPS) and time.monotonic() < deadline:
             task, pid, top, esp = next_entry()
-            if pid not in seen:
+            if pid not in seen and len(seen) == 3:
                 raise RspError("an entry from process %d" % pid)
-            seen[pid] += 1
+            seen[pid] = seen.get(pid, 0) + 1
             tasks[pid] = task
             tops.setdefault(pid, set()).add(top)
             frame = r.read(top - 20, 20)
@@ -74,16 +78,23 @@ def main():
                 shell = (top, frame)
             elif shell is not None:
                 kept.append(r.read(shell[0] - 20, 20) == shell[1])
-        res.add("all_tasks_seen", min(seen.values()) >= STOPS, "entries per process %s" % seen)
+        res.add("all_tasks_seen", len(seen) == 3 and min(seen.values()) >= STOPS and 0 in seen,
+                "entries per process %s" % seen)
+        # The three slot numbers in order: the first process (0), the one it started, the last one
+        ids = sorted(seen)
+        if len(ids) != 3:
+            raise RspError("entries from processes %s, expected three" % ids)
+        a, b, c = ids
 
-        one = [sorted(tops.get(p, [0])) for p in (0, 1, 2)]
+        one = [sorted(tops.get(p, [0])) for p in ids]
         res.add("one_top_each", all(len(t) == 1 for t in one), "esp0 values %s" % one)
         t0, t1, t2 = (t[0] for t in one)
-        slot = t0 - t1
-        print("  esp0 of process 0, 1, 2: %#x %#x %#x (slot %#x)" % (t0, t1, t2, slot), flush=True)
-        res.add("first_top_unchanged", t0 == config["RORTHOX_KERNEL_TSS_STACK_TOP"], "esp0 of process 0 %#x" % t0)
-        res.add("slots_apart", slot >= MIN_SLOT and slot % 16 == 0 and t1 - t2 == slot,
-                "esp0 %#x %#x %#x, slot %#x" % (t0, t1, t2, slot))
+        slot = (t1 - t2) // (c - b) if c > b else 0
+        print("  esp0 of processes %d, %d, %d: %#x %#x %#x (slot %#x)" % (a, b, c, t0, t1, t2, slot), flush=True)
+        top = config["RORTHOX_KERNEL_TSS_STACK_TOP"]
+        res.add("first_top_unchanged", a == 0 and t0 == top, "esp0 of process %d %#x" % (a, t0))
+        res.add("slots_apart", slot >= MIN_SLOT and slot % 16 == 0 and all(t == top - p * slot for p, t in zip(ids, (t0, t1, t2))),
+                "esp0 %#x %#x %#x of processes %s, slot %#x" % (t0, t1, t2, ids, slot))
         low = config["RORTHOX_KERNEL_TSS_STACK_TOP"] - config["RORTHOX_KERNEL_TSS_STACK_SIZE"]
         res.add("slots_in_region", t2 - slot >= low, "lowest slot starts at %#x, region at %#x" % (t2 - slot, low))
 
@@ -92,7 +103,7 @@ def main():
         res.add("entry_frame_below_top", not bad, "frame at top - 20 is not a ring-3 entry: %s" % bad[:3])
         bad = [(p, hex(esp), hex(top)) for p, top, esp, f in inside if not top - slot <= esp <= top - 20]
         res.add("kernel_esp_in_own_slot", not bad, "kernel esp outside its slot (process, esp, top): %s" % bad[:3])
-        res.add("frames_differ", len(frames) == 3 and not (frames[0] & frames[1] or frames[0] & frames[2] or frames[1] & frames[2]),
+        res.add("frames_differ", len(frames) == 3 and not (frames[a] & frames[b] or frames[a] & frames[c] or frames[b] & frames[c]),
                 "the three processes enter with %s" % frames)
         res.add("first_frame_kept", len(kept) >= 2 and all(kept),
                 "the first process's frame was overwritten by another task's entry (%d of %d)" %
@@ -124,30 +135,30 @@ def main():
         else:
             pid = r.read32(r.read32(blocked + opt["task_process"]) + opt["process_id"]) & 0xFFFF
             esp = r.read32(blocked + opt["task_kernel_esp"])
-            top = (t0, t1, t2)[pid] if pid < 3 else 0
+            top = dict(zip(ids, (t0, t1, t2))).get(pid, 0)
             res.add("blocked_esp_in_own_slot", top and top - slot <= esp < top,
                     "process %d blocked with saved esp %#x, its slot is [%#x, %#x)" % (pid, esp, top - slot, top))
 
-        # Break the guard of process 1 while its task sleeps; its next switch must panic.
+        # Break the guard of the second process while its task sleeps; its next switch must panic.
         if slot < MIN_SLOT:
             raise RspError("no slot to break a guard in")
-        victim = tasks[1]
+        victim = tasks[b]
         while time.monotonic() < deadline + 30:
             task, pid, top, esp = next_entry()
-            if pid != 1 and r.read32(victim + opt["task_state"]) == SLEEPING:
+            if pid != b and r.read32(victim + opt["task_state"]) == SLEEPING:
                 break
         else:
-            raise RspError("the task of process 1 was never seen asleep")
+            raise RspError("the task of process %d was never seen asleep" % b)
         r.write32(t1 - slot, 0)
         res.add("guard_broken", r.read32(t1 - slot) == 0)
-        # The task must not run on again: PANIC comes before another entry from process 1.
+        # The task must not run on again: PANIC comes before another entry from that process.
         r.add_breakpoint(symbols["PANIC"])
         while True:
             if r.cont(30) == symbols["PANIC"]:
                 res.add("panic_before_it_runs", True)
                 break
-            if current_pid()[1] == 1:
-                res.add("panic_before_it_runs", False, "process 1 entered the kernel again on its broken stack")
+            if current_pid()[1] == b:
+                res.add("panic_before_it_runs", False, "process %d entered the kernel again on its broken stack" % b)
                 break
     except (RspError, struct.error, KeyError) as e:
         res.add("session", False, str(e))

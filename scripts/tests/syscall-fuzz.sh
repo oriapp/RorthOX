@@ -38,11 +38,12 @@ mcopy -i "$OUT/disk.bin" "$PROGRAM" ::sysfuzz.elf
 mcopy -i "$OUT/disk.bin" ::blank.elf "$OUT/blank-before.elf"
 
 # Syscalls 6 and 7 start blank.elf, and it may still run when the fuzzer has ended (the shell is ready at once): the next
-# command is typed when every process but the shell is gone, or a key goes to one of them. A process counts from its
-# "start" log line to its "# end" line; the shell never ends.
+# command is typed when every process but the shells (one per console) is gone, or a key goes to one of them. A process
+# counts from its "start" log line to its "# end" line; the shells never end.
+CONSOLES=$(kernel_config RORTHOX_CONSOLES) || { echo "syscall-fuzz: no RORTHOX_CONSOLES" >&2; exit 1; }
 wait_children_gone() {
     local deadline=$((SECONDS + $1))
-    while [ $(($(log_count '^I \[[0-9]+\] proc: pid [0-9]+ start ') - $(log_count '^# end '))) -gt 1 ]; do
+    while [ $(($(log_count '^I \[[0-9]+\] proc: pid [0-9]+ start ') - $(log_count '^# end '))) -gt "$CONSOLES" ]; do
         qemu_running && [ "$SECONDS" -lt "$deadline" ] || return 1
         sleep 0.2
     done

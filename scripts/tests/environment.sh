@@ -5,8 +5,9 @@
 # by environment-block.sh; this runs the real kernel.
 #
 # bin/os.bin is copied and given envtest.elf (programs/envtest) and EXPECT.TXT, which holds
-# "PATH=" and the DEFAULT_PATH that make wrote to rorthox-config.h from config.mk. The shell runs
-# "envtest.elf": its block (a copy of the shell's, the first program's default) must be exactly
+# "PATH=" and the DEFAULT_PATH that make wrote to rorthox-config.h from config.mk, a NUL and
+# "CONSOLE=1": the environment the kernel gives the shell on console 1. The shell runs
+# "envtest.elf": its block (a copy of the shell's) must be exactly
 # those bytes and a NUL, every refusal of a bad size or buffer writes nothing, and the library's
 # copy changes without the kernel's. Then it starts "envtest.elf child" with syscall 7, whose block
 # must be the same. Both report TAP lines on the debug log (programs/stdlib/src/tap.h), the child's
@@ -26,7 +27,7 @@ IMAGE="$OUT/env.img"
 cp bin/os.bin "$IMAGE"
 default_path=$(sed -n 's/^#define RORTHOX_DEFAULT_PATH "\(.*\)"$/\1/p' build/config/rorthox-config.h)
 check_that "rorthox-config.h has a DEFAULT_PATH" test -n "$default_path"
-printf 'PATH=%s' "$default_path" > "$OUT/expect.txt"
+printf 'PATH=%s\0CONSOLE=1' "$default_path" > "$OUT/expect.txt"
 mcopy -i "$IMAGE" "$PROGRAM" ::envtest.elf
 mcopy -i "$IMAGE" "$OUT/expect.txt" ::EXPECT.TXT
 

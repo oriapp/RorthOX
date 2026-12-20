@@ -175,7 +175,8 @@ static int check_started(const char *what, const struct host_snapshot *before, s
         say("%s: the new task is not the current task at the end of the list\n", what);
         return 1;
     }
-    if (after.current_process != child)
+    // The caller is on console 1, and so is the program it starts
+    if (after.keyboard_owners[0] != child)
     {
         say("%s: the new process does not get the keyboard\n", what);
         return 1;

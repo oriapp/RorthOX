@@ -142,7 +142,7 @@ void PANIC(const char *msg, const char *file, int line)
     dbg_puts(":");
     dbg_puts(num);
     dbg_puts("\033[0m\n");
-    terminal_initialize(VGA_COLOR_RED);
+    terminal_panic(VGA_COLOR_RED);
     for (size_t i = 0; i < ARRAY_SIZE(whatToDo); i++)
     {
         print(whatToDo[i]);

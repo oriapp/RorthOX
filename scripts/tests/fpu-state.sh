@@ -43,10 +43,11 @@
 #         gets the same task block, starts clean and its FWAIT doesn't fault. The shell, which
 #         sleeps in syscall 33 and next gets the CPU on a key, doesn't check its own state: the
 #         host case "freeowner" (fpu-owner.c) proves it doesn't inherit the error. Needs python3.
-#   idle  fputest.elf as shell.elf, the only program, on a Pentium III CPU model (SSE, no SSE2): it
+#   idle  fputest.elf as shell.elf on a Pentium III CPU model (SSE, no SSE2); the copies on consoles 2
+#         to 4 only wait for a key. Console 1's copy, the only task that runs once they wait,
 #         loads its state and sleeps in 100 ms steps until a key, so the kernel idles with
 #         interrupts on. All 20 samples meanwhile (some halted in ring 0) must show its registers,
-#         and its task block must still hold the clean image it started with (the kernel saves
+#         and its task block must not hold the state it loaded (the kernel saves
 #         a program's state only when it switches to another one); after the key its arithmetic
 #         must still be right, and a child it starts is clean.
 #   grub  the idle case through the GRUB ISO (the disk's boot sector replaced by "jmp $"). Skipped
@@ -79,19 +80,20 @@ host_begin fpu-state "$PROGRAM" build/kernelfull.o
 rm -rf "${OUT:?}"/disk "$OUT"/pending "$OUT"/idle "$OUT"/grub "$OUT"/cpu-*
 echo "fpu-state: kernel symbols"
 kernel_symbols_or_stop "$OUT" fpu-state || exit 1
-# The newest task (the end of the task list), and the task whose FPU state is in the CPU (static in
+# The first task (console 1's shell, the head of the task list), the newest task (the end of the list), and
+# the task whose FPU state is in the CPU (static in
 # task.c).
+TASK_HEAD=$SYM_TASK_HEAD
 TASK_TAIL=$SYM_TASK_TAIL
 FPU_OWNER=$(awk '$3 == "fpu_owner" { print $1 }' "$OUT/kernel-nm.txt")
-# The clean image every task starts with (static in fpu.c), and where a task keeps its saved state.
-FPU_PRISTINE=$(awk '$3 == "fpu_pristine" { print $1 }' "$OUT/kernel-nm.txt")
+# Where a task keeps its saved state.
 printf '#include "task/task.h"\nchar task_fpu_offset[offsetof(struct task, fpu) + 1];\n' > "$OUT/fpu-offset.c"
 TASK_FPU_OFFSET=
 if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I build/config -c "$OUT/fpu-offset.c" \
         -o "$OUT/fpu-offset.o" > "$OUT/fpu-offset.log" 2>&1; then
     TASK_FPU_OFFSET=$(printf '%x' $((0x$(i686-elf-nm -S "$OUT/fpu-offset.o" | awk '$4 == "task_fpu_offset" { print $2 }') - 1)))
 fi
-echo "  fpu_owner ${FPU_OWNER:-not found}, fpu_pristine ${FPU_PRISTINE:-not found}, struct task: fpu at ${TASK_FPU_OFFSET:-?}"
+echo "  fpu_owner ${FPU_OWNER:-not found}, struct task: fpu at ${TASK_FPU_OFFSET:-?}"
 
 # What QEMU prints for each program's registers (XMM as two 64-bit halves, high first; lanes as in
 # programs/fputest: xmm0 the dividends, xmm1 3.0, xmm2-7 lane j = id << 24 | register << 16 | j).
@@ -155,13 +157,15 @@ control() {
         "$D/control.txt" "seen, CR0 wrong 0, CR4 wrong 0"
 }
 
-# pristine <task>: the task's saved FPU image is still the clean image (a task that has never been
-# switched away from has never been saved).
-pristine() {
-    [ -n "$1" ] && [ -n "$FPU_PRISTINE" ] && [ -n "$TASK_FPU_OFFSET" ] || return 1
-    memory "$(printf '%x' $((0x$1 + 0x$TASK_FPU_OFFSET)))" 512 "$D/task-fpu.bin" &&
-        memory "$FPU_PRISTINE" 512 "$D/fpu-pristine.bin" || return 1
-    if cmp -s "$D/task-fpu.bin" "$D/fpu-pristine.bin"; then echo clean; else echo saved; fi > "$D/task-fpu.txt"
+# own_state <task>: whether the task's saved FPU image holds the control word or MXCSR of pattern I (the
+# state the idle program loads): "saved" if the kernel saved its state, else "not saved".
+own_state() {
+    [ -n "$1" ] && [ -n "$TASK_FPU_OFFSET" ] || return 1
+    memory "$(printf '%x' $((0x$1 + 0x$TASK_FPU_OFFSET)))" 512 "$D/task-fpu.bin" || return 1
+    local fcw mxcsr
+    fcw=$(od -An -tx2 -N2 "$D/task-fpu.bin" | tr -d ' ')
+    mxcsr=$(od -An -tx4 -j24 -N4 "$D/task-fpu.bin" | tr -d ' ')
+    if [ "$fcw" = "$FCW_I" ] || [ "$mxcsr" = "$MXCSR_I" ]; then echo saved; else echo "not saved"; fi > "$D/task-fpu.txt"
 }
 
 # look <seconds> <samples per look> <ere> [count]: until the debug log has <count> (default 1) lines matching
@@ -253,7 +257,7 @@ disk_case() {
     status=0 ready=0 DIRTY_TASK= EXIT_TASK= FAULT_TASK= AFTER_TASK=
     qemu_start "$D/fpu.bin" "$D"
     if wait_shell "$BOOT_TIMEOUT"; then
-        SHELL_TASK=$(read_word "$TASK_TAIL") && ready=1
+        SHELL_TASK=$(read_word "$TASK_HEAD") && ready=1
     fi
     step driver
     step exchange DIRTY_TASK "fputest.elf dirty" "fputest dirty"
@@ -377,7 +381,7 @@ pending_case() {
     SOCK="$GDB_DIR/gdb"
     QEMU_FLAGS="-gdb unix:$SOCK,server=on,wait=off" qemu_start "$D/fpu.bin" "$D"
     if wait_shell "$BOOT_TIMEOUT"; then
-        SHELL_TASK=$(read_word "$TASK_TAIL") && ready=1
+        SHELL_TASK=$(read_word "$TASK_HEAD") && ready=1
     fi
     local how
     for how in $PENDING; do
@@ -467,7 +471,7 @@ idle_case() {
     {
         wait_log '^# ready fputest I$' "$BOOT_TIMEOUT" &&
         for ((i = 0; i < 20; i++)); do sample; sleep 0.1; done &&
-        { pristine "$(read_word "$TASK_TAIL")" || echo "not read" > "$D/task-fpu.txt"; } &&
+        { own_state "$(read_word "$TASK_HEAD")" || echo "not read" > "$D/task-fpu.txt"; } &&
         qemu_cmd "sendkey ret" &&
         wait_log '^(not )?ok [0-9]+ fputest (fresh idle|I after the child)( #.*)?$' "$RUN_TIMEOUT" 2
     } || status=1
@@ -485,8 +489,8 @@ idle_case() {
     check "$C: every step ran" "$D/steps.txt" "exit=0" line
     check "$C: 20 samples while it sleeps, some halted, all with its registers" "$D/idle.txt" \
         "samples 20, halted in ring 0 yes, wrong 0" line
-    check "$C: its saved FPU image is still the clean one (no FPU work on a return to the same task)" \
-        "$D/task-fpu.txt" clean line
+    check "$C: its saved FPU image doesn't hold the state it loaded (no FPU work on a return to the same task)" \
+        "$D/task-fpu.txt" "not saved" line
     saw "fputest I idle"
     saw "fputest fresh idle"
     saw "fputest I after the child"
