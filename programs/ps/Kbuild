@@ -1,0 +1,3 @@
+prog-y := ps
+ps-y := ps.o
+image := bin

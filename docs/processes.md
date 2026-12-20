@@ -18,7 +18,7 @@ Programs, task switching, sleeping, the keyboard, the console and the syscall in
 | `kernel/isr80h` | the syscalls (file syscalls in `file.c`) |
 | `kernel/keyboard` | keyboard queue and the PS/2 driver |
 | `kernel/time/rtc` | CMOS clock reader (boot "System Time" line, syscall 32, [devices](devices.md#cmos-clock)); bounded time-string helpers return allocated strings, or NULL on failure |
-| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, the time struct, error codes, the environment limits, spawn's block size and flags |
+| `include/rorthox` | headers shared by the kernel and programs: file modes, the stat struct, the time struct, error codes, the environment limits, spawn's block size and flags, process_list's entry |
 
 ## Syscalls
 
@@ -41,7 +41,7 @@ OpenBSD's [pledge(2)](https://man.openbsd.org/pledge.2): the set only ever shrin
 | `rpath` | open (READ), open_long (READ), readdir |
 | `wpath` | no call of its own: opening a file for WRITE or APPEND |
 | `cpath` | unlink, rename, mkdir, rmdir |
-| `proc` | process_load_start, invoke_system_command |
+| `proc` | process_load_start, invoke_system_command, spawn, wait, process_list |
 | `tty` | terminal_move_cursor |
 | `klog` | klog_read, irq_counts |
 | `debug` | debug_write, debug_exit, trace |
@@ -189,6 +189,28 @@ The keyboard goes back too: a process that ends while it has its console's keybo
 it from (usually its parent, but a foreground child of a background program took it from the program in front), if
 that one is still alive; otherwise to the console's shell (the one the kernel started there at boot), and if that
 has ended too, to nobody: keys typed on that console are dropped.
+
+## Listing processes
+
+`process_list(out, size)` (syscall 41) writes one `struct rorthox_process_info` (`include/rorthox/process.h`,
+44 bytes) for each process alive, in slot order, and returns how many processes there are. Each entry has:
+
+- `pid` and `parent_pid` (0 for the console shells and for a process whose parent has ended);
+- `console`, 1-4;
+- `state`: 0 runnable (or running), 1 sleeping, 2 waiting for a key, 3 blocked (waiting for a child, the disk
+  or the filesystem lock);
+- `flags`: bit 0 (`RORTHOX_PROCESS_KEYBOARD`) it gets its console's keys, bit 1 (`RORTHOX_PROCESS_LEADER`) it is
+  the shell the kernel started on that console;
+- `name`: the file name after the last `/` (`shell.elf`), cut at 31 characters, then zero bytes.
+
+The kernel takes all entries in one pass with interrupts off, so they are from one instant, and then copies the
+whole entries that fit `size`, never more than there are processes. A `size` below 44 is `-EINVARG`; a buffer the
+caller can't write for the entries it gets is `-EFAULT`; then nothing is written. A buffer for 16 entries (the
+number of slots) always holds them all. Any program can list every process.
+
+`ps` (`0:/bin/ps.elf`) prints one line per process: `PID`, `PPID`, `TTY` (the console), `STATE` and `NAME`. The
+state is a letter, `R` runnable, `S` sleeping, `K` waiting for a key, `B` blocked, then `+` when the process gets
+its console's keys and `s` for a console's shell.
 
 ## Consoles
 

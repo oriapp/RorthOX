@@ -565,6 +565,12 @@ __attribute__((weak)) struct process *process_find_pid(int pid)
 {
     return 0;
 }
+// process_list (syscall 41) for the same checks: no processes.
+struct rorthox_process_info;
+__attribute__((weak)) int process_list_info(struct rorthox_process_info *list)
+{
+    return 0;
+}
 // The lock's asserts (kernel/fs/file.c) for the checks that don't catch a PANIC themselves: a
 // broken rule ends the check.
 __attribute__((weak)) void PANIC(const char *msg, const char *file, int line)

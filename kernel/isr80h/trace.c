@@ -327,6 +327,14 @@ static void trace_put_out(struct trace_line *line, struct task *task, const stru
             size = (size < RORTHOX_IRQ_LINES ? size : RORTHOX_IRQ_LINES) * sizeof(uint32_t);
             break;
         }
+        if (args->nr == SYSCALL_PROCESS_LIST)
+        {
+            // The result is the number of processes; the call wrote the whole entries that fit
+            // the length, at most that many.
+            size = trace_length(type, args, i) / sizeof(struct rorthox_process_info);
+            size = (size < (uint32_t)result ? size : (uint32_t)result) * sizeof(struct rorthox_process_info);
+            break;
+        }
         // The result counts the bytes; a NUL after them is written too (getcwd counts its NUL).
         size = (uint32_t)result;
         if ((type->arg[i].flags & SYSCALL_ARG_NUL) && size < UINT32_MAX && args->nr != SYSCALL_GETCWD)

@@ -65,6 +65,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 38 | `getpid` | `all` | `stdio` | `rorthox_getpid` | `int (void)` |
 | 39 | `spawn` | `all` | `proc` | `rorthox_spawn` | `int (_In_z_(260) const char *path, _In_reads_bytes_(argv_len) const void *argv, unsigned int argv_len, _In_reads_bytes_(env_len) const void *env, unsigned int env_len, unsigned int flags)` |
 | 40 | `wait` | `all` | `proc` | `rorthox_wait` | `int (int pid, _Out_ int *status, unsigned int flags)` |
+| 41 | `process_list` | `all` | `proc` | `rorthox_process_list` | `int (_Out_writes_bytes_(size) void *out, unsigned int size)` |
 
 ## Details
 
@@ -231,3 +232,7 @@ loads the ELF program `path` names, resolved like chdir's path against the curre
 ### 40 wait
 
 waits until the caller's child `pid`, one it started with spawn, has ended, writes its exit status to `*status` (unless `status` is NULL) and returns `pid` ([Waiting for a child](processes.md#waiting-for-a-child)). The status is what the child passed to exit, -EPERM if a pledge ended it or -EFAULT if a CPU exception did. The kernel keeps the status of a spawned child that ended until its parent waits for it, at most one per process slot for each parent (a full set drops the oldest); children of 6 and 7 leave none. Flag bit 0 (`RORTHOX_WAIT_NOHANG`, `include/rorthox/process.h`) returns 0 at once if the child still runs. The caller uses no CPU while it waits. Returns `pid`; -EINVARG for a `pid` below 1 or an unknown flag, -EFAULT for a `status` the process can't write (was -EINVARG; checked before it waits; the status stays for a later wait), -ECHILD when `pid` is not a child of the caller started with spawn that runs or whose status is still kept (a second wait for the same child, the caller itself, any other process)
+
+### 41 process_list
+
+writes one `struct rorthox_process_info` (`include/rorthox/process.h`, 44 bytes) for each process alive into `out`: its pid, its parent's pid (0 for none), its console (1-4), its task state (0 runnable, 1 sleeping, 2 waiting for a key, 3 blocked), flags (bit 0 it gets its console's keys, bit 1 it leads the console) and its file name, all from one instant, in slot order ([Listing processes](processes.md#listing-processes)). Writes min(size / 44, n) whole entries and returns n, the number of processes alive; -EINVARG for a `size` below 44, -EFAULT for a buffer the process can't write (only the bytes the call writes are checked), and then nothing is written

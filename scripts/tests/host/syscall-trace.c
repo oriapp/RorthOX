@@ -12,7 +12,8 @@
  *   out     buffers and objects show after the call and only what the call wrote: the bytes the result
  *           counts (a NUL too for a string result), at most 32 shown; nothing when the call failed
  *           or (readdir) returned 0; irq_counts the whole counters that fit its size, whatever it
- *           returns; an input buffer shows the first min(count, 32) bytes, and a short
+ *           returns, and process_list the entries its result counts, not that many bytes; an input
+ *           buffer shows the first min(count, 32) bytes, and a short
  *           one at the very end of the process's memory isn't "bad"
  *   bad     a pointer the process doesn't own is shown as an address with <bad>, for strings, input
  *           buffers and out buffers; the result still shows
@@ -106,7 +107,7 @@ const char *const syscall_names[SYSCALL_COUNT] = {
     NAME(SYSCALL_FILE_READ, "file_read"), NAME(SYSCALL_FILE_WRITE, "file_write"),
     NAME(SYSCALL_FILE_STAT, "file_stat"), NAME(SYSCALL_GET_TICKS, "get_ticks"), NAME(SYSCALL_RENAME, "rename"),
     NAME(SYSCALL_READDIR, "readdir"), NAME(SYSCALL_KLOG_READ, "klog_read"), NAME(SYSCALL_SUM, "sum"),
-    NAME(SYSCALL_EXIT, "exit"), NAME(SYSCALL_IRQ_COUNTS, "irq_counts"),
+    NAME(SYSCALL_EXIT, "exit"), NAME(SYSCALL_IRQ_COUNTS, "irq_counts"), NAME(SYSCALL_PROCESS_LIST, "process_list"),
     // the others have no name here: slots a build left empty
 };
 #define EMPTY_SLOT SYSCALL_FREE
@@ -399,6 +400,13 @@ static void case_out(void)
     irq_call.arg[1] = 7;
     leave(irq_call, 16);
     expect(contains(line, "arg1=\"cccc\""), "irq_counts with 7 bytes: the one counter that fits", line);
+
+    // process_list: the result is the number of processes, the call wrote that many 44-byte entries
+    // (at most what fits), not that many bytes
+    fill(0xa00, 'p', 5 * 44);
+    leave(call(SYSCALL_PROCESS_LIST, A(0xa00), 5 * 44, 0), 5);
+    expect(contains(line, "arg1=\"pppppppppppppppppppppppppppppppp\"..."),
+           "process_list with 5 processes: their entries, the first 32 bytes and ...", line);
 }
 
 static void case_bad(void)

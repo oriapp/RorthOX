@@ -71,3 +71,4 @@ error 20 ERANGE
 error 21 EEXIST
 error 22 EISDIR
 error 23 ENOTEMPTY
+syscall 41 process_list int (void __user *, unsigned int)

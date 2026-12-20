@@ -72,7 +72,7 @@ builds for i686. `make all` gives:
 |---|---|
 | `bin/boot.bin` | the boot sector (512 bytes) |
 | `bin/kernel.bin` | the kernel (121,672 bytes in the test profile, 101,160 in release) |
-| `bin/os.bin` | the disk image with `shell.elf`, `blank.elf`, `dmesg.elf` and `strace.elf` in the root (the release image has no `strace.elf`) and `ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date` and `uptime` in `bin/` (16,879,616 bytes) |
+| `bin/os.bin` | the disk image with `shell.elf`, `blank.elf`, `dmesg.elf` and `strace.elf` in the root (the release image has no `strace.elf`) and `ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime` and `ps` in `bin/` (16,879,616 bytes) |
 | `bin/rorthox.iso` | the GRUB ISO, only with `make iso` (5,244,928 bytes) |
 
 Only the FAT16 driver (`kernel/fs/fat/fat16.c`) is compiled with `-Os` to keep the kernel inside the bootloader's reserved area. It still has debug symbols, but optimized code can inline or reorder instructions and variables, so stepping through that driver in GDB may not follow source lines exactly.
@@ -171,7 +171,7 @@ programs/stdlib/   user-space runtime and syscall wrappers
 programs/shell/    the shell
 programs/blank/    a small program that prints its arguments
 programs/dmesg/    prints the kernel log (syscall 28)
-programs/ls/, cat/, echo/, clear/, rm/, mv/, mkdir/, rmdir/, date/, uptime/   small commands in 0:/bin/ (ls colours directories, programs and read-only files)
+programs/ls/, cat/, echo/, clear/, rm/, mv/, mkdir/, rmdir/, date/, uptime/, ps/   small commands in 0:/bin/ (ls colours directories, programs and read-only files)
 programs/*/        test-only programs, used by scripts/tests/ on a copy of the disk image
 scripts/           smoke test, test runner, QEMU helpers (qemu-lib.sh), ISO tool check (check-iso-tools.sh)
 scripts/gdb/       gdb commands for the kernel (rorthox.gdb); scripts/debug-qemu.sh starts QEMU for gdb

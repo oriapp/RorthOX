@@ -233,6 +233,32 @@ SYSCALL_DEFINE0(getpid)
     return task_current()->process->pid;
 }
 
+// Whole entries only, from one pass over the slots into a kernel array: the bytes checked are the
+// bytes written, so a size larger than the buffer is fine and a buffer the process can't write
+// gets nothing.
+SYSCALL_DEFINE2(process_list, struct user_ptr, out, unsigned int, size)
+{
+    struct task *task = task_current();
+    if (size < sizeof(struct rorthox_process_info))
+    {
+        return -EINVARG;
+    }
+    struct rorthox_process_info list[RORTHOX_MAX_PROCESSES];
+    int count = process_list_info(list);
+    uint32_t entries = size / sizeof(struct rorthox_process_info);
+    if (entries > (uint32_t)count)
+    {
+        entries = (uint32_t)count;
+    }
+    // The caller itself is alive, so there is always one entry to write.
+    int res = task_copy_to_user(task, out, list, entries * sizeof(struct rorthox_process_info));
+    if (res < 0)
+    {
+        return res;
+    }
+    return count;
+}
+
 // Everything the program passes is copied once and checked before anything is loaded, and every
 // path frees what this call allocated. The caller is not switched away: the child runs at the next
 // tick or when the caller blocks.

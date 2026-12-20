@@ -47,6 +47,12 @@
  *   keys     the keyboard goes back to the process it was taken from, not to the parent: the caller
  *            gives it to P, P's background child B starts C, which takes it from P; when C ends P has
  *            it, when P ends the caller; a process whose giver has ended hands it to the lowest slot
+ * Listing processes (syscall 41):
+ *   list     the live processes in slot order with no gap for an ended one: pid, parent, console
+ *            1-4, task state, the keyboard and leader flags and the file name cut to 31 characters,
+ *            the rest of each entry zero; whole entries only, at most what the size allows, and the
+ *            number alive as the result; a size below one entry is -EINVARG, a buffer the caller
+ *            can't write for the entries it gets -EFAULT, and then nothing is written
  * Prints "process-exit host check: <failed> of <cases> cases failed".
  */
 #include <limits.h>
@@ -848,6 +854,127 @@ static int consoles_case(int variant, int unused)
     return 0;
 }
 
+// process_list (syscall 41) as the caller: n entries expected, in slot order.
+static int list_as_caller(uint32_t at, uint32_t size)
+{
+    current_task = caller->task;
+    return (int)HOST_SYSCALL(process_list, at, size);
+}
+
+static void list_entry(struct rorthox_process_info *info, const struct process *process, int console, int state, int flags,
+                       const char *name)
+{
+    memset(info, 0, sizeof(*info));
+    info->pid = process->pid;
+    info->parent_pid = process->parent_pid;
+    info->console = console;
+    info->state = state;
+    info->flags = flags;
+    copy_text(info->name, name);
+}
+
+// Every byte of the count entries at box is as expected, and the bytes after them up to end are
+// still 0x5a.
+static int list_bytes(const char *what, const unsigned char *box, const struct rorthox_process_info *expected, int count,
+                      size_t end)
+{
+    for (int i = 0; i < count; i++)
+    {
+        if (memcmp(box + i * sizeof(*expected), &expected[i], sizeof(*expected)))
+        {
+            const struct rorthox_process_info *got = (const void *)(box + i * sizeof(*expected));
+            printf("%s: entry %d is pid %d parent %d console %d state %d flags %d \"%.32s\", expected pid %d parent %d "
+                   "console %d state %d flags %d \"%s\" (and zero bytes after the name)\n",
+                   what, i, got->pid, got->parent_pid, got->console, got->state, got->flags, got->name, expected[i].pid,
+                   expected[i].parent_pid, expected[i].console, expected[i].state, expected[i].flags, expected[i].name);
+            return 1;
+        }
+    }
+    for (size_t i = count * sizeof(*expected); i < end; i++)
+    {
+        if (box[i] != 0x5a)
+        {
+            printf("%s: byte %zu after the entries was written\n", what, i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// process_list: the live processes in slot order (a freed slot leaves no gap), each with its pid,
+// parent, console (1-4), task state, keyboard and leader flags and its file name cut to 31
+// characters; whole entries only, never more than size allows; refusals write nothing.
+static int list_case(int unused, int unused2)
+{
+    start(1);
+    enum
+    {
+        ROOM = 4
+    };
+    const size_t entry = sizeof(struct rorthox_process_info);
+    unsigned char *box = process_malloc(caller, ROOM * entry);
+    if (!box)
+    {
+        return 2;
+    }
+    uint32_t at = (uint32_t)(unsigned long)box;
+    struct process *gone = spawn_child(caller);
+    // A second console's shell, with that console's keys
+    struct process *leader = spawn_child(caller);
+    leader->console = 1;
+    leader->console_leader = true;
+    process_switch(leader);
+    struct process *sleeper = spawn_child(caller);
+    sleeper->task->state = TASK_SLEEPING;
+    struct process *grandchild = spawn_child(sleeper);
+    copy_text(grandchild->filename, "0:/bin/ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.ELF");
+    end_with(gone, 0);
+
+    struct rorthox_process_info expected[ROOM];
+    list_entry(&expected[0], caller, 1, TASK_RUNNABLE, RORTHOX_PROCESS_KEYBOARD | RORTHOX_PROCESS_LEADER, "shell.elf");
+    list_entry(&expected[1], leader, 2, TASK_RUNNABLE, RORTHOX_PROCESS_KEYBOARD | RORTHOX_PROCESS_LEADER, "child");
+    list_entry(&expected[2], sleeper, 1, TASK_SLEEPING, 0, "child");
+    list_entry(&expected[3], grandchild, 1, TASK_RUNNABLE, 0, "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234");
+    if (expected[1].parent_pid != caller->pid || expected[3].parent_pid != sleeper->pid)
+    {
+        printf("list: the children don't name their parents\n");
+        return 1;
+    }
+
+    const struct
+    {
+        const char *what;
+        uint32_t at, size;
+        int result, entries;
+    } calls[] = {
+        {"list: room for all", at, ROOM * entry, ROOM, ROOM},
+        {"list: room for two and a part", at, 3 * entry - 1, ROOM, 2},
+        {"list: room for one", at, entry, ROOM, 1},
+        {"list: a size of UINT32_MAX", at, UINT32_MAX, ROOM, ROOM},
+        {"list: a size below one entry", at, entry - 1, -EINVARG, 0},
+        {"list: a size of 0", at, 0, -EINVARG, 0},
+        // Only what the call writes is checked: 4 entries from here run past the allocation
+        {"list: a buffer too short for the entries", at + entry, UINT32_MAX, -EFAULT, 0},
+        {"list: a buffer the caller doesn't own", 0x100000, ROOM * entry, -EFAULT, -1},
+        {"list: a NULL buffer", 0, ROOM * entry, -EFAULT, -1},
+    };
+    for (unsigned i = 0; i < sizeof(calls) / sizeof(calls[0]); i++)
+    {
+        memset(box, 0x5a, ROOM * entry);
+        int res = list_as_caller(calls[i].at, calls[i].size);
+        if (res != calls[i].result)
+        {
+            printf("%s: process_list returned %d, expected %d\n", calls[i].what, res, calls[i].result);
+            return 1;
+        }
+        if (list_bytes(calls[i].what, box, expected, calls[i].entries < 0 ? 0 : calls[i].entries, ROOM * entry))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Run fn(a, b) in a child process; want is the exit status of a pass.
 static void run(int (*fn)(int, int), int a, int b, int want, const char *name)
 {
@@ -933,6 +1060,7 @@ int main(int argc, char **argv)
     run(keys_case, 1, 0, 0, "keys");
     run(consoles_case, 0, 0, 0, "consoles");
     run(consoles_case, 1, 0, 0, "consoles");
+    run(list_case, 0, 0, 0, "list");
     printf("process-exit host check: %d of %d cases failed\n", failed, cases);
     return failed != 0;
 }

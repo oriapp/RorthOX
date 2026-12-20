@@ -90,6 +90,51 @@ struct process *process_find_pid(int pid)
     return NULL;
 }
 
+int process_list_info(struct rorthox_process_info list[RORTHOX_MAX_PROCESSES])
+{
+    // One pass with IF=0: no process starts or ends and no task changes state meanwhile.
+    KASSERT(irqs_disabled());
+    memset(list, 0, RORTHOX_MAX_PROCESSES * sizeof(*list));
+    int count = 0;
+    for (int i = 0; i < RORTHOX_MAX_PROCESSES; i++)
+    {
+        const struct process *process = processes[i];
+        if (!process)
+        {
+            continue;
+        }
+        struct rorthox_process_info *info = &list[count++];
+        info->pid = process->pid;
+        info->parent_pid = process->parent_pid;
+        info->console = process->console + 1;
+        // A published process keeps its task until process_terminate unlinks it, which never blocks
+        // in between; 0 (runnable) only if that ever changes.
+        info->state = process->task ? (uint8_t)process->task->state : TASK_RUNNABLE;
+        if (keyboard_owners[process->console] == process)
+        {
+            info->flags |= RORTHOX_PROCESS_KEYBOARD;
+        }
+        if (process->console_leader)
+        {
+            info->flags |= RORTHOX_PROCESS_LEADER;
+        }
+        // The file name after the last '/', cut to fit; the rest of name stays zero
+        const char *name = process->filename;
+        for (int j = 0; j < RORTHOX_MAX_PATH && process->filename[j]; j++)
+        {
+            if (process->filename[j] == '/')
+            {
+                name = &process->filename[j + 1];
+            }
+        }
+        for (int j = 0; j < RORTHOX_PROCESS_NAME_SIZE - 1 && name[j]; j++)
+        {
+            info->name[j] = name[j];
+        }
+    }
+    return count;
+}
+
 int process_alloc_pid(void)
 {
     // At most RORTHOX_MAX_PROCESSES pids are live, so this ends within that many + 1 tries.

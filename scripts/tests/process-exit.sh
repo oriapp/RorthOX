@@ -24,6 +24,9 @@
 # - consoles: a program is on its starter's console and takes only that console's keys; when it
 #   ends they go back on that console, to the console's leader once the giver has ended, and to
 #   nobody once the leader has ended too; another console's owner never changes.
+# - process_list (syscall 41) lists the live processes in slot order with their pid, parent,
+#   console, state, keyboard and leader flags and file name, writes whole entries only and writes
+#   nothing when it refuses a size or a buffer.
 #
 # Env: HOST_CC=cc
 

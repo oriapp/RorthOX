@@ -9,6 +9,7 @@
 #include "fs/policy.h"
 #include "fs/pparser.h"
 #include "../../include/rorthox/file.h"
+#include "../../include/rorthox/process.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -198,6 +199,9 @@ int process_output_console(void);
 struct process *process_get(int process_id);
 // The live process with this pid, NULL if there is none (also for pid <= 0).
 struct process *process_find_pid(int pid);
+// Fills list with the live processes in slot order (process_list, syscall 41), the entries after
+// them zero, and returns how many there are. IF=0.
+int process_list_info(struct rorthox_process_info list[RORTHOX_MAX_PROCESSES]);
 // The next pid: counts up from 1, never 0, wraps after INT32_MAX and skips the pids of live
 // processes. Called with IF=0 when a process is published.
 int process_alloc_pid(void);
