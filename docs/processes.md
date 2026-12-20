@@ -341,6 +341,12 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   Ctrl+Q quits, with exit status 0; with unsaved changes it takes a second Ctrl+Q right after the first. The text
   is limited to 32 KiB; keys that would go past that are refused. Bytes outside printable ASCII (a tab in the file
   too) show as `?`. Like the line editor, it assumes no other program writes to its console while it runs.
+- **Game:** `worm` (`0:/bin/worm.elf`) is a worm on a 78 x 22 field in a border, with the score on the row
+  below. It moves one cell every 100 ms; the arrows or W, A, S, D steer it (a turn straight back is ignored), and
+  each `*` it eats makes it one cell longer and moves the food to a free cell picked at random. Running into the
+  border or its own body ends the game, and so does `q`; with no keys the worm goes straight into the right wall.
+  It exits with status 0 and prints the score. Like the editor, it assumes no other program writes to its
+  console while it runs.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`,
   `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`;
   `rorthox_terminal_readline_history` takes a `struct rorthox_readline` with a history and a Tab completer).
