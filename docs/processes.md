@@ -330,6 +330,17 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   without a `dir`), `pwd` prints it, `set` lists the shell's environment and `set NAME=value` sets NAME (an
   empty value removes it), and `kill pid...` ends the processes it names ([Ending a
   process](#ending-a-process)). Programs the shell starts begin in its directory with its environment.
+- **Editor:** `edit file` (`0:/bin/edit.elf`) edits a text file on the whole screen: 24 rows of text and a status
+  row with the name, the cursor's `line:column` and `modified` while there are unsaved changes. A missing file
+  starts empty; a file it can't read (a directory, more than 32 KiB of text) ends it with that error before the
+  screen changes. The arrows, Home/End, Page Up/Page Down, Backspace, Delete and Enter work as usual, Tab puts in
+  four spaces, and lines longer than the screen scroll it sideways. Ctrl+S saves: the file is written again as
+  the lines joined with LF and a LF after the last line unless it is empty; CR bytes are dropped when the file is
+  read. A save that fails shows the error on the status row and keeps the text in the editor; a read-only file is
+  left as it was, but a disk that fills up during the save leaves the file cut short.
+  Ctrl+Q quits, with exit status 0; with unsaved changes it takes a second Ctrl+Q right after the first. The text
+  is limited to 32 KiB; keys that would go past that are refused. Bytes outside printable ASCII (a tab in the file
+  too) show as `?`. Like the line editor, it assumes no other program writes to its console while it runs.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`,
   `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`;
   `rorthox_terminal_readline_history` takes a `struct rorthox_readline` with a history and a Tab completer).

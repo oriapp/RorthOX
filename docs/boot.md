@@ -61,7 +61,7 @@ length is 16,879,616 bytes (32,968 sectors); the geometry comes from `config.mk`
 The build copies `shell.elf`, `blank.elf` and `dmesg.elf` into the root directory with mtools, so no root access is needed,
 and marks them read-only: opening them for writing or appending returns `-ERDONLY`. To replace one in an image,
 clear the flag first (`mattrib -i bin/os.bin -r ::shell.elf`). Programs marked `image := bin` (`ls`, `cat`, `echo`,
-`clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`) go into `0:/bin/` the same way, also read-only.
+`clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit`) go into `0:/bin/` the same way, also read-only.
 
 The root has 511 file slots after its volume-label entry; unlike subdirectories it cannot grow. Each file
 uses whole 2 KiB clusters (numbers 2–8,091). The BPB and image length agree; the kernel still checks the
