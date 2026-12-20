@@ -12,7 +12,7 @@
 #define COMPLETE_NAME_SIZE ((int)sizeof(((struct rorthox_dirent *)0)->name) + 1)
 
 // The shell's builtins (shell.c).
-static const char *const complete_builtins[] = {"cd", "pwd", "set"};
+static const char *const complete_builtins[] = {"cd", "pwd", "set", "kill"};
 
 // The candidates of one Tab: the typed part they match, how many there are, the first
 // SHELL_COMPLETE_LIST_MAX of them and the length of the prefix all of them share.

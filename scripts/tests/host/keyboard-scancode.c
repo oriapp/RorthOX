@@ -56,6 +56,8 @@ static int model_caps, model_caps_down, model_left, model_right, model_extended;
 static int model_numlock = 1, model_numlock_down, model_pause;
 /* Left and right Alt; with either down, F1-F4 (3B-3E) show console 0-3 */
 static int model_lalt, model_ralt;
+/* Left and right Ctrl; with either down only letters give a key, their control code 1-26 */
+static int model_lctrl, model_rctrl;
 /* console_show calls for the last byte, and the console of the last one */
 static int shows, shown;
 static struct keyboard *device;
@@ -124,6 +126,17 @@ void console_show(int console)
     shows++;
     shown = console;
 }
+// Ctrl+C ends the keyboard owner unless it leads its console: here nobody has the keys, so it does
+// nothing (the QEMU test kill.sh covers the owners).
+struct process *process_current(void)
+{
+    return NULL;
+}
+int process_kill(struct process *process, int killer_pid)
+{
+    expect(0, "process_kill with no keyboard owner", 0x2e, 1, 0);
+    return 0;
+}
 
 static void send(int code)
 {
@@ -140,7 +153,11 @@ static void send(int code)
             model_ralt = 1; /* right Alt */
         else if (code == 0xb8)
             model_ralt = 0;
-        else if (!(code & 0x80))
+        else if (code == 0x1d)
+            model_rctrl = 1; /* right Ctrl */
+        else if (code == 0x9d)
+            model_rctrl = 0;
+        else if (!(code & 0x80) && !model_lctrl && !model_rctrl)
             want = extended_keys[code];
     }
     else if (code == 0xe0)
@@ -171,12 +188,19 @@ static void send(int code)
             model_lalt = 1;
         if (code == 0xb8)
             model_lalt = 0;
+        if (code == 0x1d)
+            model_lctrl = 1;
+        if (code == 0x9d)
+            model_lctrl = 0;
         int shift = model_left || model_right;
         want = shift ? shifted[code] : regular[code];
         if (regular[code] >= 'a' && regular[code] <= 'z')
             want = regular[code] - ((shift != model_caps) ? 32 : 0);
         if (!model_numlock && is_keypad_key(code))
             want = keypad_nav[code];
+        /* Ctrl+letter is its control code, Ctrl+C (with nobody to end) and any other key nothing */
+        if (model_lctrl || model_rctrl)
+            want = regular[code] >= 'a' && regular[code] <= 'z' && code != 0x2e ? regular[code] - 'a' + 1 : 0;
         /* F1-F4 give no key; with Alt they show a console */
         if ((model_lalt || model_ralt) && code >= 0x3b && code <= 0x3e)
             want_show = code - 0x3b;
@@ -194,11 +218,14 @@ static void send(int code)
     expect(caps == model_caps, "caps state", code, caps, model_caps);
 }
 
-/* Release both shifts and Num Lock, set Caps, then put Num Lock in the wanted state with a full press. */
+/* Release both shifts, both Ctrls and Num Lock, set Caps, then put Num Lock in the wanted state with a full press. */
 static void reset(int caps, int num)
 {
     send(0xaa);
     send(0xb6);
+    send(0x9d);
+    send(0xe0);
+    send(0x9d);
     send(0xc5);
     send(0xba);
     keyboard_set_capslock(device, caps);

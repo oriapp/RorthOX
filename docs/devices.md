@@ -44,6 +44,13 @@ but waits for one instead of returning 0. Only make codes give keys; releases gi
   (see [consoles](processes.md#consoles)). Keys go only to the console on the screen. Showing the console that is
   already there does nothing, so a held F-key switches once. The other F-keys, and Alt with other keys, give what
   they gave before (nothing, or the plain key).
+- **Ctrl:** with either Ctrl down a letter gives its control code, Ctrl+A 1 to Ctrl+Z 26, whatever Shift and Caps
+  Lock say (so Ctrl+H, Ctrl+I and Ctrl+M give 8, 9 and 13, the codes of Backspace, Tab and Enter). Every other key,
+  the E0 keys too, gives nothing with Ctrl down; the lock keys still toggle and Alt+F1 to Alt+F4 still switch.
+  Ctrl+C gives no key: it ends the keyboard owner of the console on the screen, as `kill` does ([Ending a
+  process](processes.md#ending-a-process)). A console's shell is never ended; it gets the code 3 instead, and its
+  line reader drops the half-typed line. With no owner nothing happens. A held C ends at most one program: only
+  its first make counts until it is released.
 
 ### LEDs
 
@@ -155,6 +162,8 @@ FLUSH CACHE and IDENTIFY DEVICE, one command at a time. How the filesystem uses 
 - The per-process key queue holds 1024 unread keys; more are dropped.
 - The driver drops the two bytes after each E1 (Pause), so a cut-off Pause sequence swallows up to two real key bytes.
 - Caps, Num and Scroll Lock each toggle on the first make and re-arm on their break, so a lost break makes the next press of that key count for nothing.
+- A lost Ctrl break leaves Ctrl down: letters then give their control codes and every other key nothing, Enter
+  and Backspace included, until Ctrl is pressed and released again.
 - The CMOS clock was only read in QEMU, in BCD and 24-hour mode; binary and 12-hour clocks are covered by host checks.
 - The century register isn't read: the clock gives years 2000-2099.
 - The clock is read with interrupts off. A clock whose update flag stays set (broken hardware) costs 100,001 register

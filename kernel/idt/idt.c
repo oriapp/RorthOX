@@ -283,12 +283,23 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     void *res = 0;
     task_current_save_state(frame); // save the registers from this frame into the task
     struct task *entering = task_current();
+    // A killed process (process_kill) starts nothing new: it ends here, on its own slot
+    if (entering->process->kill_pending)
+    {
+        process_kill_exit();
+    }
     res = (void*)isr80h_dispatch(command, frame);
     current_syscall = -1;
     current_syscall_args.nr = -1;
     // A handler that returns ends on the task that entered; the ones that switch tasks leave
     // through task_return and never get here.
     KASSERT(task_current() == entering);
+    // Killed during the call (a wait it was in, or kill of itself): it ends before the result
+    // reaches it, so no syscall ever returns the -EINTR of a kill
+    if (entering->process->kill_pending)
+    {
+        process_kill_exit();
+    }
     // The result goes back to the caller through its frame. Store it before task_page(), while the
     // kernel page directory is still loaded. Only a handler that returns gets here, so frame is the caller's.
     arch_syscall_set_return(frame, (intptr_t)res);

@@ -393,6 +393,27 @@ __attribute__((weak)) void task_kernel_resume(uint32_t esp)
 {
     abort();
 }
+// A killed process's end (task_enter_user, isr80h_handler): no host check kills one.
+__attribute__((weak)) void task_call_on_own_stack(uint32_t stack_top, void (*function)(void))
+{
+    abort();
+}
+__attribute__((weak)) void process_kill_exit(void)
+{
+    abort();
+}
+// kill (syscall 42) for the checks that link kernel/isr80h/process.c without kernel/task/process.c.
+struct process;
+__attribute__((weak)) int process_kill(struct process *process, int killer_pid)
+{
+    return 0;
+}
+// process_kill (kernel/task/process.c) for the checks that link it without task.c.
+struct task;
+__attribute__((weak)) void task_interrupt(struct task *task)
+{
+    abort();
+}
 
 // process.c, streamer.c and fat16.c write kernel log lines; the host checks don't need them. Weak, so a
 // check that links the real kernel/klog/klog.c gets that one.

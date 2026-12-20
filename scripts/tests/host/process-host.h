@@ -44,6 +44,9 @@ extern int host_failed;
 extern int host_unmap_failed;
 // Files open right now.
 extern int host_open_files;
+// Called at the start of every fclose (process_terminate closes a process's files first, before anything else):
+// what a kill meets in a process that is ending.
+extern void (*host_fclose_hook)(void);
 
 // Every mapping paging_map_to() made since the last host_reset (not the unmappings), in order.
 #define HOST_MAX_MAP_LOG 64

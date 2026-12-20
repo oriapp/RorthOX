@@ -149,6 +149,13 @@ struct process
     // boot: the keyboard goes back to it when nobody else on the console has it.
     uint8_t console;
     bool console_leader;
+
+    // exiting: process_terminate has started (it may still wait for the disk); a kill changes
+    // nothing then. kill_pending: a kill (process_kill) asked the process to end with -EINTR; it
+    // ends on its own kernel stack slot before it runs its program again (syscall entry and end,
+    // task_enter_user). Both only go on, with IF=0.
+    bool exiting;
+    bool kill_pending;
 };
 
 // The ring is indexed modulo its size: exits_head and exits_count stay below it.
@@ -206,6 +213,17 @@ int process_list_info(struct rorthox_process_info list[RORTHOX_MAX_PROCESSES]);
 // processes. Called with IF=0 when a process is published.
 int process_alloc_pid(void);
 int process_terminate(struct process *process);
+// process_kill's killer for Ctrl+C (a pid otherwise)
+#define KILL_FROM_KEYBOARD 0
+// Asks process (never a console leader) to end with status -EINTR, for killer_pid (a pid, or
+// KILL_FROM_KEYBOARD). Only sets kill_pending and wakes the waits a kill may end: a key wait or a
+// sleep (the task becomes runnable) and its wait for a child (task_interrupt). Disk and fs_lock
+// waits go on; the syscall ends first. A process that is exiting or has no task: nothing changes.
+// Returns 0. IF=0, never blocks (IRQ1 calls it).
+int process_kill(struct process *process, int killer_pid);
+// Ends the current task's killed process with status -EINTR and runs the next task, like exit
+// (syscall 9). On the task's own kernel stack slot, kernel CR3, IF=0.
+void process_kill_exit(void) __attribute__((noreturn));
 // The exit record of the child pid in parent's ring, as an index into exits, or -1 if there is none.
 int process_find_exit(const struct process *parent, int pid);
 // Removes the record at index (from process_find_exit), keeping the others in order.

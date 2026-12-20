@@ -19,7 +19,7 @@
 #   rx-irqs                     interrupts per PIC line since boot, and the spurious IRQ7/IRQ15 counts
 #   rx-ata                      the disk driver: polling or IRQ 14, the command in flight, last status, failures
 #   rx-locks                    the filesystem lock: owner, depth and waiters; the task waiting for the disk
-#   rx-procs                    the process table: slot, pid, parent pid, console, unread child exits, task state, path, current directory; * = gets the keys
+#   rx-procs                    the process table: slot, pid, parent pid, console, unread child exits, kill pending / exiting, task state, path, current directory; * = gets the keys
 #   rx-consoles                 the consoles: which is on the screen, each one's keyboard owner, leader and cursor
 #
 # QEMU runs these under TCG (make debug), so `break` works from the first instruction. Under KVM,
@@ -426,8 +426,8 @@ class RxLocks(gdb.Command):
 
 
 class RxProcs(gdb.Command):
-    """The process table: slot, pid, parent pid, console, unread child exits (wait), task state, program path and current
-    directory. * marks the process that gets the keys."""
+    """The process table: slot, pid, parent pid, console, unread child exits (wait), kill pending and exiting
+    (kill), task state, program path and current directory. * marks the process that gets the keys."""
 
     STATES = {0: "runnable", 1: "sleeping", 2: "waiting for a key", 3: "blocked"}
 
@@ -451,9 +451,11 @@ class RxProcs(gdb.Command):
             else:
                 number = int(task["state"])
                 state = self.STATES.get(number, "state %d?" % number)
-            print("%s slot %-2d pid %-3d parent %-3d console %d exits %-2d %-18s %-24s cwd %s" %
+            # k: a kill is pending, x: the process is ending (process_terminate)
+            ending = ("k" if int(p["kill_pending"]) else "-") + ("x" if int(p["exiting"]) else "-")
+            print("%s slot %-2d pid %-3d parent %-3d console %d exits %-2d %s %-18s %-24s cwd %s" %
                   ("*" if int(process) == owner else " ", slot, int(p["pid"]), int(p["parent_pid"]), int(p["console"]) + 1,
-                   int(p["exits_count"]), state,
+                   int(p["exits_count"]), ending, state,
                    rx_text(p["filename"]), rx_text(p["cwd"])))
             count += 1
         if count == 0:

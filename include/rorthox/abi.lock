@@ -72,3 +72,6 @@ error 21 EEXIST
 error 22 EISDIR
 error 23 ENOTEMPTY
 syscall 41 process_list int (void __user *, unsigned int)
+syscall 42 kill int (int)
+error 24 ESRCH
+error 25 EINTR

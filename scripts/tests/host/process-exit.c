@@ -53,6 +53,18 @@
  *            the rest of each entry zero; whole entries only, at most what the size allows, and the
  *            number alive as the result; a size below one entry is -EINVARG, a buffer the caller
  *            can't write for the entries it gets -EFAULT, and then nothing is written
+ * Killing a process (process_kill, syscall 42), with a child of the caller as the target:
+ *   state    the task is runnable, sleeping, waiting for a key, blocked on the child's own child_wait, blocked on
+ *            another queue (a disk or filesystem lock wait), the target is exiting, or it has no task: the kill marks
+ *            the process (kill_pending) and makes a sleeper and a key waiter runnable and takes a child waiter off
+ *            its queue with the result WAIT_INTERRUPTED; it leaves the other queue's waiter blocked on its queue, and an
+ *            exiting or task-less target entirely alone; saved registers never change, a second kill changes nothing
+ *            and logs nothing (one log line per kill, none for an exiting or task-less target)
+ *   exiting  a kill that comes while process_terminate closes the files (the step that may block) changes nothing
+ *   syscall  kill: -ESRCH for pid 0, -1, INT_MIN and a pid nobody has, -EPERM for a console's shell, 0 and a runnable
+ *            task for a sleeper, 0 and nothing for an exiting process, 0 and kill_pending on the caller itself
+ *   wait     a wait killed while it blocks, while it was awake for another child's end (before it blocks again) or
+ *            before it waits gives -EINTR with the caller runnable, off the queue and pending
  * Prints "process-exit host check: <failed> of <cases> cases failed".
  */
 #include <limits.h>
@@ -506,9 +518,29 @@ static int wait_for(int pid, uint32_t status, unsigned int flags)
 // that fails the case.
 static struct process *block_ends[2];
 static int block_statuses[2], blocks, block_count;
+// A process to kill while it waits (process_kill, as the keyboard or another process does), in place of ending a child;
+// block_ends_too ends the first child as well, so the wait is woken for it and killed on its way to the next block
+static struct process *block_kill;
+static int block_ends_too;
 
 void task_block_switch(uint32_t *save)
 {
+    if (block_kill)
+    {
+        if (blocks > 4)
+        {
+            printf("wait blocked again and again after a kill\n");
+            fflush(0);
+            _exit(1);
+        }
+        blocks++;
+        if (block_ends_too)
+        {
+            end_with(block_ends[0], block_statuses[0]);
+        }
+        process_kill(block_kill, 1);
+        return;
+    }
     if (blocks >= block_count)
     {
         printf("wait blocked with no child left to end\n");
@@ -975,6 +1007,238 @@ static int list_case(int unused, int unused2)
     return 0;
 }
 
+// ---- kill (process_kill, syscall 42): what it changes for each state of the target's task ----
+
+// Kernel log calls (klog stands in for the kernel's; kalloc.c's is weak), to count what a kill logs
+static int klog_calls;
+void klog(int level, const char *subsys, const char *fmt, ...)
+{
+    (void)level, (void)subsys, (void)fmt;
+    klog_calls++;
+}
+
+// A queue another kind of wait is on: the disk wait or the filesystem lock, not the target's own child_wait
+static struct wait_queue other_queue;
+
+// Makes the child's task wait on queue, the way wait_queue_block leaves it
+static void park(struct process *child, struct wait_queue *queue)
+{
+    struct task *task = child->task;
+    queue->head = queue->tail = task;
+    task->wait_next = 0;
+    task->waiting_on = queue;
+    task->wait_timed = 0;
+    task->wait_result = WAIT_WOKEN;
+    task->state = TASK_BLOCKED;
+}
+
+// The kill of a target whose task is in <variant>: 0 runnable, 1 sleeping, 2 waiting for a key, 3 blocked on its
+// child_wait, 4 blocked on another queue; then, by ending the target first, 5 a process that is exiting (blocked on
+// child_wait, so a wrong wake would show) and 6 one with no task.
+static int kill_state_case(int variant, int unused)
+{
+    start(1);
+    struct process *child = spawn_child(caller);
+    struct task *task = child->task;
+    int state = TASK_RUNNABLE;
+    int woken = 0, interrupted = 0, pending = 1;
+    switch (variant)
+    {
+    case 1:
+        task->state = state = TASK_SLEEPING;
+        task->wake_tick = 4000;
+        woken = 1;
+        break;
+    case 2:
+        task->state = state = TASK_WAIT_KEY;
+        woken = 1;
+        break;
+    case 3:
+        park(child, &child->child_wait);
+        state = TASK_BLOCKED;
+        woken = interrupted = 1;
+        break;
+    case 4:
+        park(child, &other_queue);
+        state = TASK_BLOCKED;
+        break;
+    case 5:
+        park(child, &child->child_wait);
+        state = TASK_BLOCKED;
+        child->exiting = true;
+        pending = 0;
+        break;
+    case 6:
+        child->task = 0;
+        pending = 0;
+        break;
+    }
+    struct registers registers = task->registers;
+    uint32_t tick = task->wake_tick;
+    // The second kill finds the same, whatever the first did: nothing more changes
+    for (int round = 0; round < 2; round++)
+    {
+        int logged = klog_calls;
+        int res = process_kill(child, 7 + round);
+        if (res != 0)
+        {
+            printf("kill %d: process_kill returned %d\n", variant, res);
+            return 1;
+        }
+        if (klog_calls - logged != (round == 0 ? pending : 0))
+        {
+            printf("kill %d round %d: %d log lines\n", variant, round, klog_calls - logged);
+            return 1;
+        }
+        int want_state = woken ? TASK_RUNNABLE : state;
+        if (child->kill_pending != pending || (variant == 5 ? !child->exiting : child->exiting) ||
+            (variant != 6 && task->state != want_state) || caller->kill_pending || caller->exiting)
+        {
+            printf("kill %d round %d: kill_pending %d exiting %d state %d, expected pending %d, state %d\n", variant,
+                   round, child->kill_pending, child->exiting, task->state, pending, want_state);
+            return 1;
+        }
+    }
+    if (variant != 6 && (memcmp(&registers, &task->registers, sizeof(registers)) || task->wake_tick != tick))
+    {
+        printf("kill %d: the task's saved registers or tick changed\n", variant);
+        return 1;
+    }
+    // The wait: left (still blocked, still on its queue, result as it was) unless it is the child wait
+    struct wait_queue *queue = variant == 3 || variant == 5 ? &child->child_wait : &other_queue;
+    int on_queue = variant == 3 ? 0 : (variant == 4 || variant == 5);
+    int result = interrupted ? WAIT_INTERRUPTED : WAIT_WOKEN;
+    if (variant >= 3 && variant != 6 &&
+        ((queue->head == task) != on_queue || (task->waiting_on == queue) != on_queue || task->wait_result != result))
+    {
+        printf("kill %d: queue head %p, waiting on %p, result %d\n", variant, (void *)queue->head,
+               (void *)task->waiting_on, task->wait_result);
+        return 1;
+    }
+    if (variant == 6)
+    {
+        child->task = task;
+    }
+    return 0;
+}
+
+// A kill that meets a process in process_terminate: it is exiting by the time its files are closed (the step that may
+// block), so the kill changes nothing, and the process still ends.
+static struct process *dying;
+static int hook_calls, hook_bad;
+
+static void kill_the_dying(void)
+{
+    struct task *task = dying->task;
+    int state = task->state;
+    hook_calls++;
+    process_kill(dying, 7);
+    hook_bad |= !dying->exiting || dying->kill_pending || task->state != state;
+}
+
+static int kill_exiting_case(int unused, int unused2)
+{
+    struct process *child = setup(1);
+    child->task->state = TASK_SLEEPING;
+    dying = child;
+    host_fclose_hook = kill_the_dying;
+    host_prints = 0;
+    int res = process_terminate(child);
+    host_fclose_hook = 0;
+    if (res != 0 || hook_calls < 2 || hook_bad)
+    {
+        printf("kill exiting: terminate %d, %d file closes met a kill, a kill changed something: %d\n", res, hook_calls,
+               hook_bad);
+        return 1;
+    }
+    return ended("kill exiting", NULL);
+}
+
+// The syscall: -ESRCH for pids that name nobody, -EPERM for a console's shell, 0 and a pending kill otherwise
+static int kill_syscall_case(int unused, int unused2)
+{
+    start(1);
+    struct process *child = spawn_child(caller);
+    struct process *leader = spawn_child(caller);
+    leader->console_leader = true;
+    child->task->state = TASK_SLEEPING;
+    int pid = child->pid;
+    int res;
+    if ((res = HOST_SYSCALL(kill, 0)) != -ESRCH || (res = HOST_SYSCALL(kill, -1)) != -ESRCH ||
+        (res = HOST_SYSCALL(kill, pid + 100)) != -ESRCH || (res = HOST_SYSCALL(kill, INT_MIN)) != -ESRCH)
+    {
+        printf("kill syscall: a pid nobody has gave %d, expected %d\n", res, -ESRCH);
+        return 1;
+    }
+    if ((res = HOST_SYSCALL(kill, leader->pid)) != -EPERM || leader->kill_pending || child->kill_pending)
+    {
+        printf("kill syscall: a console's shell gave %d (-EPERM), pending %d %d\n", res, leader->kill_pending,
+               child->kill_pending);
+        return 1;
+    }
+    if ((res = HOST_SYSCALL(kill, pid)) != 0 || !child->kill_pending || child->task->state != TASK_RUNNABLE)
+    {
+        printf("kill syscall: a process gave %d, pending %d, state %d\n", res, child->kill_pending, child->task->state);
+        return 1;
+    }
+    // One that is exiting: 0 and nothing changes; the caller itself: 0 and it is the one pending (isr80h_handler ends it)
+    struct process *ending = spawn_child(caller);
+    ending->exiting = true;
+    if ((res = HOST_SYSCALL(kill, ending->pid)) != 0 || ending->kill_pending)
+    {
+        printf("kill syscall: an exiting process gave %d, pending %d\n", res, ending->kill_pending);
+        return 1;
+    }
+    caller->console_leader = false;
+    if ((res = HOST_SYSCALL(kill, caller->pid)) != 0 || !caller->kill_pending)
+    {
+        printf("kill syscall: the caller itself gave %d, pending %d\n", res, caller->kill_pending);
+        return 1;
+    }
+    return 0;
+}
+
+// wait and a kill. variant 0: killed while it blocks (the wait gives -EINTR, which isr80h_handler keeps from ring 3);
+// 1: killed while it was awake for another child's end, before it blocks again; 2: killed before it waits at all.
+// None of them leaves the caller blocked or on the queue.
+static int kill_wait_case(int variant, int unused)
+{
+    start(1);
+    caller->console_leader = false; // a console's shell can't be killed (the keys end its program instead)
+    struct process *child = spawn_child(caller);
+    struct process *other = spawn_child(caller);
+    int pid = child->pid;
+    block_ends[0] = other;
+    block_statuses[0] = 4;
+    block_count = 1;
+    if (variant == 2)
+    {
+        process_kill(caller, 7);
+    }
+    else
+    {
+        block_kill = caller;
+        block_ends_too = variant == 1;
+    }
+    int *box = process_malloc(caller, sizeof(int));
+    uint32_t at = (uint32_t)(unsigned long)box;
+    int res = wait_for(pid, at, 0);
+    if (res != -EINTR || !caller->kill_pending || caller->task->state != TASK_RUNNABLE || caller->child_wait.head ||
+        caller->task->waiting_on)
+    {
+        printf("kill wait %d: wait returned %d (-EINTR), pending %d, state %d, queue %p\n", variant, res,
+               caller->kill_pending, caller->task->state, (void *)caller->child_wait.head);
+        return 1;
+    }
+    if (blocks != (variant == 2 ? 0 : 1))
+    {
+        printf("kill wait %d: blocked %d times\n", variant, blocks);
+        return 1;
+    }
+    // The child it waited for is untouched
+    return child->kill_pending || child->task->state != TASK_RUNNABLE;
+}
+
 // Run fn(a, b) in a child process; want is the exit status of a pass.
 static void run(int (*fn)(int, int), int a, int b, int want, const char *name)
 {
@@ -987,6 +1251,7 @@ static void run(int (*fn)(int, int), int a, int b, int want, const char *name)
     }
     if (pid == 0)
     {
+        alarm(10); // a case that loops for ever (a wait that never blocks) fails
         int rc = fn(a, b);
         fflush(0);
         _exit(rc);
@@ -1061,6 +1326,13 @@ int main(int argc, char **argv)
     run(consoles_case, 0, 0, 0, "consoles");
     run(consoles_case, 1, 0, 0, "consoles");
     run(list_case, 0, 0, 0, "list");
+    for (int variant = 0; variant <= 6; variant++)
+        run(kill_state_case, variant, 0, 0, "kill state");
+    run(kill_exiting_case, 0, 0, 0, "kill exiting");
+    run(kill_syscall_case, 0, 0, 0, "kill syscall");
+    for (int variant = 0; variant <= 2; variant++)
+        run(kill_wait_case, variant, 0, 0, "kill wait");
+    printf("process-exit: kill cases run\n");
     printf("process-exit host check: %d of %d cases failed\n", failed, cases);
     return failed != 0;
 }

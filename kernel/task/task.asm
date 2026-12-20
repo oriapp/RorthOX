@@ -9,6 +9,7 @@ global task_return
 global user_registers
 global task_block_switch
 global task_kernel_resume
+global task_call_on_own_stack
 
 extern task_schedule
 
@@ -109,5 +110,17 @@ task_kernel_resume:
     pop ebx
     pop ebp
     ret
+
+; void task_call_on_own_stack(uint32_t stack_top, void (*function)(void))
+; Loads ESP with stack_top (the top of a task's own kernel stack slot, its TSS esp0) and calls
+; function there, which does not return. Both arguments are read before the stack moves; whatever
+; ran on the old stack is dropped, as after task_return. EBP 0 ends a backtrace at this frame.
+; Called by task_enter_user with IF=0, kernel CR3 and kernel segments.
+task_call_on_own_stack:
+    mov eax, [esp+8]            ; function
+    mov esp, [esp+4]            ; stack_top
+    xor ebp, ebp
+    call eax
+    ud2                         ; function does not return
 
 ;   https://wiki.osdev.org/Getting_to_Ring_3

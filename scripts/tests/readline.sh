@@ -59,7 +59,7 @@ else
 fi
 echo "exit=$host_status" > "$OUT/host-status.txt"
 check "host check built and exited with status 0"  "$OUT/host-status.txt" "exit=0" line
-check "host check: every readline case passed"     "$OUT/host-check.log"  "readline host check: 0 of 33 cases failed" line
+check "host check: every readline case passed"     "$OUT/host-check.log"  "readline host check: 0 of 37 cases failed" line
 
 # keys <key>...: press QEMU keys one after the other.
 keys() {

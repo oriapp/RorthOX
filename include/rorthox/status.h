@@ -26,5 +26,7 @@
 #define EEXIST 21    // already exists
 #define EISDIR 22    // is a directory
 #define ENOTEMPTY 23 // directory not empty
+#define ESRCH 24     // no such process
+#define EINTR 25     // interrupted
 
 #endif

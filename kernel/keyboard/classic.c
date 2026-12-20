@@ -29,6 +29,14 @@
 // F1 to F4 (3B-3E): with either Alt down they show console 1 to 4
 #define CLASSIC_KEYBOARD_F1 0x3B
 #define CLASSIC_KEYBOARD_F4 0x3E
+// Left Ctrl; right Ctrl is the same pair after E0 (E0 1D, E0 9D)
+#define CLASSIC_KEYBOARD_CTRL 0x1D
+#define CLASSIC_KEYBOARD_CTRL_R 0x9D
+// The C key: with Ctrl down it ends the program that has the keys (Ctrl+C)
+#define CLASSIC_KEYBOARD_C 0x2E
+#define CLASSIC_KEYBOARD_C_R 0xAE
+// What Ctrl+C gives a console leader (a shell), which it never ends: the control code of C
+#define CLASSIC_KEYBOARD_CTRL_C_CODE 3
 
 // Pause sends E1 1D 45 E1 9D C5 and no break. Each E1 drops the two bytes after it, so the 45
 // inside never toggles Num Lock and a cut-off sequence loses at most two bytes.
@@ -89,10 +97,14 @@ typedef struct {
     unsigned int rshift : 1;
     unsigned int lalt : 1;
     unsigned int ralt : 1;
+    unsigned int lctrl : 1;
+    unsigned int rctrl : 1;
 } kybd_modifier_key_states;
 static kybd_modifier_key_states modifier_keys;
 static int extended;
 static int pause_bytes_left;
+// C is held: its make repeats, and only the first one with Ctrl down is a Ctrl+C
+static int c_down;
 
 // Num Lock is on at boot, whatever the firmware left behind; init sets the LEDs to match.
 static int numlock;
@@ -265,8 +277,11 @@ int classic_keyboard_init(void)
     modifier_keys.rshift = 0;
     modifier_keys.lalt = 0;
     modifier_keys.ralt = 0;
+    modifier_keys.lctrl = 0;
+    modifier_keys.rctrl = 0;
     extended = 0;
     pause_bytes_left = 0;
+    c_down = 0;
     numlock = 1;
     numlock_down = 0;
     capslock_down = 0;
@@ -323,10 +338,61 @@ static int classic_keyboard_is_keypad_digit(uint8_t scancode)
     return scancode >= 0x47 && scancode <= 0x53 && scancode != 0x4A && scancode != 0x4E;
 }
 
-// The byte after E0. Only right Alt (E0 38, E0 B8) reaches the modifier keys, so fake shifts
-// change no state, and only makes of the keys in extended_scancodes give a key. QEMU sends fake
-// Alt releases and presses around Alt+Print Screen (B8 38, E0 B8 E0 38): each side's state still
-// ends where the real keys left it.
+static int classic_keyboard_ctrl_down(void)
+{
+    return modifier_keys.lctrl || modifier_keys.rctrl;
+}
+
+// Ctrl+C (the first make of C with Ctrl down): the keyboard owner of the console on the screen
+// ends (process_kill), unless it leads the console: a shell gets the control code instead. With
+// no owner nothing happens.
+static void classic_keyboard_ctrl_c(void)
+{
+    struct process *owner = process_current();
+    if (!owner)
+    {
+        return;
+    }
+    if (owner->console_leader)
+    {
+        keyboard_push(CLASSIC_KEYBOARD_CTRL_C_CODE);
+        return;
+    }
+    process_kill(owner, KILL_FROM_KEYBOARD);
+}
+
+// A make with Ctrl down. Letters give their control code 1-26 (Ctrl+A to Ctrl+Z), found by
+// scancode, so Shift and Caps Lock don't matter; Ctrl+C may end a program instead (repeat: C was
+// already down). Every other key gives nothing.
+static void classic_keyboard_handle_ctrl(uint8_t scancode, int repeat)
+{
+    if (scancode == CLASSIC_KEYBOARD_C)
+    {
+        if (!repeat)
+        {
+            classic_keyboard_ctrl_c();
+        }
+        return;
+    }
+    uint8_t c = 0;
+    for (int i = 0; regular_scancodes[i].scancode != 0; i++)
+    {
+        if (regular_scancodes[i].scancode == scancode)
+        {
+            c = regular_scancodes[i].chr;
+            break;
+        }
+    }
+    if (c >= 'a' && c <= 'z')
+    {
+        keyboard_push(c - 'a' + 1);
+    }
+}
+
+// The byte after E0. Only right Alt (E0 38, E0 B8) and right Ctrl (E0 1D, E0 9D) reach the
+// modifier keys, so fake shifts change no state, and only makes of the keys in extended_scancodes
+// give a key, none with Ctrl down. QEMU sends fake Alt releases and presses around Alt+Print
+// Screen (B8 38, E0 B8 E0 38): each side's state still ends where the real keys left it.
 static void classic_keyboard_handle_extended(uint8_t scancode)
 {
     if (scancode == CLASSIC_KEYBOARD_ALT)
@@ -339,7 +405,17 @@ static void classic_keyboard_handle_extended(uint8_t scancode)
         modifier_keys.ralt = 0;
         return;
     }
-    if (scancode & CLASSIC_KEYBOARD_KEY_RELEASED)
+    if (scancode == CLASSIC_KEYBOARD_CTRL)
+    {
+        modifier_keys.rctrl = 1;
+        return;
+    }
+    if (scancode == CLASSIC_KEYBOARD_CTRL_R)
+    {
+        modifier_keys.rctrl = 0;
+        return;
+    }
+    if ((scancode & CLASSIC_KEYBOARD_KEY_RELEASED) || classic_keyboard_ctrl_down())
     {
         return;
     }
@@ -388,6 +464,8 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         return;
     }
 
+    // A held C repeats its make: c_repeat says this make is one of those
+    int c_repeat = 0;
     switch (scancode)
     {
     case CLASSIC_KEYBOARD_NUMLOCK:
@@ -442,6 +520,19 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
     case CLASSIC_KEYBOARD_ALT_R:
         modifier_keys.lalt = 0;
         break;
+    case CLASSIC_KEYBOARD_CTRL:
+        modifier_keys.lctrl = 1;
+        break;
+    case CLASSIC_KEYBOARD_CTRL_R:
+        modifier_keys.lctrl = 0;
+        break;
+    case CLASSIC_KEYBOARD_C:
+        c_repeat = c_down;
+        c_down = 1;
+        break;
+    case CLASSIC_KEYBOARD_C_R:
+        c_down = 0;
+        break;
     default:
         break;
     }
@@ -452,6 +543,16 @@ void classic_keyboard_handle_interrupt(struct interrupt_frame *frame)
         scancode <= CLASSIC_KEYBOARD_F4)
     {
         console_show(scancode - CLASSIC_KEYBOARD_F1);
+        return;
+    }
+
+    // With Ctrl down only letters give a key (breaks give none anyway)
+    if (classic_keyboard_ctrl_down())
+    {
+        if (!(scancode & CLASSIC_KEYBOARD_KEY_RELEASED))
+        {
+            classic_keyboard_handle_ctrl(scancode, c_repeat);
+        }
         return;
     }
 

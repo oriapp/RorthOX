@@ -27,6 +27,9 @@
 # - process_list (syscall 41) lists the live processes in slot order with their pid, parent,
 #   console, state, keyboard and leader flags and file name, writes whole entries only and writes
 #   nothing when it refuses a size or a buffer.
+# - kill (syscall 42, process_kill): what it changes for a target whose task is runnable, sleeping, waiting for a key,
+#   blocked on its own child wait, blocked on another queue (a disk or filesystem lock wait), exiting or without a
+#   task; a kill that meets a process closing its files; the syscall's -ESRCH and -EPERM; a wait that a kill ends.
 #
 # Env: HOST_CC=cc
 
@@ -41,4 +44,5 @@ host_check process-exit -rdynamic -Wl,--wrap=PANIC -- \
     kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
     kernel/klog/protocol.c kernel/string/string.c kernel/memory/memory.c -- "$BLANK_ELF"
 check "host check: every case passed" "$HOST_LOG" "process-exit host check: 0 of"
+check "host check: the kill cases ran" "$HOST_LOG" "process-exit: kill cases run" line
 host_end

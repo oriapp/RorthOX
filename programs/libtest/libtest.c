@@ -115,6 +115,23 @@
  *     kernel, end-of-address-space, read-only, freed, across-the-end-of-the-stack and
  *     across-the-end-of-an-allocation buffer gives -EFAULT and writes nothing; a call after them
  *     works. Then the plan.
+ *
+ * libtest.elf spin|noter|napper|keyloop|keyfile|hog|selfkill|parent|orphan|killer|killres
+ *     The programs scripts/tests/kill.sh ends with Ctrl+C or kill. spin, napper, keyloop, keyfile, hog, selfkill
+ *     and parent note "# <mode> <pid>" first (orphan: "# orphan-pid <pid>"; parent also notes "# child <pid>").
+ *       spin      never calls the kernel again
+ *       noter     makes a call with a note "# noter <n>" each, for ever
+ *       napper    sleeps 60 s in a loop and fails if a sleep returns an error
+ *       keyloop   waits for a key (it is in the background, so none comes)
+ *       keyfile   the same with 0:/KILL.TXT open for writing, one byte written
+ *       hog       reads a file in a loop: it holds the filesystem lock much of the time, in a wait for the disk
+ *       selfkill  kills itself
+ *       parent    starts "orphan" in the background and waits for it
+ *       orphan    notes "# orphan <n>" every 200 ms
+ *       killer    starts "noter" in the background, lets it run, kills it and then notes "# killed <pid>"; exit 0
+ *       killres   kill (syscall 42) with pid 0, -1, an unknown pid and a console's shell: the errors, then the plan
+ *     None of the others ever sees the error of a call a kill ended: where it could, it writes to address 0
+ *     instead (the kernel logs "# fault").
  */
 #include "rorthox.h"
 #include "stdlib.h"
@@ -1141,6 +1158,183 @@ static int irq_checks(void)
     return tap_done();
 }
 
+// libtest.elf spin|noter|napper|keyloop|selfkill|parent|orphan|killer|killres: the programs scripts/tests/kill.sh ends. A
+// program a kill ended never sees the error of the call it was in. Where such a call would return it writes to
+// address 0 instead of reporting: a page fault is no syscall, so the kill's end at the next call can't hide it, and
+// the kernel logs "# fault" in place of "# exit <-EINTR>".
+static void __attribute__((noinline)) kill_returned(void)
+{
+    // cppcheck-suppress nullPointer ; the fault is the point: it is the witness that a call returned
+    *(volatile int *)0 = 1;
+}
+
+// "# <what> <pid>", so the test knows which process to kill.
+static void kill_note_pid(const char *what)
+{
+    tap_note(what, rorthox_getpid());
+}
+
+// Never calls the kernel after its note: a kill reaches it in ring 3, by the timer tick or the key.
+static void __attribute__((noreturn)) kill_spin(void)
+{
+    kill_note_pid("spin");
+    for (;;)
+    {
+        __asm__ volatile("" : : : "memory");
+    }
+}
+
+// A call to the kernel as soon as ring 3 runs again, with a line on the debug log each: after the kill
+// no line may follow, because the call that comes next ends the process.
+static void __attribute__((noreturn)) kill_noter(void)
+{
+    for (int i = 1;; i++)
+    {
+        tap_note("noter", i);
+    }
+}
+
+static void __attribute__((noreturn)) kill_napper(void)
+{
+    kill_note_pid("napper");
+    for (;;)
+    {
+        if (sleep(60000) != 0)
+        {
+            tap_fail("sleep", "returned an error");
+        }
+    }
+}
+
+// Waits for a key that never comes: it is in the background and the shell has the keys.
+static int kill_keyloop(void)
+{
+    kill_note_pid("keyloop");
+    rorthox_getkey_wait();
+    kill_returned();
+    return 1;
+}
+
+// An open file, written to, and then a wait for a key (as keyloop): the kill's end closes the file, which may have to
+// wait for the disk, so it must run on the process's own kernel stack.
+static int kill_keyfile(void)
+{
+    int fd = rorthox_open("0:/KILL.TXT", RORTHOX_FILE_WRITE);
+    if (fd < 0 || rorthox_write(fd, "k", 1) != 1)
+    {
+        tap_fail("file", "no file to write");
+        return 1;
+    }
+    kill_note_pid("keyfile");
+    rorthox_getkey_wait();
+    kill_returned();
+    return 1;
+}
+
+// Reads a shipped program over and over: the filesystem lock is held by it much of the time, in a wait for the
+// disk. Nothing a kill does may touch that wait.
+static void __attribute__((noreturn)) kill_hog(void)
+{
+    char buffer[512];
+    kill_note_pid("hog");
+    for (;;)
+    {
+        int fd = rorthox_open("0:/SHELL.ELF", RORTHOX_FILE_READ);
+        while (fd > 0 && rorthox_read(fd, buffer, sizeof(buffer)) > 0)
+        {
+        }
+        rorthox_close(fd);
+    }
+}
+
+static int kill_selfkill(void)
+{
+    kill_note_pid("selfkill");
+    rorthox_kill(rorthox_getpid());
+    kill_returned();
+    return 1;
+}
+
+// Starts "libtest.elf orphan" and waits for it, for ever as far as it knows.
+static int kill_parent(void)
+{
+    const char *words[] = {"libtest.elf", "orphan", 0};
+    int child = 0;
+    int status = 0;
+    if (rorthox_spawn_line(words, true, &child) < 0)
+    {
+        tap_fail("spawn", "no child");
+        return 1;
+    }
+    kill_note_pid("parent");
+    tap_note("child", child);
+    rorthox_wait(child, &status, 0);
+    kill_returned();
+    return 1;
+}
+
+// A child that outlives its parent: a note every 200 ms, and a kill ends it like any other process.
+static void __attribute__((noreturn)) kill_orphan(void)
+{
+    kill_note_pid("orphan-pid");
+    for (int i = 1;; i++)
+    {
+        tap_note("orphan", i);
+        sleep(200);
+    }
+}
+
+// Room for more processes than the kernel has slots.
+#define KILL_LIST 32
+
+// Starts "libtest.elf noter" in the background, lets it note for a while, kills it and notes "# killed <pid>" right
+// after the kill returns: the noter can't run in between on one CPU, so no note of it may follow that line.
+static int kill_killer(void)
+{
+    const char *words[] = {"libtest.elf", "noter", 0};
+    int child = 0;
+    if (rorthox_spawn_line(words, true, &child) < 0)
+    {
+        tap_fail("spawn", "no child");
+        return 1;
+    }
+    sleep(50);
+    int res = rorthox_kill(child);
+    tap_note("killed", child);
+    return res == 0 ? 0 : 1;
+}
+
+// kill (syscall 42) with pids that name no process, then with a console's shell: each is refused with its
+// error and the shells live on.
+static int kill_results(void)
+{
+    struct rorthox_process_info list[KILL_LIST];
+    int count = rorthox_process_list(list, sizeof(list));
+    int leader = 0;
+    for (int i = 0; i < count && i < KILL_LIST; i++)
+    {
+        if (list[i].flags & RORTHOX_PROCESS_LEADER)
+        {
+            leader = list[i].pid;
+        }
+    }
+    tap_ok(leader > 0, "a console's shell is in the process list");
+    int self = rorthox_getpid();
+    tap_ok(rorthox_kill(0) == -ESRCH, "kill 0 is -ESRCH");
+    tap_ok(rorthox_kill(-1) == -ESRCH, "kill -1 is -ESRCH");
+    tap_ok(rorthox_kill(self + 1000) == -ESRCH, "kill of a pid nobody has is -ESRCH");
+    tap_ok(rorthox_kill(leader) == -EPERM, "kill of a console's shell is -EPERM");
+    // Still alive and still the shell's console: it is on the list, with its leader flag.
+    count = rorthox_process_list(list, sizeof(list));
+    bool alive = false;
+    for (int i = 0; i < count && i < KILL_LIST; i++)
+    {
+        alive |= list[i].pid == leader && (list[i].flags & RORTHOX_PROCESS_LEADER);
+    }
+    tap_ok(alive, "the shell is still there after the refused kill");
+    return tap_done();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 0)
@@ -1202,6 +1396,50 @@ int main(int argc, char **argv)
     {
         return irq_checks();
     }
-    print("libtest: usage libtest.elf printc|keys|poll|cursor|readline|sleep|clock|time|irqs\n");
+    if (strncmp(mode, "spin", 5) == 0)
+    {
+        kill_spin();
+    }
+    if (strncmp(mode, "noter", 6) == 0)
+    {
+        kill_noter();
+    }
+    if (strncmp(mode, "napper", 7) == 0)
+    {
+        kill_napper();
+    }
+    if (strncmp(mode, "keyloop", 8) == 0)
+    {
+        return kill_keyloop();
+    }
+    if (strncmp(mode, "keyfile", 8) == 0)
+    {
+        return kill_keyfile();
+    }
+    if (strncmp(mode, "hog", 4) == 0)
+    {
+        kill_hog();
+    }
+    if (strncmp(mode, "selfkill", 9) == 0)
+    {
+        return kill_selfkill();
+    }
+    if (strncmp(mode, "parent", 7) == 0)
+    {
+        return kill_parent();
+    }
+    if (strncmp(mode, "orphan", 7) == 0)
+    {
+        kill_orphan();
+    }
+    if (strncmp(mode, "killres", 8) == 0)
+    {
+        return kill_results();
+    }
+    if (strncmp(mode, "killer", 7) == 0)
+    {
+        return kill_killer();
+    }
+    print("libtest: usage libtest.elf printc|keys|poll|cursor|readline|sleep|clock|time|irqs|spin|noter|napper|keyloop|keyfile|selfkill|parent|orphan|killer|killres\n");
     return 1;
 }

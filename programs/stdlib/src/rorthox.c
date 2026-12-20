@@ -271,6 +271,27 @@ void rorthox_terminal_readline_history(char *out, int max, bool output_while_typ
         {
             break;
         }
+        if (key == RORTHOX_READLINE_CTRL_C)
+        {
+            // The line is dropped: ^C after it shows where it ended, and the caller gets nothing
+            if (output_while_typing)
+            {
+                if (position < length)
+                    rorthox_terminal_move_cursor(length - position);
+                rorthox_putchar('^');
+                rorthox_putchar('C');
+            }
+            out[0] = 0;
+            length = 0;
+            position = 0;
+            break;
+        }
+        // Other control codes (Ctrl+letter) are no text; Ctrl+I, Ctrl+H and Ctrl+M come as Tab,
+        // Backspace and CR and act as those
+        if (key < 0x20 && key != '\t' && key != 0x08)
+        {
+            continue;
+        }
         if (complete && key == '\t')
         {
             rorthox_readline_complete(out, capacity, options, &length, &position, output_while_typing,

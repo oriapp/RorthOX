@@ -125,10 +125,58 @@ static void shell_set(const char *assignment)
     }
 }
 
-// The built-in commands: cd [dir] (no dir: 0:/), pwd, set and set NAME=value. Returns 1 if the
-// command was one.
+// kill pid...: asks each process to end (syscall 42), in order. Like a program it reports a status
+// line, the error of the first pid that failed (-EINVARG for a word that is no number).
+static void shell_kill(char **words, int count)
+{
+    if (count < 2)
+    {
+        print("kill: pid...\n");
+        return;
+    }
+    int status = 0;
+    for (int i = 1; i < count; i++)
+    {
+        // An optional '-' and digits that fit an int
+        const char *word = words[i];
+        bool negative = word[0] == '-';
+        int at = negative ? 1 : 0;
+        int value = 0;
+        int res = word[at] ? 0 : -EINVARG;
+        for (int j = at; res == 0 && word[j]; j++)
+        {
+            int digit = word[j] - '0';
+            if (!isdigit(word[j]) || value > (2147483647 - digit) / 10)
+            {
+                res = -EINVARG;
+                break;
+            }
+            value = value * 10 + digit;
+        }
+        if (res == 0)
+        {
+            res = rorthox_kill(negative ? -value : value);
+        }
+        if (res < 0 && status == 0)
+        {
+            status = res;
+        }
+    }
+    if (status != 0)
+    {
+        printf("kill: status %i\n", status);
+    }
+}
+
+// The built-in commands: cd [dir] (no dir: 0:/), pwd, set, set NAME=value and kill pid...
+// Returns 1 if the command was one.
 static int shell_builtin(char **words, int count)
 {
+    if (shell_word_is(words[0], "kill"))
+    {
+        shell_kill(words, count);
+        return 1;
+    }
     if (shell_word_is(words[0], "cd"))
     {
         if (count > 2)

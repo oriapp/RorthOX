@@ -260,6 +260,17 @@ void console_show(int console)
     }
 }
 
+// Ctrl+C (kernel/task/process.c): nobody has the keys here, so it ends nobody
+struct process *process_current(void)
+{
+    return NULL;
+}
+int process_kill(struct process *process, int killer_pid)
+{
+    ps2.bad_keys++;
+    return 0;
+}
+
 static void ps2_note_status_reads(int before)
 {
     if (ps2.status_reads - before > ps2.status_reads_max)

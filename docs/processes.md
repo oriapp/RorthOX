@@ -160,9 +160,9 @@ its parent is the caller. The kernel copies the path and both blocks once and ch
 anything; on any error (`-EFAULT` for a path or block it can't read, `-EINVARG`, `-ENOENT`, `-EISDIR`, `-EINFORMAT`, `-ENOMEM`, `-EISTKN` when all 16 slots are taken)
 nothing starts and nothing stays allocated. The argument block's parser is `kernel/task/args.c`.
 
-Limits for now: a background child keeps its slot until it ends, and nothing can end another process yet, so a
-program that fills the slots with children that never end leaves none for the shell's next command (6 and 7
-allow the same). A recorded parent is a pid, and pids are reused after the counter wraps: a process can outlive
+Limits for now: a background child keeps its slot until it ends or is killed ([Ending a
+process](#ending-a-process)), so a program that fills the slots with children that never end leaves none for the
+shell's next command until they are killed (6 and 7 allow the same). A recorded parent is a pid, and pids are reused after the counter wraps: a process can outlive
 its parent and then name a pid that a later process got.
 
 ## Waiting for a child
@@ -211,6 +211,26 @@ number of slots) always holds them all. Any program can list every process.
 `ps` (`0:/bin/ps.elf`) prints one line per process: `PID`, `PPID`, `TTY` (the console), `STATE` and `NAME`. The
 state is a letter, `R` runnable, `S` sleeping, `K` waiting for a key, `B` blocked, then `+` when the process gets
 its console's keys and `s` for a console's shell.
+
+## Ending a process
+
+`kill(pid)` (syscall 42) asks the process `pid` to end, and Ctrl+C asks the same of the program that has the keys
+of the console on the screen ([keyboard](devices.md#keyboard)). The process ends with status `-EINTR`, which
+`wait` and the shell report; its files are closed, its memory is freed and the keyboard goes back as for any other
+end, and its children go on. It never goes on in its program: a process that waits for a key, sleeps or waits for
+a child (`wait`) is woken to end, and no call in it returns `-EINTR`.
+
+A kill doesn't take effect at once. A process running its program ends at its next timer tick or syscall (one
+tick is 10 ms), and one inside another call (a disk transfer, a wait for the filesystem lock) ends when that call
+is done, before it gets the result. A process that kills itself ends at the end of the `kill` call.
+
+`kill` returns 0, also for a process that is already ending or already killed (nothing changes then);
+`-ESRCH` for a pid no process has (0 and below too) and `-EPERM` for a console's shell, which can't be ended. The
+kernel logs each kill once, with the pid and who killed it (`keyboard` or the killer's pid).
+
+The shell's `kill pid...` kills each pid in order. When any of them failed it prints one `kill: status <n>`
+line with the error of the first that failed (`-EINVARG` for a word that isn't a number); the pids after it are
+still killed. Ctrl+C at the shell's own prompt drops the half-typed line.
 
 ## Consoles
 
@@ -283,7 +303,8 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
 - **Keyboard:** PS/2 scancode set 1 with Shift symbols, Caps Lock, Num Lock, Scroll Lock and the keypad. Num Lock
   starts on, so the keypad types digits right away; with it off, the keypad keys act as arrows, Home, End and so on.
   The arrows, Home, End, Insert, Delete, Page Up and Page Down arrive as their own key codes, 0x100-0x109 (`KEY_*` in
-  `config.mk`). The details are in [devices](devices.md#keyboard).
+  `config.mk`). Ctrl with a letter gives its control code (1-26), and Ctrl+C ends the program in front
+  ([Ending a process](#ending-a-process)). The details are in [devices](devices.md#keyboard).
 - **Shell:** reads a line, splits it at spaces and runs the first word as a program (`blank.elf hello world`)
   with `spawn`, then waits until it ends; a status other than 0 prints `<name>: status <n>`. A name with `/` or
   `:` is started as it is (relative to the current directory). Otherwise each `;`-separated entry of `PATH` is
@@ -303,9 +324,12 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   directory), with a `/` after a directory. Names match in any case, the builtins only in their own. One candidate
   goes in with a space after it (none after a `/`); several put in the rest of their longest common prefix, and when
   that adds nothing a second Tab lists them (at most 64) under the line and shows the prompt and the line again.
+  Ctrl+C drops the line being typed: `^C` after it and a new prompt, and nothing runs. Other control codes
+  (Ctrl+letter) are ignored, except Ctrl+H, Ctrl+I and Ctrl+M, which are the codes of Backspace, Tab and Enter.
   Built in: `cd [dir]` changes the shell's current directory (to `0:/`
   without a `dir`), `pwd` prints it, `set` lists the shell's environment and `set NAME=value` sets NAME (an
-  empty value removes it). Programs the shell starts begin in its directory with its environment.
+  empty value removes it), and `kill pid...` ends the processes it names ([Ending a
+  process](#ending-a-process)). Programs the shell starts begin in its directory with its environment.
 - **User library:** `programs/stdlib` with the syscall wrappers, `malloc`/`free`, `printf`, `strtok`, `itoa`,
   `getenv`/`setenv`/`unsetenv` and a line reader with the editing keys above (`rorthox_terminal_readline`;
   `rorthox_terminal_readline_history` takes a `struct rorthox_readline` with a history and a Tab completer).
@@ -318,10 +342,12 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   it and push older lines out; never the other words of its command, file data or the contents of user buffers.
 - **Command length.** A command with more than 32 words (program name included) is refused. The shell prints the
   maximum and returns to the prompt.
-- **A program in front holds the console.** The shell waits for a program it started without `&`, and nothing
-  can stop a program from the keyboard yet: one that never ends (a loop, a wait for a key it ignores) keeps
-  console 1 until a reboot. A program that a CPU exception or a pledge ends still prints
-  `Process was terminated`; a normal exit prints nothing, the shell reports the status.
+- **A program in front holds the console** until it ends or is killed: the shell waits for a program it started
+  without `&`, and Ctrl+C (or `kill <pid>` from another console) ends it. A program that a CPU exception or a
+  pledge ends still prints `Process was terminated`; a normal exit or a kill prints nothing, the shell reports the
+  status.
+- **Any program can kill.** `kill` has no ownership rule: any program with the `proc` promise (which starting a
+  program needs too) can end any process but a console's shell, on any console, its own parent included.
 - **Keyboard.** See [devices](devices.md#known-limitations): no LEDs, a 1024-key queue, Pause swallows two bytes.
   Shift doesn't flip the keypad between digits and the navigation keys.
 - **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.
@@ -348,10 +374,10 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   up to one tick shorter than QEMU's virtual clock says, and the tick catch-up of KVM's in-kernel PIT isn't taken
   into account. There's no upper bound on when a sleeper runs again: once it is due it waits for its turn in the
   round robin like any other task.
-- **No way to end a sleep early.** Nothing cancels a sleep. Keys typed meanwhile go into the program's key queue
+- **Only a kill ends a sleep early.** Keys typed meanwhile go into the program's key queue
   (if it's the one that gets the keyboard) and wait there; they don't wake it. A program started from the shell keeps
   the keyboard while it sleeps, and the longest sleep is 2,147,483,647 ms (about 24.9 days), so a program that
-  sleeps that long holds the keyboard until a reboot.
+  sleeps that long holds the keyboard until Ctrl+C or a kill ends it.
 - **Idle only when no task can run.** The shell and every program that reads keys through
   `rorthox_getkeyblock` or readline wait in `getkey_wait`, so the CPU halts at the prompt. A program that polls
   `getkey` in a loop keeps it busy, even while the shell waits. Sleeping doesn't change which program gets
@@ -359,10 +385,10 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
 - **A key wait can last for good.** A program waiting in `getkey_wait` (syscall 33) that lost the keyboard to a
   program started after it gets it back when that program ends while it still has the keyboard (see
   [Waiting for a child](#waiting-for-a-child)); otherwise only if it is its console's shell when the
-  keyboard has nowhere else to go. Otherwise it waits forever and keeps its slot, its memory and its open files:
-  nothing can end it from outside.
-- **A wait can last for good.** `wait` without `RORTHOX_WAIT_NOHANG` has no timeout, and nothing can end a
-  process from outside: a parent that waits for a child that never ends (one waiting for a key it never gets, or
-  sleeping for days) waits as long. A parent that has the keyboard keeps it meanwhile, so the console hangs too.
+  keyboard has nowhere else to go. Otherwise it waits until a kill ends it, and keeps its slot, its memory and its
+  open files meanwhile.
+- **A wait can last for good.** `wait` without `RORTHOX_WAIT_NOHANG` has no timeout: a parent that waits for a
+  child that never ends (one waiting for a key it never gets, or sleeping for days) waits as long, until a kill
+  ends one of them. A parent that has the keyboard keeps it meanwhile, so the console hangs too until Ctrl+C.
 - **A status doesn't say how the child ended.** `-EFAULT` (a CPU exception) and `-EPERM` (a pledge) are plain
   statuses: a child that calls `exit(-EFAULT)` or `exit(-EPERM)` looks the same to `wait`.

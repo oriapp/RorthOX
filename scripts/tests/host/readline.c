@@ -22,6 +22,8 @@
  * (no stale character after a delete), the prompt and the rows above it unchanged (moved up
  * when the screen scrolled), the cursor never before the line's start or off the page, and
  * the cursor at the line's end when readline returns. Echo off must make no terminal call.
+ * Ctrl+C (byte 3) drops the line: "" stored, the keys after it unread, and with echo "^C" right
+ * after the line as typed, the cursor after it, wherever the cursor was in the line.
  *
  * Prints "readline host check: <failed> of <cases> cases failed".
  */
@@ -352,7 +354,7 @@ static int model(const int *script, int script_len, int max, int output, char *l
                 line[i] = line[i + 1];
             len--;
         }
-        else if (key >= 1 && key <= 255 && key != BS && key != '\n')
+        else if ((key >= 0x20 && key <= 255) || key == '\t')
         {
             for (int i = len; i > pos; i--)
                 line[i] = line[i - 1];
@@ -385,6 +387,38 @@ static void edit(const char *what, const int *script, int script_len, int max, i
         ok = ok && echo_count == 0 && move_count == 0;
     ok = ok && !screen_bad;
     report(what, ok, out, len + 1, want_used);
+}
+
+// Ctrl+C (byte 3) after <script_len - 1> keys of <script>: the line is dropped ("" stored), the keys after it stay
+// unread; with echo the screen shows <shown> (the line as typed) and then "^C" with the cursor after it, wherever
+// the cursor was, and echo off makes no terminal call.
+static void ctrl_c(const char *what, const int *script, int script_len, int output, const char *shown)
+{
+    static const int after[] = {'x', ENTER};
+    static int keys_in[64];
+    static char want[64];
+    int n = 0;
+    for (int i = 0; i < script_len && n < 60; i++)
+        keys_in[n++] = script[i];
+    keys_in[n++] = 0x03;
+    for (unsigned i = 0; i < sizeof(after) / sizeof(after[0]); i++)
+        keys_in[n++] = after[i];
+    char *out = read_line(keys_in, n, 64, output, 2, 3);
+
+    int ok = !overrun && next_key == script_len + 1 && out[0] == 0 && guards_ok(64);
+    if (output)
+    {
+        int len = (int)strlen(shown);
+        for (int i = 0; i < len; i++)
+            want[i] = shown[i];
+        want[len] = '^';
+        want[len + 1] = 'C';
+        screen_check(want, len + 2);
+    }
+    else
+        ok = ok && echo_count == 0 && move_count == 0;
+    ok = ok && !screen_bad;
+    report(what, ok, out, 1, script_len + 1);
 }
 
 #define KEYS(...) (int[]){__VA_ARGS__}, (int)(sizeof((int[]){__VA_ARGS__}) / sizeof(int))
@@ -431,7 +465,11 @@ int main(void)
     edit("other special keys and LF are ignored",
          KEYS('a', UP, DOWN, INS, PGUP, PGDN, 0x10a, 0x1ff, 0xffff, '\n', LEFT, UP, 'b', ENTER), 64, 1, 2, 3);
     edit("bytes 0x80 and 0xff are characters", KEYS(0x80, 'a', 0xff, LEFT, 0x80, HOME, 0xfe, ENTER), 64, 1, 2, 3);
-    edit("tab and escape are one cell each", KEYS('a', '\t', 0x1b, HOME, DEL, ENTER), 64, 1, 2, 3);
+    edit("tab is one cell, escape and other control bytes nothing", KEYS('a', '\t', 0x1b, HOME, DEL, ENTER), 64, 1, 2, 3);
+    ctrl_c("Ctrl+C on an empty line", KEYS(HOME), 1, "");
+    ctrl_c("Ctrl+C with the cursor in the middle of the line", KEYS('a', 'b', 'c', LEFT, LEFT), 1, "abc");
+    ctrl_c("Ctrl+C at the end of the line", KEYS('a', 'b', HOME, END), 1, "ab");
+    ctrl_c("Ctrl+C with echo off", KEYS('a', 'b', 'c', LEFT, LEFT), 0, "");
 
     // max 0 and below: nothing read, nothing written. max 1: only the terminator.
     for (int max = -1; max <= 1; max++)

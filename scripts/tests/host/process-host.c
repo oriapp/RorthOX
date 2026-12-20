@@ -188,8 +188,14 @@ int fseek(int fd, int offset, FILE_SEEK_MODE mode)
     return 0;
 }
 
+void (*host_fclose_hook)(void);
+
 int fclose(int fd)
 {
+    if (host_fclose_hook)
+    {
+        host_fclose_hook();
+    }
     if (fd != FD || host_open_files <= 0)
     {
         return -EIO;

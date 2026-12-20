@@ -75,7 +75,8 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
   ELF is refused with `-ENOMEM` after checking its magic, before allocating or reading the rest of the file. This is not a
   total-resident-memory or aggregate-process limit: segment backing, the 16 KiB stack, roughly 4 MiB of page tables
   per process, metadata and filesystem work are separate. One program can still exhaust the shared heap by
-  starting children through syscalls 6 or 7: each child has an independent budget, and there is no kill syscall.
+  starting children through syscalls 6 or 7: each child has an independent budget, and only a kill (syscall 42 or
+  Ctrl+C, see [Ending a process](processes.md#ending-a-process)) frees what a child that never ends holds.
 - **Fixed memory layout.** The kernel heap is at 16 MiB and the machine needs 128 MiB of RAM; there's no BIOS
   memory map, and the one GRUB passes is ignored. The boot sector turns A20 on itself before it loads the kernel to
   1 MiB, with the fast A20 port (0x92) only; on a machine where that port doesn't work it stops instead of booting.

@@ -606,6 +606,8 @@ int process_terminate(struct process *process)
     {
         return -EINVARG;
     }
+    // From here on a kill changes nothing: the process is ending anyway.
+    process->exiting = true;
 
     // The only step that may block (on the filesystem lock or the disk): the task is still
     // current and the process still holds its slot. Nothing after task_free blocks, so no new
@@ -659,6 +661,42 @@ int process_terminate(struct process *process)
     protocol_line(PROTOCOL_END, 0, process->filename);
     kfree(process);
 
+    return 0;
+}
+
+int process_kill(struct process *process, int killer_pid)
+{
+    KASSERT(irqs_disabled());
+    KASSERT(process && !process->console_leader);
+    struct task *task = process->task;
+    if (process->exiting || !task)
+    {
+        return 0;
+    }
+    // Already marked: one kill wakes and logs once, however often it is asked for
+    if (process->kill_pending)
+    {
+        return 0;
+    }
+
+    process->kill_pending = true;
+    if (killer_pid == KILL_FROM_KEYBOARD)
+    {
+        klog_info("proc", "pid %d killed by keyboard", process->pid);
+    }
+    else
+    {
+        klog_info("proc", "pid %d killed by %d", process->pid, killer_pid);
+    }
+    // Its saved registers stay as they are: it never runs its program again.
+    if (task->state == TASK_WAIT_KEY || task->state == TASK_SLEEPING)
+    {
+        task->state = TASK_RUNNABLE;
+    }
+    else if (task->state == TASK_BLOCKED && task->waiting_on == &process->child_wait)
+    {
+        task_interrupt(task);
+    }
     return 0;
 }
 

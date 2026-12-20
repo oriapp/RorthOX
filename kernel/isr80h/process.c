@@ -405,13 +405,18 @@ SYSCALL_DEFINE3(wait, int, pid, struct user_ptr, status, unsigned int, flags)
         {
             return 0;
         }
-        wait_queue_block(&caller->child_wait, NULL);
+        // A kill ends this wait early; the caller never sees the -EINTR (isr80h_handler ends it
+        // first). One that came while it was awake for another child ends it before it waits again.
+        if (caller->kill_pending || wait_queue_block(&caller->child_wait, NULL) == WAIT_INTERRUPTED)
+        {
+            return -EINTR;
+        }
     }
 }
 
-// Argument 1: the exit status, recorded in the process and logged; process_terminate hands it to
-// the parent's wait (syscall 40) if the parent started the process with spawn.
-SYSCALL_DEFINE1(exit, int, status)
+// Syscall 9's end, also for a kill (process_kill_exit): records the status, tells the logs, frees
+// the process and runs the next task. On the task's own kernel stack slot.
+static void __attribute__((noreturn)) process_exit_current(int status)
 {
     // Like the fault path: only end a process that still owns this task and its slot.
     struct task *task = task_current();
@@ -433,8 +438,34 @@ SYSCALL_DEFINE1(exit, int, status)
     }
     syscall_record_end();
     task_next();
+}
 
-    return 0;
+void process_kill_exit(void)
+{
+    process_exit_current(-EINTR);
+}
+
+// Argument 1: the exit status, recorded in the process and logged; process_terminate hands it to
+// the parent's wait (syscall 40) if the parent started the process with spawn.
+SYSCALL_DEFINE1(exit, int, status)
+{
+    process_exit_current(status);
+}
+
+// Only marks the target and wakes it (process_kill); it ends in its own context. A console's shell
+// is refused: its console would have no one to give the keys to.
+SYSCALL_DEFINE1(kill, int, pid)
+{
+    struct process *target = process_find_pid(pid);
+    if (!target)
+    {
+        return -ESRCH;
+    }
+    if (target->console_leader)
+    {
+        return -EPERM;
+    }
+    return process_kill(target, task_current()->process->pid);
 }
 
 // Argument 1: milliseconds, 0..INT32_MAX. 0 returns 0 at once; a negative value gives

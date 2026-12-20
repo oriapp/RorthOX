@@ -127,8 +127,8 @@ struct task
    uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(FPU_STATE_ALIGN)));
 
    /*
-    *   A blocked task: whether wake_tick is a deadline, and how the wait ended (WAIT_WOKEN or
-    *   WAIT_TIMED_OUT)
+    *   A blocked task: whether wake_tick is a deadline, and how the wait ended (WAIT_WOKEN,
+    *   WAIT_TIMED_OUT or WAIT_INTERRUPTED)
     */
    int wait_timed;
    int wait_result;
@@ -178,6 +178,8 @@ struct wait_queue
 // What wait_queue_block and task_block return.
 #define WAIT_WOKEN 0
 #define WAIT_TIMED_OUT 1
+// Ended early by task_interrupt (a kill, process_kill)
+#define WAIT_INTERRUPTED 2
 
 // Construct a detached task; publish it exactly once after setup succeeds.
 struct task *task_new(struct process *process);
@@ -243,10 +245,16 @@ int wait_queue_block(struct wait_queue *queue, const uint32_t *deadline);
 struct task *wake_up_one(struct wait_queue *queue);
 // Makes every task on queue runnable, in queue order. Returns how many.
 int wake_up_all(struct wait_queue *queue);
+// Makes a blocked task runnable (taken off its queue): its task_block returns WAIT_INTERRUPTED.
+// The caller decides which waits may end so (process_kill). IF=0, callable from IRQ callbacks.
+void task_interrupt(struct task *task);
 // task.asm: saves ebp, ebx, esi, edi and the ESP at *save, then calls task_schedule.
 void task_block_switch(uint32_t *save);
 // task.asm: loads esp, pops what task_block_switch pushed and returns from it.
 void task_kernel_resume(uint32_t esp) __attribute__((noreturn));
+// task.asm: loads ESP with stack_top and calls function there, which must not return. Whatever ran
+// on the old stack is dropped. IF=0, kernel CR3 and segments.
+void task_call_on_own_stack(uint32_t stack_top, void (*function)(void)) __attribute__((noreturn));
 // Marks the current task sleeping until the PIT counter reaches deadline, then task_next().
 // Does not return: the caller's kernel stack is dropped. Set the task's result first
 // (arch_task_set_return).
@@ -257,7 +265,8 @@ void task_sleep_until(uint32_t deadline) __attribute__((noreturn));
 void task_wake_sleepers(uint32_t now);
 int task_switch(struct task *task);
 // Every direct return to ring 3 (program start, the first task, task_resume): checks the task,
-// switches to it and leaves through task_return. IF=0, kernel CR3.
+// switches to it and leaves through task_return. A task whose process was killed never gets
+// there: it ends on its own kernel stack slot instead (process_kill_exit). IF=0, kernel CR3.
 void task_enter_user(struct task *task) __attribute__((noreturn));
 int task_page(void);
 int task_page_task(struct task *task);

@@ -37,9 +37,13 @@ void rorthox_free_command(struct command_argument *command);
 
 // Keeps the whole echoed line visible, including after the screen scrolls.
 #define RORTHOX_READLINE_ECHO_LIMIT 1023
+// Ctrl+C as a key: what a console's shell gets for it (other programs are ended by it).
+#define RORTHOX_READLINE_CTRL_C 3
 // Reads at most max-1 bytes, capped at RORTHOX_READLINE_ECHO_LIMIT when echoing. Returns on
 // CR or a full buffer, terminated and without a newline, with the cursor at the line's end.
-// Left/Right/Home/End move; Delete/Backspace erase; other special keys and LF are ignored.
+// Ctrl+C (byte 3) drops the line: it returns an empty line, after ^C at the line's end when echoing.
+// Left/Right/Home/End move; Delete/Backspace erase; other special keys, LF and the other bytes
+// below 0x20 except Tab are ignored.
 // No echo means no terminal calls and no extra cap. NULL/max<=0 do nothing; max==1 writes NUL.
 // Editing assumes no other program writes to the shared screen during the read.
 void rorthox_terminal_readline(char *out, int max, bool output_while_typing);

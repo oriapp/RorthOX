@@ -66,6 +66,7 @@ A category groups calls for the per-program promise mask. `-` is reserved for ex
 | 39 | `spawn` | `all` | `proc` | `rorthox_spawn` | `int (_In_z_(260) const char *path, _In_reads_bytes_(argv_len) const void *argv, unsigned int argv_len, _In_reads_bytes_(env_len) const void *env, unsigned int env_len, unsigned int flags)` |
 | 40 | `wait` | `all` | `proc` | `rorthox_wait` | `int (int pid, _Out_ int *status, unsigned int flags)` |
 | 41 | `process_list` | `all` | `proc` | `rorthox_process_list` | `int (_Out_writes_bytes_(size) void *out, unsigned int size)` |
+| 42 | `kill` | `all` | `proc` | `rorthox_kill` | `int (int pid)` |
 
 ## Details
 
@@ -236,3 +237,7 @@ waits until the caller's child `pid`, one it started with spawn, has ended, writ
 ### 41 process_list
 
 writes one `struct rorthox_process_info` (`include/rorthox/process.h`, 44 bytes) for each process alive into `out`: its pid, its parent's pid (0 for none), its console (1-4), its task state (0 runnable, 1 sleeping, 2 waiting for a key, 3 blocked), flags (bit 0 it gets its console's keys, bit 1 it leads the console) and its file name, all from one instant, in slot order ([Listing processes](processes.md#listing-processes)). Writes min(size / 44, n) whole entries and returns n, the number of processes alive; -EINVARG for a `size` below 44, -EFAULT for a buffer the process can't write (only the bytes the call writes are checked), and then nothing is written
+
+### 42 kill
+
+asks the process `pid` to end with status -EINTR and returns 0 ([Ending a process](processes.md#ending-a-process)). A process that waits for a key, sleeps or waits for a child (wait) is woken for it; none of them goes on in its program, so no call there returns -EINTR. A process running its program ends at its next timer tick or syscall, and one inside another call ends when that call is done, before it gets the result. Killing yourself ends you at the end of this call. A process that is already ending: 0, nothing changes. Returns 0; -ESRCH for a `pid` no process has (also 0 and below), -EPERM for a console's shell (a console leader), and then nothing changes

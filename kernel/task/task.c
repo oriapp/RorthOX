@@ -416,6 +416,12 @@ int wake_up_all(struct wait_queue *queue)
     return woken;
 }
 
+void task_interrupt(struct task *task)
+{
+    KASSERT(irqs_disabled());
+    task_unblock(task, WAIT_INTERRUPTED);
+}
+
 void task_sleep_until(uint32_t deadline)
 {
     struct task *task = task_current();
@@ -498,6 +504,16 @@ void task_enter_user(struct task *task)
 {
     KASSERT(irqs_disabled());
     task_check_user(task);
+    if (task->process->kill_pending)
+    {
+        // Killed (process_kill): it ends as itself, on its own slot. This code may run on any
+        // stack (a dead task's slot, the idle loop's, the task's own), and process_terminate may
+        // block, which only the own slot allows. Nothing of this task lives on its slot now (it
+        // resumes in ring 3), so the move drops only what runs here.
+        task_switch(task);
+        kernel_page();
+        task_call_on_own_stack(task_kernel_stack_top(task), process_kill_exit);
+    }
     task_switch(task);
     task_return(&task->registers);
 }

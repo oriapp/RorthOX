@@ -24,3 +24,5 @@
 21  EEXIST      already exists
 22  EISDIR      is a directory
 23  ENOTEMPTY   directory not empty
+24  ESRCH       no such process
+25  EINTR       interrupted
