@@ -3,17 +3,19 @@
 #include "stdlib.h"
 #include "string.h"
 #include "tap.h"
+#include "memory.h"
 #include "edit_buffer.h"
+#include "edit_view.h"
 
 // The text rows and the status row under them
 #define EDIT_ROWS (RORTHOX_CONSOLE_ROWS - 1)
 #define EDIT_COLUMNS RORTHOX_CONSOLE_COLUMNS
 // The cells a redraw writes: every cell but the bottom right one, which would scroll the page
 #define EDIT_PAGE_CELLS (RORTHOX_CONSOLE_ROWS * RORTHOX_CONSOLE_COLUMNS - 1)
+// The status row's cells: the last row without its last cell
+#define EDIT_STATUS_CELLS (EDIT_PAGE_CELLS - EDIT_ROWS * EDIT_COLUMNS)
 // A read or write moves at most this much (syscalls 14, 15)
 #define EDIT_CHUNK_SIZE 4096
-// Print copies at most this many bytes before the NUL (syscall 1)
-#define EDIT_PRINT_MAX 1023
 
 // Keys the editor takes besides text and the KEY_* codes
 #define EDIT_KEY_BACKSPACE 0x08
@@ -25,6 +27,8 @@
 static struct edit_buffer buffer;
 static char chunk[EDIT_CHUNK_SIZE];
 static char page[EDIT_PAGE_CELLS + 1];
+// The cells on the screen: a redraw prints only the rows of page that differ from them
+static char shown[EDIT_PAGE_CELLS];
 // The file's path as given, and the note shown on the status row until the next key
 static const char *path;
 static char note[48];
@@ -87,26 +91,35 @@ static void edit_status(char *row, int size)
     }
 }
 
-// Draws the whole page from the top left and puts the screen cursor on the text cursor.
+// Draws the rows of the page that changed since the last draw and puts the screen cursor on the text cursor.
 static void edit_draw(void)
 {
     edit_buffer_scroll(&buffer, EDIT_ROWS, EDIT_COLUMNS);
     edit_buffer_render(&buffer, page, EDIT_ROWS, EDIT_COLUMNS);
-    edit_status(page + EDIT_ROWS * EDIT_COLUMNS, EDIT_PAGE_CELLS - EDIT_ROWS * EDIT_COLUMNS);
-    rorthox_terminal_move_cursor(-screen_cell);
-    for (int at = 0; at < EDIT_PAGE_CELLS; at += EDIT_PRINT_MAX)
+    edit_status(page + EDIT_ROWS * EDIT_COLUMNS, EDIT_STATUS_CELLS);
+    unsigned char changed[RORTHOX_CONSOLE_ROWS];
+    edit_view_changed_rows(shown, page, RORTHOX_CONSOLE_ROWS, EDIT_COLUMNS, EDIT_STATUS_CELLS, changed);
+    for (int row = 0; row < RORTHOX_CONSOLE_ROWS; row++)
     {
-        int end = at + EDIT_PRINT_MAX < EDIT_PAGE_CELLS ? at + EDIT_PRINT_MAX : EDIT_PAGE_CELLS;
+        if (!changed[row])
+        {
+            continue;
+        }
+        int start = row * EDIT_COLUMNS;
+        int end = row == EDIT_ROWS ? EDIT_PAGE_CELLS : start + EDIT_COLUMNS;
+        rorthox_terminal_move_cursor(start - screen_cell);
         char kept = page[end];
         page[end] = 0;
-        print(page + at);
+        print(page + start);
         page[end] = kept;
+        memcpy(shown + start, page + start, end - start);
+        // Writing the last cell of a row moves the cursor to the next row; the status row stops one short
+        screen_cell = end;
     }
-    // Writing the last cell of a row moves the cursor to the next row, so it ends right after the status row
     int line, column;
     edit_buffer_position(&buffer, &line, &column);
     int cell = (line - buffer.top) * EDIT_COLUMNS + column - buffer.left;
-    rorthox_terminal_move_cursor(cell - EDIT_PAGE_CELLS);
+    rorthox_terminal_move_cursor(cell - screen_cell);
     screen_cell = cell;
 }
 
@@ -268,6 +281,8 @@ int main(int argc, char **argv)
     }
 
     rorthox_clear_screen();
+    // The cleared page is blank: the first draw prints only the rows that hold something
+    memset(shown, ' ', sizeof(shown));
     screen_cell = 0;
     bool quitting = false;
     while (true)

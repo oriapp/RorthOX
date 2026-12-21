@@ -25,9 +25,11 @@ _Static_assert(VGA_HEIGHT == RORTHOX_CONSOLE_ROWS, "tty height differs from the 
 /*
  * A console: its own copy of the 80 x 25 text page (cells, character and colour like the VGA
  * page), where output goes on (row, col) and its colours. Every write goes to cells; the console
- * on the screen also writes the same cell to the VGA page (write-through) and moves the CRT
- * cursor. The page is never read back: scrolling copies from cells (VRAM reads are slow on real
- * VGA hardware). Alt+F1 to Alt+F4 put another console on the screen (vt_show).
+ * on the screen also writes the same cell to the VGA page (write-through), and every public write
+ * call (print, printc, printf, terminal_writechar, terminal_backspace, terminal_move_cursor)
+ * moves the CRT cursor once when it ends, not once per character. The page is never read back:
+ * scrolling copies from cells (VRAM reads are slow on real VGA hardware). Alt+F1 to Alt+F4 put
+ * another console on the screen (vt_show).
  *
  * Output goes to the console of the process whose task runs (each program writes to its own
  * console, on the screen or not), to the console on the screen when no process runs (boot), to
@@ -88,12 +90,12 @@ static void vt_set_cell(struct vconsole *vt, size_t index, uint16_t entry)
     }
 }
 
-/// @brief Moves the CRT cursor to (x, y), only for the console on the screen
-static void vt_cursor(struct vconsole *vt, uint8_t x, uint8_t y)
+/// @brief Moves the CRT cursor to the console's (col, row), only for the console on the screen
+static void vt_cursor_sync(struct vconsole *vt)
 {
     if (vt == &vconsoles[vt_visible])
     {
-        update_cursor(x, y);
+        update_cursor(vt->col, vt->row);
     }
 }
 
@@ -141,16 +143,12 @@ void terminal_putchar(int x, int y, char c, char colour)
 
     const size_t index = (y * VGA_WIDTH) + x;
     vt_set_cell(vt, index, vga_entry(c, vga_entry_color(colour, vt->background)));
-    // Whats the math for background color and text color?
-    vt_cursor(vt, x, y);
 }
 
-/// @brief Simulates delete key: moves back one cell (to the last column of the row above at
-/// column 0) and erases that cell
-void terminal_backspace(void)
+/// @brief Moves back one cell (to the last column of the row above at column 0) and erases that
+/// cell; the CRT cursor stays
+static void vt_backspace(struct vconsole *vt)
 {
-    struct vconsole *vt = vt_for_output();
-
     if (vt->row == 0 && vt->col == 0)
     {
         return;
@@ -166,9 +164,17 @@ void terminal_backspace(void)
         vt->col--;
     }
 
-    // Store the blank directly: writing it with terminal_writechar would move the cursor on again
+    // Store the blank directly: writing it as a character would move the position on again
     terminal_putchar(vt->col, vt->row, ' ', vt->colour);
-    vt_cursor(vt, vt->col, vt->row);
+}
+
+/// @brief Simulates delete key: moves back one cell (to the last column of the row above at
+/// column 0) and erases that cell
+void terminal_backspace(void)
+{
+    struct vconsole *vt = vt_for_output();
+    vt_backspace(vt);
+    vt_cursor_sync(vt);
 }
 
 /// @brief Moves the cursor by delta cells (negative = back), across rows, without touching the
@@ -190,14 +196,13 @@ int terminal_move_cursor(int delta)
     const int new_position = position + delta;
     vt->row = new_position / VGA_WIDTH;
     vt->col = new_position % VGA_WIDTH;
-    vt_cursor(vt, vt->col, vt->row);
+    vt_cursor_sync(vt);
     return 0;
 }
 
-/// @brief Formats given char and puts into screen
-/// @param c
-/// @param colour
-void terminal_writechar(char c, char colour)
+/// @brief Writes one character ('\n' and '\b' interpreted) at the position and moves it on; the
+/// CRT cursor stays (the public call that writes moves it once at its end)
+static void vt_writechar(char c, char colour)
 {
     struct vconsole *vt = vt_for_output();
 
@@ -206,20 +211,27 @@ void terminal_writechar(char c, char colour)
         vt->row++;
         vt->col = 0;
         checkIndent();
-        vt_cursor(vt, vt->col, vt->row);
         return;
     }
 
     if (c == 0x08)
     {
-        terminal_backspace();
+        vt_backspace(vt);
         return;
     }
 
     terminal_putchar(vt->col, vt->row, c, colour);
     vt->col++;
     checkIndent();
-    vt_cursor(vt, vt->col, vt->row);
+}
+
+/// @brief Formats given char and puts into screen, then moves the CRT cursor behind it
+/// @param c
+/// @param colour
+void terminal_writechar(char c, char colour)
+{
+    vt_writechar(c, colour);
+    vt_cursor_sync(vt_for_output());
 }
 
 // CRT controller (colour mode, Miscellaneous Output bit 0 set): index port, data port, and the
@@ -229,7 +241,7 @@ void terminal_writechar(char c, char colour)
 #define VGA_CURSOR_HIGH 0x0E
 #define VGA_CURSOR_LOW 0x0F
 
-/// @brief Moves the CRT cursor to (x, y). Callers in this file go through vt_cursor, which
+/// @brief Moves the CRT cursor to (x, y). Callers in this file go through vt_cursor_sync, which
 /// does this only for the console on the screen
 /// @param x pos
 /// @param y pos
@@ -310,16 +322,23 @@ void terminal_initialize(vga_color_t bg_colour)
     terminal_count++; // 0 = First init
 }
 
-/// @brief prints a string to the screen
-/// @param str string
-void print(const char *str)
+/// @brief Writes a string without moving the CRT cursor
+static void vt_print(const char *str, char colour)
 {
     size_t len = strlen(str);
     size_t i;
     for (i = 0; i < len; i++)
     {
-        terminal_writechar(str[i], 15);
+        vt_writechar(str[i], colour);
     }
+}
+
+/// @brief prints a string to the screen
+/// @param str string
+void print(const char *str)
+{
+    vt_print(str, 15);
+    vt_cursor_sync(vt_for_output());
 }
 
 /// @brief prints in a specific color
@@ -327,12 +346,8 @@ void print(const char *str)
 /// @param color
 void printc(const char *str, unsigned int color)
 {
-    size_t len = strlen(str);
-    size_t i;
-    for (i = 0; i < len; i++)
-    {
-        terminal_writechar(str[i], color);
-    }
+    vt_print(str, color);
+    vt_cursor_sync(vt_for_output());
 }
 
 /// @brief Moves every row of a console up by one, clears the last row and puts the cursor row
@@ -393,17 +408,17 @@ static void print_bool(int b)
 {
     if (b)
     {
-        print("True");
+        vt_print("True", 15);
     }
     else
     {
-        print("False");
+        vt_print("False", 15);
     }
 }
 
 static void print_bin(unsigned int x)
 {
-    print("0b");
+    vt_print("0b", 15);
     char buf[33];
     buf[32] = '\0';
     for (int i = 31; i >= 0; i--)
@@ -411,12 +426,12 @@ static void print_bin(unsigned int x)
         buf[i] = (x & 1) + '0';
         x >>= 1;
     }
-    print(buf);
+    vt_print(buf, 15);
 }
 
-void print_hex(unsigned int x)
+static void vt_print_hex(unsigned int x)
 {
-    print("0x");
+    vt_print("0x", 15);
     char buf[9];
     buf[8] = '\0';
     int i = 0;
@@ -425,7 +440,13 @@ void print_hex(unsigned int x)
         buf[i] = "0123456789ABCDEF"[x & 0xF];
         x >>= 4;
     }
-    print(buf);
+    vt_print(buf, 15);
+}
+
+void print_hex(unsigned int x)
+{
+    vt_print_hex(x);
+    vt_cursor_sync(vt_for_output());
 }
 
 int vprintf(const char *format, va_list args)
@@ -459,13 +480,13 @@ int vprintf(const char *format, va_list args)
         {
         case 'i': // Integer to ASCII
             int ival = va_arg(args, int);
-            print(itoa(ival));
+            vt_print(itoa(ival), 15);
             count += strlen(itoa(ival));
             break;
 
         case 's': // String
             char *sval = va_arg(args, char *);
-            print(sval);
+            vt_print(sval, 15);
             count += strlen(sval);
             break;
         case 'b': // Boolean value
@@ -475,7 +496,7 @@ int vprintf(const char *format, va_list args)
             break;
         case 'x': // Hexadecimal value
             unsigned int xval = va_arg(args, unsigned int);
-            print_hex(xval);
+            vt_print_hex(xval);
             count += 10;
             break;
         case 'B': // Binary value
@@ -491,6 +512,7 @@ int vprintf(const char *format, va_list args)
             break;
         }
     }
+    vt_cursor_sync(vt);
     return count;
 }
 

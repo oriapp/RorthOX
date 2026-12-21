@@ -18,6 +18,8 @@
  *              modified flag
  *   view       random keys with a small view: the cursor stays in it, the view moves as little
  *              as it must, and the cells shown are the model's
+ *   rows       edit_view.c: the rows a redraw prints after a key, on a small page with a status row
+ *              (line:column) one cell short: none, the status row, a line and the status row, all
  *
  * Prints "  <part>: <n> checks, <failed> failed" per part.
  */
@@ -26,6 +28,7 @@
 #include <string.h>
 
 #include "edit_buffer.h"
+#include "edit_view.h"
 #include "../../include/rorthox/status.h"
 
 static int checks, failed, total_failed;
@@ -671,6 +674,76 @@ static void part_view(void)
     part_end("view");
 }
 
+// A page like edit.c draws, small: 3 text rows of 6 cells and a status row of 5 with line:column
+#define VIEW_ROWS 4
+#define VIEW_COLUMNS 6
+
+static void view_page(char *page)
+{
+    edit_buffer_scroll(&buffer, VIEW_ROWS - 1, VIEW_COLUMNS);
+    edit_buffer_render(&buffer, page, VIEW_ROWS - 1, VIEW_COLUMNS);
+    int line, column;
+    edit_buffer_position(&buffer, &line, &column);
+    char *status = page + (VIEW_ROWS - 1) * VIEW_COLUMNS;
+    memset(status, ' ', VIEW_COLUMNS - 1);
+    status[0] = '0' + line % 10;
+    status[1] = ':';
+    status[2] = '0' + column % 10;
+}
+
+static void part_rows(void)
+{
+    static const struct
+    {
+        const char *name, *text;
+        int downs; // Down presses before the first page
+        int move;  // then this key (-1: none), or typing <type>
+        char type;
+        const char *want;
+    } cases[] = {
+        {"no key: no row", "ab\ncd", 0, -1, 0, "0000"},
+        {"Right inside the page: the status row", "ab\ncd", 0, EDIT_MOVE_RIGHT, 0, "0001"},
+        {"Down inside the page: the status row", "ab\ncd", 0, EDIT_MOVE_DOWN, 0, "0001"},
+        {"typing: its line and the status row", "ab\ncd", 1, -1, 'x', "0101"},
+        {"Down past the last row scrolls: every row", "1\n2\n3\n4\n5", 2, EDIT_MOVE_DOWN, 0, "1111"},
+    };
+    char before[VIEW_ROWS * VIEW_COLUMNS], after[VIEW_ROWS * VIEW_COLUMNS];
+    unsigned char changed[VIEW_ROWS];
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+    {
+        fresh(cases[i].text);
+        for (int d = 0; d < cases[i].downs; d++)
+        {
+            key(EDIT_MOVE_DOWN);
+        }
+        view_page(before);
+        if (cases[i].move >= 0)
+        {
+            key(cases[i].move);
+        }
+        if (cases[i].type)
+        {
+            edit_buffer_insert(&buffer, &cases[i].type, 1);
+        }
+        view_page(after);
+        int count = edit_view_changed_rows(before, after, VIEW_ROWS, VIEW_COLUMNS, VIEW_COLUMNS - 1, changed);
+        int want_count = 0, same = 1;
+        for (int row = 0; row < VIEW_ROWS; row++)
+        {
+            want_count += cases[i].want[row] == '1';
+            same &= changed[row] == (cases[i].want[row] == '1');
+        }
+        expect(same && count == want_count, cases[i].name);
+    }
+    // The cell after the last row's cells (the bottom right one) is never compared
+    memset(before, ' ', sizeof(before));
+    memset(after, ' ', sizeof(after));
+    after[VIEW_ROWS * VIEW_COLUMNS - 1] = 'x';
+    expect(edit_view_changed_rows(before, after, VIEW_ROWS, VIEW_COLUMNS, VIEW_COLUMNS - 1, changed) == 0,
+           "the bottom right cell is not part of the page");
+    part_end("rows");
+}
+
 int main(void)
 {
     part_edges();
@@ -679,5 +752,6 @@ int main(void)
     part_roundtrip();
     part_model();
     part_view();
+    part_rows();
     return total_failed ? 1 : 0;
 }

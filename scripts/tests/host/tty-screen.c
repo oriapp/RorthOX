@@ -32,12 +32,16 @@
  * process_output_console), else to the one on the screen; vt_write_to writes to the console it
  * names; a panic takes the console on the screen, keeps all later output there and stops switches.
  *
+ * Group "cursor-sync": each public write call (print, printc, printf, terminal_writechar,
+ * terminal_backspace, terminal_move_cursor, vt_write_to) moves the CRT cursor once, at its end,
+ * also across a wrap and a scroll; output to a hidden console moves it never.
+ *
  * Group "cells": every case of the groups above again, and after every tty call (print,
  * printc, printf, terminal_writechar, terminal_putchar, terminal_backspace, terminal_move_cursor,
  * vt_show, vt_write_to, terminal_panic) the cells of the console on the screen must equal the
  * VGA page (write-through).
  *
- * Usage: tty-screen backspace|scroll|cursor|consoles|cells
+ * Usage: tty-screen backspace|scroll|cursor|consoles|cursor-sync|cells
  * Prints "tty-screen <group> host check: <failed> of <cases> cases failed".
  */
 #include <stdint.h>
@@ -96,9 +100,11 @@ int strcmp(const char *a, const char *b);
 static volatile uint16_t *const vga = (volatile uint16_t *)VGA_ADDRESS;
 static volatile uint8_t *const vga_bytes = (volatile uint8_t *)VGA_ADDRESS;
 
-// The CRT controller: the register selected through 0x3D4 and the cursor location it holds.
+// The CRT controller: the register selected through 0x3D4 and the cursor location it holds, and
+// how many times the location was written (the high byte, which update_cursor writes last).
 static int crtc_index;
 static int cursor_reg = -1;
+static int cursor_writes;
 
 void outb(unsigned short port, unsigned char val)
 {
@@ -119,6 +125,7 @@ void outb(unsigned short port, unsigned char val)
         else if (crtc_index == 0x0E)
         {
             cursor_reg = (cursor_reg & 0x00FF) | (val << 8);
+            cursor_writes++;
         }
     }
 }
@@ -232,6 +239,7 @@ static void setup(void)
     }
     set_position(TTY->col, TTY->row);
     cursor_reg = -1;
+    cursor_writes = 0;
 }
 
 static int problems;
@@ -1147,6 +1155,81 @@ static void vt_show_needs_irqs_off(void)
     page_unchanged("vt_show with interrupts on");
 }
 
+// --- group cursor-sync: one CRT cursor update per public write call ---
+
+static void synced_once(const char *what)
+{
+    if (cursor_writes != 1)
+    {
+        BAD("%s: %d cursor updates, expected 1", what, cursor_writes);
+    }
+    verify(what, 1);
+    cursor_writes = 0;
+}
+
+static void cs_print(void)
+{
+    // From (60,23): 40 characters wrap onto row 24, the newline scrolls, 59 more
+    setup();
+    set_position(60, 23);
+    char text[101];
+    for (int i = 0; i < 100; i++)
+    {
+        text[i] = i == 40 ? '\n' : 'a' + i % 26;
+    }
+    text[100] = 0;
+    print(text);
+    model_print(text, WHITE);
+    synced_once("print of 100 characters with a wrap and a scroll");
+}
+
+static void cs_each_call(void)
+{
+    setup();
+    set_position(10, 5);
+    printc("colour", 0x0E);
+    model_print("colour", 0x0E);
+    synced_once("printc");
+    kernel_printf("%i %s%x\n", 42, "s", 0xAB);
+    model_print("42 s0x000000AB\n", WHITE);
+    synced_once("printf");
+    terminal_backspace();
+    model_backspace();
+    synced_once("terminal_backspace");
+    print("ab\b");
+    model_print("ab\b", WHITE);
+    synced_once("print with a backspace");
+    terminal_writechar('W', WHITE);
+    model_put('W', WHITE);
+    synced_once("terminal_writechar");
+    terminal_move_cursor(-3);
+    int to = want_row * COLS + want_col - 3;
+    want_row = to / COLS;
+    want_col = to % COLS;
+    synced_once("terminal_move_cursor");
+    vt_write_to(0, "to");
+    model_print("to", WHITE);
+    synced_once("vt_write_to the console on the screen");
+}
+
+static void cs_hidden(void)
+{
+    setup();
+    running_console = 1;
+    print("a\nb");
+    printc("c", WHITE);
+    kernel_printf("%i", 1);
+    terminal_writechar('d', WHITE);
+    terminal_backspace();
+    terminal_move_cursor(-1);
+    running_console = -1;
+    vt_write_to(2, "e");
+    if (cursor_writes != 0)
+    {
+        BAD("output to hidden consoles made %d cursor updates", cursor_writes);
+    }
+}
+
 struct test_case
 {
     const char *group;
@@ -1186,15 +1269,18 @@ static const struct test_case cases[] = {
     {"consoles", "vt_write_to writes to the named console whatever runs", vt_write_to_console},
     {"consoles", "a panic takes the console on the screen and keeps it", vt_panic_takes_screen},
     {"consoles", "vt_show asserts that interrupts are off", vt_show_needs_irqs_off},
+    {"cursor-sync", "print with a wrap and a scroll moves the cursor once", cs_print},
+    {"cursor-sync", "every public write call moves the cursor once", cs_each_call},
+    {"cursor-sync", "output to hidden consoles moves the cursor never", cs_hidden},
 };
 
 int main(int argc, char **argv)
 {
     if (argc != 2 || (strcmp(argv[1], "backspace") != 0 && strcmp(argv[1], "scroll") != 0 &&
                       strcmp(argv[1], "cursor") != 0 && strcmp(argv[1], "cells") != 0 &&
-                      strcmp(argv[1], "consoles") != 0))
+                      strcmp(argv[1], "consoles") != 0 && strcmp(argv[1], "cursor-sync") != 0))
     {
-        printf("usage: tty-screen backspace|scroll|cursor|consoles|cells\n");
+        printf("usage: tty-screen backspace|scroll|cursor|consoles|cursor-sync|cells\n");
         return 2;
     }
     const char *group = argv[1];
