@@ -5,13 +5,14 @@
 #
 # Install the system packages first (this is the only step that needs sudo):
 #
-#   sudo apt-get install -y build-essential bison flex libgmp3-dev libmpc-dev \
-#        libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3 python3-kconfiglib
+#   sudo apt-get install -y build-essential bison flex libgmp3-dev libmpc-dev libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3 python3-kconfiglib
 #
 # Optional BIOS-only GRUB ISO packages (do not install grub-pc):
 #   sudo apt-get install -y grub-common grub-pc-bin xorriso mtools
 #
-# Then run (no sudo):   ./configure.sh
+# Run ./configure.sh --check to list missing OS build/test tools without building.
+# Run ./configure.sh (no sudo) to check tools and build the cross toolchain.
+# Use --toolchain-only to build only the cross toolchain (no OS tool check).
 # And add the toolchain to your PATH:   export PATH="$HOME/opt/cross/bin:$PATH"
 #
 # Environment overrides: CROSS_TARGET (i686-elf or x86_64-elf), PREFIX (install dir),
@@ -19,6 +20,14 @@
 # FORCE=1 (rebuild even if installed). An unrelated exported TARGET is ignored.
 
 set -euo pipefail
+
+case "${1:-}" in
+    '') mode=default ;;
+    --check|--toolchain-only)
+        [ "$#" -eq 1 ] || { printf 'usage: %s [--check | --toolchain-only]\n' "$0" >&2; exit 2; }
+        mode="$1" ;;
+    *) printf 'usage: %s [--check | --toolchain-only]\n' "$0" >&2; exit 2 ;;
+esac
 
 CROSS_TARGET="${CROSS_TARGET:-i686-elf}"
 case "$CROSS_TARGET" in
@@ -41,16 +50,70 @@ export PATH="$PREFIX/bin:$PATH"
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+missing=()
+
 check_host_tools() {
-    local missing=()
+    local tool
     for tool in gcc g++ make bison flex makeinfo tar xz sha256sum curl; do
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
-    if ! printf '#include <gmp.h>\n#include <mpfr.h>\n#include <mpc.h>\n' | gcc -E -x c - >/dev/null 2>&1; then
-        missing+=("libgmp/libmpfr/libmpc headers")
+    if command -v gcc >/dev/null 2>&1 &&
+       ! printf '#include <gmp.h>\n#include <mpfr.h>\n#include <mpc.h>\n' | gcc -E -x c - >/dev/null 2>&1; then
+        missing+=("libgmp-libmpfr-libmpc-dev")
     fi
-    if [ "${#missing[@]}" -ne 0 ]; then
-        die "missing host tools: ${missing[*]}. See the apt-get line at the top of this script."
+}
+
+check_os_tools() {
+    local tool
+    for tool in make gcc python3 nasm mcopy mmd mattrib fsck.fat qemu-system-i386; do
+        command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+    done
+    if ! command -v python3 >/dev/null 2>&1 ||
+       ! PYTHONDONTWRITEBYTECODE=1 python3 -c 'import kconfiglib; assert kconfiglib.VERSION[0] == 14' >/dev/null 2>&1; then
+        missing+=(kconfiglib)
+    fi
+    if [ "$mode" = --check ] && ! command -v "$CROSS_TARGET-gcc" >/dev/null 2>&1; then
+        missing+=("$CROSS_TARGET-gcc")
+    fi
+}
+
+# Read the install command from the header rather than keeping a second copy.
+print_apt_line() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            '#   sudo apt-get install -y '*) printf '%s\n' "${line#\#   }"; return ;;
+        esac
+    done < "${BASH_SOURCE[0]}"
+}
+
+note_iso_tools() {
+    local script="$(dirname "${BASH_SOURCE[0]}")/scripts/check-iso-tools.sh" output
+    if [ -f "$script" ]; then
+        if output="$(bash "$script" 2>&1)"; then
+            :
+        elif [ "$?" -eq 77 ]; then
+            printf 'note: optional ISO tools unavailable; %s\n' "${output##*$'\n'}"
+        fi
+    fi
+}
+
+report_missing() {
+    local tool unique=()
+    local -A seen=()
+    for tool in "${missing[@]}"; do
+        if [ -z "${seen[$tool]+x}" ]; then
+            unique+=("$tool")
+            seen[$tool]=1
+        fi
+    done
+    if [ "${#unique[@]}" -ne 0 ]; then
+        printf 'missing: %s\n' "${unique[*]}"
+        print_apt_line
+        if [ "$mode" = --check ] && ! command -v "$CROSS_TARGET-gcc" >/dev/null 2>&1; then
+            printf './configure.sh builds %s-gcc\n' "$CROSS_TARGET"
+        fi
+        return 1
     fi
 }
 
@@ -99,7 +162,20 @@ build_gcc() {
 }
 
 main() {
-    check_host_tools
+    if [ "$mode" != --check ]; then
+        check_host_tools
+    fi
+    if [ "$mode" != --toolchain-only ]; then
+        check_os_tools
+    fi
+    if ! report_missing; then
+        [ "$mode" = --toolchain-only ] || note_iso_tools
+        return 1
+    fi
+    [ "$mode" = --toolchain-only ] || note_iso_tools
+    if [ "$mode" = --check ]; then
+        return 0
+    fi
     mkdir -p "$SRC_DIR" "$PREFIX"
     cd "$SRC_DIR"
 

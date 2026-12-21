@@ -14,8 +14,8 @@ RUN printf '%s\n' \
       bash git ca-certificates curl xz-utils tar gzip && \
     rm -rf /var/lib/apt/lists/*
 COPY configure.sh /opt/rorthox/configure.sh
-RUN PREFIX=/opt/cross SRC_DIR=/opt/toolchain-src JOBS=2 CROSS_TARGET=i686-elf bash /opt/rorthox/configure.sh && \
-    PREFIX=/opt/cross SRC_DIR=/opt/toolchain-src JOBS=2 CROSS_TARGET=x86_64-elf bash /opt/rorthox/configure.sh && \
+RUN PREFIX=/opt/cross SRC_DIR=/opt/toolchain-src JOBS=2 CROSS_TARGET=i686-elf bash /opt/rorthox/configure.sh --toolchain-only && \
+    PREFIX=/opt/cross SRC_DIR=/opt/toolchain-src JOBS=2 CROSS_TARGET=x86_64-elf bash /opt/rorthox/configure.sh --toolchain-only && \
     rm -rf /opt/toolchain-src
 
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852

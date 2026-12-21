@@ -3,6 +3,20 @@
 What changed in RorthOX, newest first. Each section is one batch of work; the short hash is the last code commit of it.
 There are no tagged releases. `git log` has the rest.
 
+## Follow-ups to the shell batch (2026-12-21)
+
+- Syscalls 6 (`process_load_start`) and 7 (`invoke_system_command`) give the keyboard to the new program only when the
+  caller has it, like `spawn`, and none of the three hands it on from a caller that has a kill pending.
+- `0:/bin` is read-only in the image the build makes (old images still read). Syscall 13 now refuses to create a file
+  in a read-only directory with `-ERDONLY`, like 20 to 23 and 25 already did. `bin-readonly` checks it.
+- The nightly `flake` job is no longer cancelled by a newer push on `features`.
+- `./configure.sh` checks the tools the OS build and the tests need (`make`, `gcc`, `python3` with kconfiglib 14, `nasm`,
+  mtools, `fsck.fat`, QEMU) before it downloads anything, and prints one `missing:` line and the `apt-get` command.
+  `--check` only checks; `--toolchain-only` builds the cross compiler without the OS tool check (the CI image uses it);
+  an unknown argument exits 2. `configure-check` tests it.
+- 174 tests now. Sizes are unchanged: `kernel.bin` 138,060 bytes (test) and 113,452 (release), `os.bin` 16,879,616,
+  ISO 5,261,312.
+
 ## Shell and nice things (2026-12-20, 235b62b)
 
 - The boot area grew to 511 sectors (261,632 bytes) and the boot sector reads the kernel in several ATA commands. A drive

@@ -56,8 +56,7 @@ that `configure.sh` builds for you. The apt line below installs kconfiglib;
 ### Linux (Ubuntu 24.04)
 
 ```sh
-sudo apt-get install -y build-essential bison flex libgmp3-dev libmpc-dev \
-     libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3 python3-kconfiglib
+sudo apt-get install -y build-essential bison flex libgmp3-dev libmpc-dev libmpfr-dev texinfo curl xz-utils nasm qemu-system-x86 mtools dosfstools python3 python3-kconfiglib
 git clone https://github.com/oriapp/RorthOX.git
 cd RorthOX
 ./configure.sh                            # builds binutils 2.42 + GCC 13.2 into ~/opt/cross
@@ -65,6 +64,7 @@ export PATH="$HOME/opt/cross/bin:$PATH"
 make all
 ```
 
+`./configure.sh` stops with one list of every missing tool before it builds anything. `./configure.sh --check` only reports, builds nothing, and also looks for the cross compiler: run it after adding that compiler to `PATH`.
 `configure.sh` takes a while the first time. Run again, it sees the installed toolchain and stops (`FORCE=1` rebuilds
 it). `CROSS_TARGET=x86_64-elf ./configure.sh` builds a separate 64-bit cross compiler in the same prefix; the kernel still
 builds for i686. `make all` gives:

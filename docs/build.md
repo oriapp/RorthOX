@@ -303,7 +303,12 @@ python3-kconfiglib` or unpacked without root:
 apt-get download python3-kconfiglib
 dpkg -x python3-kconfiglib_*.deb "$HOME/opt/kconfiglib-root"
 export PYTHONPATH="$HOME/opt/kconfiglib-root/usr/lib/python3/dist-packages"
+./configure.sh --check
 ```
+
+`./configure.sh --check` checks the OS build and test tools, kconfiglib 14.x through
+`PYTHONPATH`, and the cross compiler without downloading or building anything.
+Run it again after building the cross compiler with `./configure.sh`.
 
 The build writes `autoconf.h` for C, `auto.conf` for make, and explicit 0/1
 values in NASM and shell outputs. An unset C option is not defined; use
