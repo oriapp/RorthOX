@@ -78,6 +78,8 @@ The battery-backed clock of the PC (MC146818A registers on ports 0x70 and 0x71, 
 kernel prints it at boot (`System Time`, or `unavailable` when it can't be read), and programs get the date and time
 with syscall 32 (`rorthox_get_time`, [the syscall reference](syscalls.md)) as a `struct rorthox_time`
 (`include/rorthox/time.h`): year, month, day, hour, minute, second. It is the clock's own time, with no time zone.
+The filesystem reads it too, once for each file or directory it creates, truncates or writes, to stamp the entry
+([filesystem.md](filesystem.md)).
 
 - **Reading:** the clock updates once a second, and its time bytes are undefined while it does. The reader waits until
   status A bit 7 (update in progress) is clear, which promises no update for the next 244 microseconds, reads the

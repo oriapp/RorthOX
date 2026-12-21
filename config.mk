@@ -15,6 +15,9 @@ TOTAL_SECTORS = 32968
 # Logical disk sector (bytes; only 512 is supported)
 SECTOR_SIZE = 512
 
+# Default UTC timestamp for shipped files in the disk image (seconds since Unix epoch).
+IMAGE_DATE_EPOCH = 946684800
+
 # Physical kernel location and independent stacks (bytes)
 KERNEL_LOAD_ADDRESS = 0x100000
 KERNEL_BOOT_STACK_TOP = 0x200000

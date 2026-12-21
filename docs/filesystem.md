@@ -87,9 +87,15 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 - **Seek** only goes to positions from 0 to the file size; anything outside is `-EINVARG`. A write handle can seek
   back and overwrite bytes in place.
 - **Stat** works on an open handle, not on a path.
-- **Timestamps:** there's no clock behind the filesystem. A new file gets 1980-01-01 00:00 as its creation date, and
-  every write or truncate sets the modification and access dates to 1980-01-01 (and sets the archive bit). The
-  creation date of an existing file isn't touched.
+- **Timestamps** come from the CMOS clock ([devices.md](devices.md#cmos-clock)), read once per operation. Creating a
+  file (13 or 25) or a directory (22) sets its creation, modification and access dates to that time; a new
+  directory's `.` and `..` entries get the same times. Truncating a file (opening it for writing) and every write of
+  1 byte or more set the modification time and the access date (and the archive bit). The modification time keeps
+  FAT's 2-second steps (an odd second rounds down); the creation time is exact to the second through its
+  hundredths byte. The access date is updated on writes only. A rename or move keeps every time field; reads, seeks,
+  stat, readdir, unlink, rmdir and writes of 0 bytes change none. The time is stored as the clock holds it, with no
+  time zone, the same time `date` shows; the clock has no century, so its years are 2000-2099. If the clock can't be
+  read, the time is 1980-01-01 00:00 and the kernel log gets one warning per boot.
 
 | Error | Value | When |
 |---|---|---|

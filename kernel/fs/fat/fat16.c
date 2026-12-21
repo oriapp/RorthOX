@@ -1,4 +1,5 @@
 #include "fat16.h"
+#include "fattime.h"
 #include "vfat.h"
 #include "rorthox/file.h"
 #include "config.h"
@@ -11,6 +12,7 @@
 #include "kernel.h"
 #include "include/kernel/err.h"
 #include "include/kernel/klog.h"
+#include "include/kernel/time/rtc.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <limits.h>
@@ -1848,12 +1850,43 @@ static int fat16_commit_item(struct disk *disk, int pos, struct fat_directory_it
     return res;
 }
 
-static void fat16_modified(struct fat_directory_item *item)
+// The time of the operation that is running. IF=0, fs_lock held; rtc_read never blocks. One call
+// per operation: at most one clock read per syscall. A clock that can't be read gives 1980-01-01.
+static void fat16_now(struct fat_stamp *now)
+{
+    static int warned;
+    struct rorthox_time time;
+    if (rtc_read(&time) == 0 && fat_time_encode(&time, now) == 0)
+    {
+        return;
+    }
+    now->date = FAT_EPOCH_DATE;
+    now->time = 0;
+    now->tenths = 0;
+    if (!warned)
+    {
+        warned = 1;
+        klog_warn("fat16", "clock unreadable, new times are 1980-01-01");
+    }
+}
+
+static void fat16_modified(struct fat_directory_item *item, const struct fat_stamp *now)
 {
     item->attribute |= FAT_FILE_ARCHIVED;
-    item->last_mod_date = 0x0021;
-    item->last_mod_time = 0;
-    item->last_access = 0x0021;
+    item->last_mod_date = now->date;
+    item->last_mod_time = now->time;
+    item->last_access = now->date;
+}
+
+// A new entry: created and last modified now. The attribute is the caller's.
+static void fat16_created(struct fat_directory_item *item, const struct fat_stamp *now)
+{
+    item->creation_time_tenths_of_a_sec = now->tenths;
+    item->creation_time = now->time;
+    item->creation_date = now->date;
+    item->last_mod_date = now->date;
+    item->last_mod_time = now->time;
+    item->last_access = now->date;
 }
 
 // Reserve the full list before changing any sector. The bitmap detects loops before reclaim.
@@ -1986,7 +2019,9 @@ static int fat16_truncate(struct disk *disk, struct fat_item *item)
     struct fat_directory_item empty = *item->item;
     empty.low_16_bits_first_cluster = 0;
     empty.filesize = 0;
-    fat16_modified(&empty);
+    struct fat_stamp now;
+    fat16_now(&now);
+    fat16_modified(&empty, &now);
     res = fat16_commit_item(disk, item->entry_pos, &empty);
     if (res < 0)
     {
@@ -2129,8 +2164,10 @@ static struct fat_item *fat16_create(struct disk *disk, struct path_part *path)
             entry.filename[base++] = c;
         }
     }
-    entry.creation_date = 0x0021;
-    fat16_modified(&entry);
+    struct fat_stamp now;
+    fat16_now(&now);
+    fat16_created(&entry, &now);
+    entry.attribute |= FAT_FILE_ARCHIVED;
     result = fat16_new_fat_item_for_directory_item(disk, &entry);
     if (!result)
     {
@@ -2537,8 +2574,10 @@ static struct fat_item *fat16_create_extended(struct disk *disk, struct path_par
             return ERR_PTR(-EIO);
         }
     }
-    entry.creation_date = 0x0021;
-    fat16_modified(&entry);
+    struct fat_stamp now;
+    fat16_now(&now);
+    fat16_created(&entry, &now);
+    entry.attribute |= FAT_FILE_ARCHIVED;
     struct fat_item *item = fat16_new_fat_item_for_directory_item(disk, &entry);
     if (!item)
     {
@@ -2898,9 +2937,10 @@ static int fat16_rename(struct disk *disk, struct path_part *source, struct path
         return res;
     }
     entry.reserved = 0;
+    // FAT has no change time: a rename keeps every time field
     if (!directory)
     {
-        fat16_modified(&entry);
+        entry.attribute |= FAT_FILE_ARCHIVED;
     }
     uint8_t records[20][32];
     if (count)
@@ -3003,9 +3043,10 @@ static int fat16_mkdir(struct disk *disk, struct path_part *path)
         }
     }
     entry.attribute = FAT_FILE_SUBDIRECTORY;
-    entry.creation_date = 0x0021;
-    entry.last_mod_date = 0x0021;
-    entry.last_access = 0x0021;
+    // Before the dots copy it, so "." and ".." carry the directory's times
+    struct fat_stamp now;
+    fat16_now(&now);
+    fat16_created(&entry, &now);
     struct fat_slot_reservation slots;
     res = fat16_reserve_slots(disk, parent, count + 1, &slots);
     if (res < 0)
@@ -3219,7 +3260,9 @@ static int fat16_write_bytes(struct disk *disk, void *private_data, const void *
         item.low_16_bits_first_cluster = chain[0];
     }
     item.filesize = size;
-    fat16_modified(&item);
+    struct fat_stamp now;
+    fat16_now(&now);
+    fat16_modified(&item, &now);
     res = fat16_commit_item(disk, desc->item->entry_pos, &item);
     if (res == 0)
     {

@@ -1,6 +1,7 @@
 // CMOS clock reader (MC146818A data sheet; QEMU's hw/rtc/mc146818rtc.c behaves the same). Called with
 // interrupts off; it never waits for anything but a bounded number of status reads.
 #include "include/kernel/time/rtc.h"
+#include "include/kernel/assert.h"
 #include "io/io.h"
 #include "status.h"
 #include <stdint.h>
@@ -66,6 +67,7 @@ static int rtc_decode_hour(uint8_t value, uint8_t status_b)
 
 int rtc_read(struct rorthox_time *out)
 {
+    KASSERT(irqs_disabled()); // the index/data port pair is atomic only with IF=0
     if (!(rtc_register(RTC_STATUS_D) & RTC_STATUS_D_VALID))
     {
         return -EIO;

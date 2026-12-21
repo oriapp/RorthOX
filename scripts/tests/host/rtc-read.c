@@ -33,6 +33,17 @@ int host_snprintf(char *str, unsigned long size, const char *format, ...) __asm_
 #include "time/rtc/rtc.c"
 #include "cmos-model.h"
 
+// rtc.c asserts that interrupts are off, as they are in the kernel.
+int irqs_disabled(void)
+{
+    return 1;
+}
+void PANIC(const char *msg, const char *file, int line)
+{
+    printf("PANIC: %s at %s:%d\n", msg, file, line);
+    _exit(70);
+}
+
 #define PAGE 4096UL
 #define STUCK_LIMIT (2L * RTC_READ_TRIES * (RTC_UIP_POLLS + 8) + 10)
 

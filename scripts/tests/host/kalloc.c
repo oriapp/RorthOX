@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "kalloc.h"
+#include "host-rtc.h"
 #include "status.h"
 
 #include <dlfcn.h>
@@ -598,4 +599,20 @@ __attribute__((weak)) void PANIC(const char *msg, const char *file, int line)
 {
     fprintf(stderr, "PANIC: %s at %s:%d\n", msg, file, line);
     abort();
+}
+
+// kernel/fs/fat/fat16.c stamps files with kernel/time/rtc/rtc.c's clock. Here the clock answers
+// host_rtc_result (-EIO until a check sets it) and, on 0, host_rtc_time; host_rtc_reads counts
+// the calls (host-rtc.h). Weak, so a check can bring the real rtc.c or its own.
+struct rorthox_time host_rtc_time;
+int host_rtc_result = -EIO;
+int host_rtc_reads;
+__attribute__((weak)) int rtc_read(struct rorthox_time *out)
+{
+    host_rtc_reads++;
+    if (host_rtc_result == 0)
+    {
+        *out = host_rtc_time;
+    }
+    return host_rtc_result;
 }

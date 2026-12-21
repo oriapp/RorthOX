@@ -63,6 +63,8 @@ and marks them read-only: opening them for writing or appending returns `-ERDONL
 clear the flag first (`mattrib -i bin/os.bin -r ::shell.elf`). Programs marked `image := bin` (`ls`, `cat`, `echo`,
 `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit`, `worm`) go into `0:/bin/` the same way, also read-only.
 The `bin` directory itself is read-only too, so nothing can be added to it, renamed in or out of it, or removed from it.
+Every file and directory the build puts in the image is dated 2000-01-01 00:00 (`IMAGE_DATE_EPOCH` in `config.mk`,
+or `SOURCE_DATE_EPOCH` when it is set), taken as UTC, so the image is the same on any machine and in any time zone.
 
 The root has 511 file slots after its volume-label entry; unlike subdirectories it cannot grow. Each file
 uses whole 2 KiB clusters (numbers 2–8,091). The BPB and image length agree; the kernel still checks the

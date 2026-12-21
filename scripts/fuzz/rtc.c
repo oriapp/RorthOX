@@ -25,6 +25,17 @@
 
 void abort(void) __attribute__((noreturn));
 
+// rtc.c asserts that interrupts are off, as they are in the kernel.
+int irqs_disabled(void)
+{
+    return 1;
+}
+void PANIC(const char *msg, const char *file, int line)
+{
+    printf("fuzz rtc: PANIC: %s at %s:%d\n", msg, file, line);
+    abort();
+}
+
 #define REGISTERS 7
 #define MAX_READS (1UL + RTC_READ_TRIES * 2UL * (RTC_UIP_POLLS + REGISTERS))
 

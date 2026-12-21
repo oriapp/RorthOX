@@ -16,7 +16,8 @@ import struct
 import subprocess
 import sys
 
-ENV = dict(os.environ, MTOOLS_SKIP_CHECK='1', LC_ALL='C')
+# mtools dates every fixture file 2023-11-14 22:13:20 UTC, so the renames have a time to keep.
+ENV = dict(os.environ, MTOOLS_SKIP_CHECK='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='1700000000')
 LONG_FILE = 'A file with a long name.txt'
 LONG_DIR = 'A directory with a long name'
 FILES = [('KEEP.TXT', b'keep'), (LONG_FILE, b'long file\n'), ('SHORT.TXT', b'short\n'), ('RO.TXT', b'ro'),
@@ -283,8 +284,9 @@ def check(image, before):
            [k for k in same if ra[k] != rb[k]])
         ok('%s: NTRes 0' % new, rb[12] == 0)
         if not is_dir:
-            ok('%s: archive bit and fixed dates' % new, rb[11] & 0x20 and rb[18:20] == b'\x21\x00' and
-               rb[22:24] == b'\0\0' and rb[24:26] == b'\x21\x00', rb[18:26].hex())
+            # A rename keeps every time field: mtools dated the fixtures (not 1980, so a reset shows).
+            ok('%s: archive bit set, time fields unchanged' % new, rb[11] & 0x20 and ra[13:20] == rb[13:20] and
+               ra[22:26] == rb[22:26] and ra[24:26] != b'\x21\x00', (ra[13:26].hex(), rb[13:26].hex()))
         ch_a = chain(a, g, first_cluster(rec_a))
         ok('%s: same chain %s in FAT 1 and FAT 2' % (new, ch_a),
            ch_a == chain(b, g, first_cluster(rec_b)) == chain(b, g, first_cluster(rec_b), 1))
