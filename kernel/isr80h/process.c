@@ -16,6 +16,7 @@
 #include "memory/heap/kheap.h"
 #include "include/kernel/time/pit.h"
 #include "include/kernel/sys.h"
+#include "include/kernel/assert.h"
 #include "include/kernel/tty.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/kconfig.h"
@@ -68,8 +69,27 @@ static int isr80h_load_program(const char *name, struct process **process, struc
     return -EIO;
 }
 
+// Hands the console's keys from caller to child, the program caller has just started (6, 7 and
+// spawn), with IF=0 after the load. Only the keyboard owner hands the keys on: a caller in the
+// background starts a background child, so it can't take the keys from the program in front. The
+// owner is read here, not before the load: the load may block, and the keys may have come back
+// meanwhile. A caller with a kill pending (Ctrl+C during the load) keeps them too, so they go
+// back to its predecessor when it ends instead of staying with the new program.
+static void isr80h_give_keyboard(struct process *caller, struct process *child)
+{
+    KASSERT(irqs_disabled() && child->console == caller->console);
+    if (process_keyboard_owner(caller->console) == caller && !caller->kill_pending)
+    {
+        process_switch(child);
+        return;
+    }
+
+    klog_debug("proc", "pid %d starts %d without the keyboard", caller->pid, child->pid);
+}
+
 SYSCALL_DEFINE1(process_load_start, struct user_ptr, filename_address)
 {
+    struct process *caller = task_current()->process;
     char filename[RORTHOX_MAX_PATH];
     int res = task_copy_string_from_user(task_current(), filename_address, filename, sizeof(filename));
     if (res < 0)
@@ -92,7 +112,7 @@ SYSCALL_DEFINE1(process_load_start, struct user_ptr, filename_address)
         goto out;
     }
 
-    process_switch(process);
+    isr80h_give_keyboard(caller, process);
     task_enter_user(process->task); // change all the CPU registers and drop us to lower privilege state
 
 out:
@@ -154,6 +174,7 @@ out:
 SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
 {
     struct task *task = task_current();
+    struct process *caller = task->process;
     struct command_argument *arguments = isr80h_copy_command_arguments(task, root);
     if (IS_ERR(arguments))
     {
@@ -176,7 +197,7 @@ SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
         return res;
     }
 
-    process_switch(process);
+    isr80h_give_keyboard(caller, process);
     task_enter_user(process->task);
 
     return 0;
@@ -342,11 +363,9 @@ SYSCALL_DEFINE6(spawn, struct user_ptr, path_address, struct user_ptr, argv, uns
     }
     // As for 7: the caller's trace request goes to the child.
     trace_process_start(child, caller);
-    // Only the keyboard owner hands the keys on: a caller in the background starts a background
-    // child either way, so it can't take the keys from the program in front.
-    if (!(flags & RORTHOX_SPAWN_BACKGROUND) && process_keyboard_owner(caller->console) == caller)
+    if (!(flags & RORTHOX_SPAWN_BACKGROUND))
     {
-        process_switch(child);
+        isr80h_give_keyboard(caller, child);
     }
     res = child->pid;
 

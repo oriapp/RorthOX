@@ -220,6 +220,12 @@ int process_switch(struct process *process)
     return 0;
 }
 
+// The caller has its console's keyboard, so 6 and 7 hand it to the program they start.
+struct process *process_keyboard_owner(int console)
+{
+    return &caller_process;
+}
+
 void task_enter_user(struct task *task)
 {
     if (task != &child_task)

@@ -7,16 +7,23 @@
  *                            get different pids, a relative path after chdir, then the keyboard:
  *                            a BACKGROUND child leaves it with the caller (a key sent after
  *                            "# ready spawntst" must reach it), a foreground spawn by a BACKGROUND
- *                            child leaves it with the caller too, a foreground child takes it
+ *                            child leaves it with the caller too, and so do syscalls 7 and 6 called
+ *                            by a BACKGROUND child (nest7, nest6); syscall 6 called by the caller
+ *                            itself, which has the keys, hands them to the new program (a key sent
+ *                            after its "# ready spchild" reaches it; the next, sent once the caller
+ *                            has its keys back, reaches the caller); a foreground child takes it
  *   spawntst.elf refuse      every refusal (flags, blocks, environments, pointers, paths, a missing
  *                            file, a text file), aimed at taptest.elf; then BACKGROUND children
  *                            until -EISTKN ("# slots <n>"), which end when 0:/GO.TXT exists
  *   spchild.elf report ...   "# report <pid> cwd=<dir> argv=<w0>,<w1>,... env=<e0>|<e1>|..."
- *   spchild.elf keys <file>  "# ready spchild", then polls for a key until it gets one or <file>
- *                            exists: "# report-key <pid> <key>" (0 for none)
+ *   spchild.elf keys <file>  "# keys <pid> <file>", "# ready spchild", then polls for a key until it gets
+ *                            one or <file> exists: "# report-key <pid> <key>" (0 for none). A program
+ *                            started by syscall 6 has no arguments (argc 0) and runs "keys 0:/STOP6.TXT"
+ *   spchild.elf nest7 <file> runs "spchild.elf keys <file>" through syscall 7: "# nested7 <result>"
  *   spchild.elf hold <file>  waits until <file> exists, then ends with 0
  *   spchild.elf nest <file>  spawns "spchild.elf keys <file>" without the flag (a foreground spawn
  *                            by a caller in the background): "# nested <pid>"
+ *   spchild.elf nest6        starts "spchild.elf" through syscall 6 (argc 0, see keys)
  *   spawntst.elf wait        wait (scripts/tests/wait.sh): children that end with 0, 3, -1, by a
  *                            page fault and by breaking a pledge give exactly those statuses
  *                            (-EFAULT for the fault, -EPERM for the pledge); NOHANG
@@ -128,6 +135,7 @@ static int report(int argc, char **argv)
 
 static int keys(const char *stop)
 {
+    tap_note_string("keys", rorthox_getpid(), stop);
     tap_ready("spchild");
     int key = poll_key(stop);
     length = 0;
@@ -183,6 +191,39 @@ static int nest(const char *stop)
     return pid > 0 ? 0 : 1;
 }
 
+// Syscall 7, as rorthox_system_run (the library's way to start a program) calls it.
+static int nest7(const char *stop)
+{
+    char command[128] = "spchild.elf keys ";
+    strncpy(command + strlen(command), stop, sizeof(command) - strlen(command) - 1);
+    int res = rorthox_system_run(command);
+    tap_note("nested7", res);
+    return res == 7 ? 0 : 1;
+}
+
+// Syscall 6 returns nothing, and the program it starts has argc 0.
+static int nest6(void)
+{
+    rorthox_process_load_start("spchild.elf");
+    return 0;
+}
+
+// True while this process has its console's keys (process_list's keyboard flag).
+static bool has_keyboard(void)
+{
+    struct rorthox_process_info list[32];
+    int self = rorthox_getpid();
+    int count = rorthox_process_list(list, sizeof(list));
+    for (int i = 0; i < count && i < 32; i++)
+    {
+        if (list[i].pid == self)
+        {
+            return list[i].flags & RORTHOX_PROCESS_KEYBOARD;
+        }
+    }
+    return false;
+}
+
 static void expect(const char *what, int res, int want)
 {
     if (res == want)
@@ -231,6 +272,42 @@ static int successes(void)
     tap_ok(key == 'n', "a foreground spawn by a BACKGROUND child leaves the keyboard with the caller");
     tap_note("key", key);
     create("0:/STOP3.TXT");
+
+    // Syscall 7 by a BACKGROUND child: the keys stay here as well.
+    int nested7 = spawn_words("0:/spchild.elf", "spchild.elf nest7 0:/STOP5.TXT", 0, RORTHOX_SPAWN_BACKGROUND);
+    tap_ok(nested7 > 0, "spawn a BACKGROUND child that starts a program through syscall 7");
+    tap_ready("spawntst");
+    key = poll_key(0);
+    tap_ok(key == 'q', "syscall 7 by a BACKGROUND child leaves the keyboard with the caller");
+    tap_note("key", key);
+    create("0:/STOP5.TXT");
+
+    // Syscall 6 by this process, which has the keys: the new program takes them and the first key is
+    // its. We wait until the keys are back here (its end hands them back); then the second key, sent
+    // after our marker, is ours. If 6 kept the keys, the first key reaches us at once and the check
+    // fails; STOP6.TXT then lets the program end.
+    rorthox_process_load_start("spchild.elf");
+    for (int i = 0; i < POLLS && !has_keyboard(); i++)
+    {
+        sleep(10);
+    }
+    tap_ready("spawntst");
+    key = poll_key(0);
+    tap_ok(key == 'h', "syscall 6 by the keyboard's owner hands the keys on, and they come back");
+    tap_note("key", key);
+    if (key != 'h')
+    {
+        create("0:/STOP6.TXT");
+    }
+
+    // Syscall 6 by a BACKGROUND child: the keys stay here. Its program ends when STOP6.TXT exists.
+    int nested6 = spawn_words("0:/spchild.elf", "spchild.elf nest6", 0, RORTHOX_SPAWN_BACKGROUND);
+    tap_ok(nested6 > 0, "spawn a BACKGROUND child that starts a program through syscall 6");
+    tap_ready("spawntst");
+    key = poll_key(0);
+    tap_ok(key == 'p', "syscall 6 by a BACKGROUND child leaves the keyboard with the caller");
+    tap_note("key", key);
+    create("0:/STOP6.TXT");
 
     // Without the flag the child takes the keyboard: the next key is its.
     int foreground = spawn_words("0:/spchild.elf", "spchild.elf keys 0:/STOP2.TXT", 0, 0);
@@ -411,6 +488,11 @@ static int waits(void)
 
 int main(int argc, char **argv)
 {
+    if (argc < 1)
+    {
+        // Started by syscall 6, which passes no arguments.
+        return keys("0:/STOP6.TXT");
+    }
     const char *mode = argc > 1 ? argv[1] : "";
     if (same(mode, "code") && argc > 2)
     {
@@ -452,6 +534,14 @@ int main(int argc, char **argv)
     if (same(mode, "nest") && argc > 2)
     {
         return nest(argv[2]);
+    }
+    if (same(mode, "nest7") && argc > 2)
+    {
+        return nest7(argv[2]);
+    }
+    if (same(mode, "nest6"))
+    {
+        return nest6();
     }
     if (same(mode, "refuse"))
     {

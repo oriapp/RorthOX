@@ -152,8 +152,8 @@ timer tick or when the caller waits. It takes:
 - **env, env_len:** the child's environment, a block as `get_environment` returns it (0 bytes = empty; `env` is
   then not read).
 - **flags:** bit 0, `RORTHOX_SPAWN_BACKGROUND`, leaves the keyboard with the caller. Without it the child gets the
-  keys, as with 6 and 7, but only from a caller that has them: a program in the background can't take the keys
-  from the one in front, so its children always start in the background. Any other bit is `-EINVARG`.
+  keys only from a caller that has them and has no kill pending (Ctrl+C during the load), as with 6 and 7: a program in the background can't take the keys from the
+  one in front, so its children always start in the background. Any other bit is `-EINVARG`.
 
 The child begins in the caller's current directory, with the caller's promises (pledge) and trace request, and
 its parent is the caller. The kernel copies the path and both blocks once and checks all of them before it loads
@@ -185,9 +185,8 @@ for a pid below 1 or an unknown flag, `-EFAULT` for a `status` the caller can't 
 record stays for a later `wait`.
 
 The keyboard goes back too: a process that ends while it has its console's keyboard hands it to the process it took
-it from (usually its parent, but a foreground child of a background program took it from the program in front), if
-that one is still alive; otherwise to the console's shell (the one the kernel started there at boot), and if that
-has ended too, to nobody: keys typed on that console are dropped.
+it from (the program that started it), if that one is still alive; otherwise to the console's shell (the one the
+kernel started there at boot), and if that has ended too, to nobody: keys typed on that console are dropped.
 
 ## Listing processes
 
@@ -243,7 +242,7 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   screen, on the screen or not. A console that isn't shown keeps its text and cursor and gets them back when it
   is shown again. The kernel's boot lines go to console 1.
 - Keys go to the keyboard owner of the console on the screen. A program that starts another with 6, 7 or `spawn`
-  (in the foreground) hands it its console's keys; the keys of other consoles don't move.
+  (in the foreground) hands it its console's keys if it has them; the keys of other consoles don't move.
 - When a CPU exception or a pledge ends a program, `Process was terminated` goes to that program's console.
 - A kernel panic takes the console on the screen, and Alt+F1 to Alt+F4 no longer switch.
 
@@ -365,11 +364,7 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
 - **Any program can kill, list and watch.** `kill` has no ownership rule: any program with the `proc` promise (which
   starting a program needs too) can end any process but a console's shell, on any console, its own parent included.
   `process_list` has none either: the same program sees every process on every console, with its parent, state and
-  name. And it can take its console's keyboard (next item).
-- **Syscalls 6 and 7 take the keyboard without asking.** A program started with 6 or 7 gets its console's keys
-  whoever had them, so a background job (`prog &`) that runs another program this way takes the keys from the
-  program in front, which then waits until that child ends. `spawn` checks that the caller has the keys and doesn't
-  do this. Adding the check would change what 6 and 7 do, so it isn't there yet.
+  name.
 - **A console without a shell stays dead.** A console's shell is never ended by `kill` or Ctrl+C, but a CPU
   exception can still end it. Nothing hands that console's keys to anyone after that: they are dropped until reboot.
   Shift and Alt state, and the "key queue full" log line, are shared by all consoles, not kept per console.

@@ -471,9 +471,9 @@ static void process_unlink(struct process *process)
     int console = process->console;
     if (keyboard_owners[console] == process)
     {
-        // Back to the process that had the keys before this one took them, if it is still alive
-        // and on this console (usually the parent, but a foreground child of a background job
-        // took them from another), else to the console's leader, else to nobody.
+        // Back to the process that had the keys before this one took them (its starter: only the
+        // owner hands them on), if it is still alive and on this console, else to the console's
+        // leader, else to nobody.
         struct process *previous = process_find_pid(process->keyboard_from_pid);
         if (!previous || previous->console != console)
         {
