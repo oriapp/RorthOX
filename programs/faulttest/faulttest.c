@@ -264,9 +264,15 @@ static int owner(const char *tag)
 {
     char cmd[160];
     command(cmd, "probe", tag);
-    rorthox_system_run(cmd);
-    // Let the probe make its own allocations first: the sentinel then lands next to them.
-    sleep(500);
+    // Keep the command list until the end. Freeing it (as rorthox_system_run does when the probe
+    // is started) opens holes below the probe's pages, and whichever of the two programs allocates
+    // first would take them: the sentinel could then land in another 4 MiB region than the probe's.
+    struct command_argument *list = rorthox_parse_command(cmd, sizeof(cmd));
+    if (!list || rorthox_system(list) < 0)
+    {
+        say("faultowner", tag, "no probe", 0, 0);
+        return 1;
+    }
     uint8_t *sentinel = malloc(4096);
     volatile uint32_t *done = malloc(16);
     if (!sentinel || !done)
@@ -297,6 +303,7 @@ static int owner(const char *tag)
     }
     say("faultowner", tag, intact ? "sentinel intact" : "sentinel changed", 0, 0);
     tap_ok(intact, "the owner's page is unchanged");
+    rorthox_free_command(list);
     return tap_done();
 }
 
