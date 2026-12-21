@@ -9,8 +9,8 @@
  * geometry: "grow" (a volume with 512-byte or 2 KiB clusters: directories grow, the root never does)
  * or "legacy" (the untouched old layout: 64 root entries, 64 KiB clusters, no growth).
  * <initial.txt> lists what the image holds before the run, made with mtools by the script: one
- * line per object, tab separated, parents first: "D<TAB>/path<TAB>ALIAS" and
- * "F<TAB>/path<TAB>size<TAB>fnv64<TAB>ALIAS<TAB>ro". <final.txt> gets the same listing of the model
+ * line per object, tab separated, parents first: "D<TAB>/path<TAB>ALIAS<TAB>ro|rw" and
+ * "F<TAB>/path<TAB>size<TAB>fnv64<TAB>ALIAS<TAB>ro|rw". <final.txt> gets the same listing of the model
  * after the run, which the script compares with what mtools sees in <export.img>.
  *
  * Every operation is a record in a ledger (kind, policy, paths, sizes, seeds): create or truncate,
@@ -28,7 +28,8 @@
  * end of every run): names match case-insensitively by long name or
  * by short alias; an alias is the uppercase 8.3 name when the name is one, else six or fewer characters,
  * "~N" with the smallest N that no sibling alias or name spells, and the first three characters of the
- * extension; a rename that changes nothing but the spelling of the same record is 0; a directory never
+ * extension; a rename that changes nothing but the spelling of the same record is 0; a read-only
+ * directory takes no new, removed or renamed entries; a directory never
  * moves into its own subtree; open files can't be unlinked or renamed; a directory with children isn't
  * removed; the old open policy refuses names it doesn't know (not 8.3, 108 characters or more) and can't
  * grow a full directory. What the model can't know (the slot a record sits in) it never predicts: such
@@ -118,12 +119,18 @@ struct counters
 {
     int create, truncate, append, read, hwrite, hread, hseek, two_handles, unlink, mkdir, rmdir,
         rename_file, move_file, rename_dir, move_dir, long_names, alias_tails, grown,
-        refusals, busy, existing, same_record, legacy_ok, legacy_refused, legacy_full, checks, lists, long_paths, remounts, foreign_checks,
-        scn_full, scn_cursor, scn_busy, scn_drained, scn_skipped;   // fixed scenarios that ran to their end, and those that could not start
+        refusals, ro_dir, busy, existing, same_record, legacy_ok, legacy_refused, legacy_full, checks, lists, long_paths, remounts, foreign_checks,
+        scn_full, scn_cursor, scn_busy, scn_drained, scn_skipped; // fixed scenarios that ran to their end, and those that could not start
 };
 static struct counters cov;
 static int counting = 1;
 #define COUNT(f) do { if (counting) cov.f++; } while (0)
+
+// A read-only directory refuses new entries and takes entries out or renames them only with -ERDONLY (the root has no bit).
+static int parent_ro(int dir)
+{
+    return dir > 0 && nodes[dir].ro;
+}
 
 // short alias basis, written from the VFAT rules
 struct basis { int direct, lfn, length, ext_length; char base[8], ext[3]; };
@@ -345,6 +352,8 @@ static int m_open(const char *path, int mode, int policy, int *node, int *dir, c
         return E_FD;
     }
     if (mode == FILE_MODE_READ) return -ENOENT;
+    if (parent_ro(*dir))
+        return -ERDONLY; // before the name is looked at, in both policies
     static char upper_name[NAMEMAX];
     if (policy == FILE_OPEN_LEGACY)   // the old create stores its name in capitals
     {
@@ -552,6 +561,8 @@ static int exec_op(const struct op *o)
         if (expected != E_FD)
         {
             if (expected < 0 && expected != E_NEG) COUNT(refusals);
+            if (expected == -ERDONLY && parent_ro(dir) && m_find(dir, last) < 0)
+                COUNT(ro_dir); // a new name in a read-only directory
             if (o->policy == FILE_OPEN_LEGACY) { if (expected == -EINVARG) COUNT(legacy_refused); else if (expected == E_NEG) COUNT(legacy_full); }
             return 0;
         }
@@ -638,13 +649,21 @@ static int exec_op(const struct op *o)
         if (res < 0) expected = res;
         else if (nodes[node].isdir)
             expected = -EISDIR;
-        else if (nodes[node].ro) expected = -ERDONLY;
+        else if (nodes[node].ro || parent_ro(dir))
+            expected = -ERDONLY;
         else if (m_busy(node)) expected = -EISTKN;
         else expected = 0;
         int got = file_unlink(o->a);
         if (got != expected) { why_expected = expected; why_got = got; FAIL("unlink %s returned %d, expected %d", o->a, got, expected); }
         if (expected == 0) { m_drop(node); COUNT(unlink); }
-        else { COUNT(refusals); if (expected == -EISTKN) COUNT(busy); }   // an unlink has no target: -EISTKN is an open file
+        else
+        {
+            COUNT(refusals);
+            if (expected == -EISTKN)
+                COUNT(busy); // an unlink has no target: -EISTKN is an open file
+            if (expected == -ERDONLY && !nodes[node].ro)
+                COUNT(ro_dir); // only the directory's bit refuses it
+        }
         return 0;
     }
     case OP_MKDIR:
@@ -662,7 +681,7 @@ static int exec_op(const struct op *o)
             {
                 char alias[13];
                 int lfns;
-                expected = m_alias(dir, last, alias, &lfns);
+                expected = parent_ro(dir) ? -ERDONLY : m_alias(dir, last, alias, &lfns);
                 if (expected == 0 && dir == 0 && (m_slots(0) + 1 + lfns > root_cap)) return 0;
             }
         }
@@ -673,7 +692,12 @@ static int exec_op(const struct op *o)
             if (m_new(dir, last, 1) < 0) FAIL("model: no room for a new node");
             COUNT(mkdir);
         }
-        else COUNT(refusals);
+        else
+        {
+            COUNT(refusals);
+            if (expected == -ERDONLY)
+                COUNT(ro_dir);
+        }
         return 0;
     }
     case OP_RMDIR:
@@ -683,19 +707,25 @@ static int exec_op(const struct op *o)
         if (res < 0) expected = res;
         else if (!nodes[node].isdir)
             expected = -ENOTDIR;
-        else if (nodes[node].ro) expected = -ERDONLY;
+        else if (nodes[node].ro || parent_ro(dir))
+            expected = -ERDONLY;
         else if (m_children(node))
             expected = -ENOTEMPTY;
         else expected = 0;
         int got = file_rmdir(o->a);
         if (got != expected) { why_expected = expected; why_got = got; FAIL("rmdir %s returned %d, expected %d", o->a, got, expected); }
         if (expected == 0) { m_drop(node); COUNT(rmdir); }
-        else COUNT(refusals);
+        else
+        {
+            COUNT(refusals);
+            if (expected == -ERDONLY && !nodes[node].ro)
+                COUNT(ro_dir);
+        }
         return 0;
     }
     case OP_RENAME:
     {
-        int expected, src, sdir, ddir, found = -1, open_file = 0;
+        int expected, src, sdir, ddir, found = -1, open_file = 0, by_parent = 0;
         const char *slast, *dlast;
         res = m_lookup(o->a, &src, &sdir, &slast);
         if (res < 0) expected = res;
@@ -708,7 +738,21 @@ static int exec_op(const struct op *o)
                 found = m_find(ddir, dlast);
                 if (found >= 0)
                     expected = found == src ? 0 : -EEXIST;
-                else if (nodes[src].ro || m_busy(src)) { open_file = !nodes[src].ro; expected = nodes[src].ro ? -ERDONLY : -EISTKN; }
+                else if (nodes[src].ro || parent_ro(sdir))
+                {
+                    by_parent = !nodes[src].ro;
+                    expected = -ERDONLY;
+                }
+                else if (m_busy(src))
+                {
+                    open_file = 1;
+                    expected = -EISTKN;
+                }
+                else if (parent_ro(ddir))
+                {
+                    by_parent = 1;
+                    expected = -ERDONLY;
+                }
                 else
                 {
                     char alias[13];
@@ -725,6 +769,8 @@ static int exec_op(const struct op *o)
         if (expected != 0)
         {
             COUNT(refusals);
+            if (by_parent)
+                COUNT(ro_dir);
             if (open_file) COUNT(busy);                          // refused because the source is open
             else if (expected == -EEXIST)
                 COUNT(existing); // refused because the target name is taken
@@ -805,6 +851,8 @@ static void load_initial(void)
             for (char *d = f[3]; *d; d++) nodes[nd].hash = nodes[nd].hash * 16 + (*d <= '9' ? *d - '0' : *d - 'a' + 10);
             nodes[nd].ro = n > 5 && f[5][1] == 'o';
         }
+        else
+            nodes[nd].ro = n > 3 && f[3][1] == 'o';
         // *eol restored not needed: the initial text is parsed once per run on a copy
         p = eol + 1;
     }
@@ -1458,7 +1506,8 @@ static void write_manifest(const char *path)
         full[0] = 0;
         for (int d = depth - 1; d >= 0; d--) { scat(full, "/", 8192); scat(full, nodes[chain[d]].name, 8192); }
         static char line[8192 + 128];
-        if (nodes[i].isdir) SP(line, "D\t%s\t%s\n", full, nodes[i].alias);
+        if (nodes[i].isdir)
+            SP(line, "D\t%s\t%s\t%s\n", full, nodes[i].alias, nodes[i].ro ? "ro" : "rw");
         else
         {
             unsigned long long h = nodes[i].opaque ? nodes[i].hash : fnv(nodes[i].data, nodes[i].size, FNV0);
@@ -1524,12 +1573,12 @@ int main(int argc, char **argv)
     printf("fat-random: seed %u geometry %s: %d operations, %d full verifications, 0 differences\n", seed, argv[7], ledger_n, cov.checks);
     if (cov.foreign_checks) printf("fat-random: the old create beside a long name with another alias: two records answer, the extended open gives -EIO\n");
     printf("coverage: create=%d truncate=%d append=%d read=%d hwrite=%d hread=%d hseek=%d two_handles=%d unlink=%d mkdir=%d rmdir=%d "
-           "rename_file=%d move_file=%d rename_dir=%d move_dir=%d long_names=%d alias_tails=%d grown=%d refusals=%d busy=%d "
+           "rename_file=%d move_file=%d rename_dir=%d move_dir=%d long_names=%d alias_tails=%d grown=%d refusals=%d ro_dir=%d busy=%d "
            "existing=%d same_record=%d legacy_ok=%d legacy_refused=%d legacy_full=%d lists=%d "
            "scn_full=%d scn_cursor=%d scn_busy=%d scn_drained=%d scn_skipped=%d\n",
            cov.create, cov.truncate, cov.append, cov.read, cov.hwrite, cov.hread, cov.hseek, cov.two_handles, cov.unlink,
            cov.mkdir, cov.rmdir, cov.rename_file, cov.move_file, cov.rename_dir, cov.move_dir, cov.long_names,
-           cov.alias_tails, cov.grown, cov.refusals, cov.busy, cov.existing, cov.same_record, cov.legacy_ok, cov.legacy_refused,
+           cov.alias_tails, cov.grown, cov.refusals, cov.ro_dir, cov.busy, cov.existing, cov.same_record, cov.legacy_ok, cov.legacy_refused,
            cov.legacy_full, cov.lists, cov.scn_full, cov.scn_cursor, cov.scn_busy, cov.scn_drained, cov.scn_skipped);
     return 0;
 }

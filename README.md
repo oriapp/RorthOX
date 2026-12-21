@@ -24,7 +24,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 16 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
 - **Syscalls:** 43 calls, numbered 0 to 42 (39 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).
 - **Console and keyboard:** VGA text on four consoles (Alt+F1 to Alt+F4, a shell on each), a kernel `printf`, a PS/2 keyboard with lock keys and a keypad that works with Num Lock on or off, and a shell with line editing, history and Tab completion ([processes](docs/processes.md#consoles), [devices](docs/devices.md#keyboard)).
-- **Shell and programs:** a current directory with relative paths, an environment with `PATH`, `spawn`/`wait` with exit statuses, background jobs (`&`), `ps`, Ctrl+C and `kill`, and the programs in `0:/bin` (`ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit`, `worm`) ([processes](docs/processes.md)).
+- **Shell and programs:** a current directory with relative paths, an environment with `PATH`, `spawn`/`wait` with exit statuses, background jobs (`&`), `ps`, Ctrl+C and `kill`, and the programs in the read-only `0:/bin` (`ls`, `cat`, `echo`, `clear`, `rm`, `mv`, `mkdir`, `rmdir`, `date`, `uptime`, `ps`, `edit`, `worm`) ([processes](docs/processes.md)).
 - **Program lookup:** the shell searches the directories in `PATH` (and tries `.elf`); syscalls 6 and 7 search `PROGRAM_SEARCH_PATHS` ([processes](docs/processes.md#program-lookup)).
 
 ## Documentation

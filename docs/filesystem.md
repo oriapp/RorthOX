@@ -23,7 +23,7 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
   an ASCII 8.3 name: 1-8 characters, optionally a dot and 1-3 more, printable ASCII without spaces or
   `" * + , : ; < = > ? [ \ ] |`. Lower case is fine: names are matched without regard to case, and new files are
   stored in upper case. Anything else is `-EINVARG` before the disk is touched. A directory, or the root `0:/`, is
-  `-EISDIR` in every mode.
+  `-EISDIR` in every mode. A new file in a read-only directory is `-ERDONLY`, and nothing is written.
 - **Extended open (syscall 25)** takes the same modes, but accepts paths of up to 259 characters
   (260 bytes including NUL), with components of 1-255 characters. It uses the ASCII name rules described under
   [Listing directories](#listing-directories), except that root and all other directories are refused in every mode
@@ -96,7 +96,7 @@ in `include/rorthox/status.h` ([the list](errors.md)). Errors come back as negat
 | `EIO` | -1 | disk error, broken or inconsistent FAT data, unlink of a file with a damaged long name, rmdir of a directory with damaged entries, or writing after an earlier write error |
 | `EINVARG` | -2 | bad path, mode, origin or count; a seek outside the file; a rename of a directory into itself or below itself; rmdir or rename of the root |
 | `ENOMEM` | -3 | the kernel heap is full |
-| `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 25 or 22, unlink of a read-only file or rmdir of a read-only directory (or in a read-only directory), rename of a read-only file or directory (or in or into a read-only directory), or the disk can't be written |
+| `ERDONLY` | -6 | write or append on a read-only file, creation in a read-only parent through 13, 25 or 22, unlink of a read-only file or rmdir of a read-only directory (or in a read-only directory), rename of a read-only file or directory (or in or into a read-only directory), or the disk can't be written |
 | `EISTKN` | -8 | unlink, rmdir or rename of a file or directory that is open through a handle |
 | `ENOENT` | -10 | the file (for reading), the old name of a rename or a parent directory doesn't exist |
 | `EBADF` | -11 | not an open handle of this process, or the wrong kind of handle |

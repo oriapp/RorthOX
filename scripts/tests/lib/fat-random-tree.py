@@ -8,7 +8,7 @@
                                                written (long name Quarte~1.txt, alias ZZZZZZ~7.TXT)
 
 One line per object, tab separated, parents before children:
-  D  /path  ALIAS
+  D  /path  ALIAS  ro|rw
   F  /path  size  fnv64-hex  ALIAS  ro|rw
 Paths use the long name (the short one where there is none); ALIAS is what mdir shows as the short name.
 The FNV-1a 64 hash covers the bytes mtype reads from the file.
@@ -64,7 +64,7 @@ def listing(image):
         name = long_name if long_name else alias
         path = section + '/' + name
         if size == '<DIR>':
-            out.append(('D', path, alias))
+            out.append(('D', path, alias, 'ro' if attrs.get(path) else 'rw'))
         else:
             data = run('mtype', '-i', image, '::' + re.sub(r'([\[\]*?\\])', r'\\\1', path), binary=True)
             if len(data) != int(size):

@@ -1427,6 +1427,48 @@ static int c_dir_chain(void)
     return 0;
 }
 
+// A read-only directory (attribute 0x11, like 0:/bin in the shipped image) takes no new entries
+// through the legacy create (syscall 13), in WRITE and in APPEND, and the refused call writes
+// nothing: the image keeps every byte. An existing writable file inside it still opens for
+// writing, a writable directory inside it and a writable directory next to it still take new
+// files, and the READ of the refused name finds nothing.
+static int c_read_only_dir(void)
+{
+    int r = root_first_free + 6;
+    long c_ro[] = {F[14]}, c_in[] = {F[15]}, c_sub[] = {F[16]};
+    fx_dir(root_slot(r), "RODIR      ", c_ro, 1);
+    img[root_slot(r) + 11] = 0x11;
+    fx_file(dir_slot(F[14], 2), "INRO    TXT", SEED_NEW, 10, c_in, 1, 0x20);
+    fx_dir(dir_slot(F[14], 3), "SUB        ", c_sub, 1);
+    fx_scan_free();
+    mount();
+    unsigned char *before = malloc(img_sectors * SECTOR);
+    memcpy(before, img, img_sectors * SECTOR);
+    CHECK(file_open("0:/RODIR/NEW.TXT", FILE_MODE_WRITE) == -ERDONLY, "WRITE create in a read-only directory");
+    CHECK(file_open("0:/RODIR/NEW.TXT", FILE_MODE_APPEND) == -ERDONLY, "APPEND create in a read-only directory");
+    CHECK(file_open("0:/rodir/new2.txt", FILE_MODE_WRITE) == -ERDONLY, "create by another spelling of the directory");
+    CHECK(file_open("0:/RODIR/NEW.TXT", FILE_MODE_READ) == -ENOENT, "the refused name exists");
+    CHECK(ledger_writes() == 0 && memcmp(before, img, img_sectors * SECTOR) == 0, "a refused create changed the image");
+    free(before);
+    int fd = file_open("0:/RODIR/INRO.TXT", FILE_MODE_APPEND);
+    CHECK(fd > 0, "APPEND to an existing writable file in a read-only directory returned %d", fd);
+    fclose(fd);
+    fd = file_open("0:/RODIR/INRO.TXT", FILE_MODE_WRITE);
+    CHECK(fd > 0, "WRITE to an existing writable file in a read-only directory returned %d", fd);
+    fclose(fd);
+    fd = file_open("0:/RODIR/SUB/NEW.TXT", FILE_MODE_WRITE);
+    CHECK(fd > 0, "create in a writable directory inside a read-only one returned %d", fd);
+    fclose(fd);
+    fd = file_open("0:/DIR/NEW.TXT", FILE_MODE_WRITE);
+    CHECK(fd > 0, "create in a writable directory returned %d", fd);
+    fclose(fd);
+    fd = file_open("0:/NEWROOT.TXT", FILE_MODE_WRITE);
+    CHECK(fd > 0, "create in the root returned %d", fd);
+    fclose(fd);
+    CHECK(no_descriptors(), "descriptors left open");
+    return 0;
+}
+
 // Slots: deleted ones are reused, but not a deleted LFN slot, not a slot right after an LFN entry,
 // and a 0x00 slot whose next slot isn't 0x00 is refused (-EIO, nothing written). A volume label
 // or an LFN entry that reads like the name doesn't match it.
@@ -1974,40 +2016,41 @@ struct test_case
 };
 
 static const struct test_case cases[] = {
-    { "create and grow (crash cuts)", c_create_grow },
-    { "append and grow (crash cuts)", c_append_grow },
-    { "truncate and reuse (crash cuts)", c_truncate },
-    { "overwrite inside the file", c_overwrite },
-    { "two appenders and a reader", c_two_appenders },
-    { "truncate under open descriptors", c_truncate_others },
-    { "root cache and subdirectory", c_root_cache },
-    { "8.3 names", c_names },
-    { "targets", c_targets },
-    { "modes, zero counts, seek", c_modes_seek },
-    { "full root", c_full_root },
-    { "directory chain, full directory", c_dir_chain },
-    { "slots, LFN, label", c_slots },
-    { "long-name entry before the end marker", c_lfn_at_end },
-    { "capacity: last complete cluster", c_capacity },
-    { "capacity: smaller drive", c_small_capacity },
-    { "capacity: directory past the drive", c_slot_past_capacity },
-    { "capacity: drive past INT_MAX bytes", c_int_max },
-    { "geometry: four FAT copies", c_fat_copies },
-    { "geometry: hidden sectors", c_hidden_sectors },
-    { "no space", c_enospc },
-    { "FAT entries 0 and 1", c_reserved_entries },
-    { "FAT copies differ", c_mirror },
-    { "chain loop", c_loop },
-    { "chain too short", c_short },
-    { "link to a free cluster", c_to_free },
-    { "link to a bad cluster", c_to_bad },
-    { "cluster past the device", c_past },
-    { "size without a cluster", c_first0 },
-    { "first cluster 1", c_first1 },
-    { "overlong chain", c_overlong },
-    { "size 0 with a cluster", c_empty_owner },
-    { "allocation failures in WRITE opens", c_open_oom },
-    { "save images for mtools", c_save },
+    {"create and grow (crash cuts)", c_create_grow},
+    {"append and grow (crash cuts)", c_append_grow},
+    {"truncate and reuse (crash cuts)", c_truncate},
+    {"overwrite inside the file", c_overwrite},
+    {"two appenders and a reader", c_two_appenders},
+    {"truncate under open descriptors", c_truncate_others},
+    {"root cache and subdirectory", c_root_cache},
+    {"8.3 names", c_names},
+    {"targets", c_targets},
+    {"modes, zero counts, seek", c_modes_seek},
+    {"full root", c_full_root},
+    {"directory chain, full directory", c_dir_chain},
+    {"read-only directory takes no create", c_read_only_dir},
+    {"slots, LFN, label", c_slots},
+    {"long-name entry before the end marker", c_lfn_at_end},
+    {"capacity: last complete cluster", c_capacity},
+    {"capacity: smaller drive", c_small_capacity},
+    {"capacity: directory past the drive", c_slot_past_capacity},
+    {"capacity: drive past INT_MAX bytes", c_int_max},
+    {"geometry: four FAT copies", c_fat_copies},
+    {"geometry: hidden sectors", c_hidden_sectors},
+    {"no space", c_enospc},
+    {"FAT entries 0 and 1", c_reserved_entries},
+    {"FAT copies differ", c_mirror},
+    {"chain loop", c_loop},
+    {"chain too short", c_short},
+    {"link to a free cluster", c_to_free},
+    {"link to a bad cluster", c_to_bad},
+    {"cluster past the device", c_past},
+    {"size without a cluster", c_first0},
+    {"first cluster 1", c_first1},
+    {"overlong chain", c_overlong},
+    {"size 0 with a cluster", c_empty_owner},
+    {"allocation failures in WRITE opens", c_open_oom},
+    {"save images for mtools", c_save},
 };
 
 static int run_case(int (*run)(void), int kind, int n)

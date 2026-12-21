@@ -9,7 +9,8 @@
 # Three volumes, three fixed seeds each:
 #   2k      bin/os.bin as built: 2 KiB clusters, 512 root entries (directories grow, the root never does)
 #   512     a 16 MiB volume made by mkfs.fat with 512-byte clusters (16 slots per directory cluster, so every
-#           directory outgrows a cluster quickly), and a file in its root that another implementation could
+#           directory outgrows a cluster quickly), a read-only directory with a file and a directory in it, and a
+#           file in its root that another implementation could
 #           have written: the long name "Quarte~1.txt" with the short alias ZZZZZZ~7.TXT
 #   legacy  the untouched old layout from scripts/tests/lib/legacy-fat-image.py (64 KiB clusters, 64 root
 #           entries, no growth): the short-name file operations of the old open call run next to the
@@ -50,9 +51,9 @@ else
 fi
 check "host check built" "$OUT/host-build.txt" "built" line
 
-# coverage <log> <geometry>: lists the operation classes of the coverage line that fell short of their minimum.
+# coverage <log> <geometry> <volume>: lists the operation classes of the coverage line that fell short of their minimum.
 coverage() {
-    local line geometry="$2" name value minimum missing=""
+    local line geometry="$2" volume="$3" name value minimum missing=""
     line=$(grep -a '^coverage: ' "$1" | head -n 1 | sed 's/^coverage: //') || true
     [ -n "$line" ] || { echo "no coverage line"; return; }
     declare -A seen=()
@@ -71,6 +72,9 @@ coverage() {
     # The drained long directory (what catches an rmdir that looks at the first cluster only) must have run on
     # the growing volumes. A scenario that could not start is counted (scn_skipped) and shown in the log.
     if [ "$geometry" = grow ] && [ "${seen[scn_drained]:-0}" -lt 1 ]; then missing="$missing scn_drained=${seen[scn_drained]:-0}(<1)"; fi
+    # The shipped image has a read-only directory (0:/bin) and the 512 volume another: a refusal caused by that bit
+    # alone must have happened.
+    if [ "$geometry" = grow ] && [ "${seen[ro_dir]:-0}" -lt 1 ]; then missing="$missing ro_dir=${seen[ro_dir]:-0}(<1)"; fi
     echo "${missing# }"
 }
 
@@ -99,7 +103,7 @@ run_volume() {
             check "$run: the old create beside the foreign long name leaves two records for one name (-EIO to the extended open)" \
                 "$OUT/run-$run.log" "two records answer, the extended open gives -EIO"
         fi
-        gaps=$(coverage "$OUT/run-$run.log" "$geometry")
+        gaps=$(coverage "$OUT/run-$run.log" "$geometry" "$name")
         echo "${gaps:-none}" > "$OUT/run-$run.coverage.txt"
         check "$run: every operation class reached its minimum ($gaps)" "$OUT/run-$run.coverage.txt" "none" line
         if python3 -B "$TREE" compare "$OUT/run-$run.img" "$OUT/run-$run.final.txt" > "$OUT/run-$run.mtools.log" 2>&1; then
@@ -124,6 +128,13 @@ run_volume 2k "$OUT/fx/2k.img" grow 1500
 echo "fat-random: 512"
 mkfs.fat -F 16 -s 1 -n RORTHOX -C "$OUT/fx/512.img" 16384 > "$OUT/fx/mkfs.log" 2>&1 || { cat "$OUT/fx/mkfs.log"; exit 1; }
 python3 -B "$TREE" foreign "$OUT/fx/512.img"
+# A read-only directory with an empty file and an empty directory in it (the model knows an empty file's bytes, not
+# a bigger one's): its bit alone must refuse a removal or rename of them and a new name beside them (the files of
+# 0:/bin of the 2k volume are read-only themselves).
+: > "$OUT/fx/notes.txt"
+mmd -i "$OUT/fx/512.img" ::LOCKED ::LOCKED/SUB
+mcopy -i "$OUT/fx/512.img" "$OUT/fx/notes.txt" ::LOCKED/NOTES.TXT
+mattrib -i "$OUT/fx/512.img" +r ::LOCKED
 run_volume 512 "$OUT/fx/512.img" grow 1500
 
 echo "fat-random: legacy"

@@ -115,6 +115,7 @@ struct fat_directory
     int total;             // raw entry slots represented in item, including deleted slots
     int sector_pos;        // first sector where this fat directory data is
     int ending_sector_pos; // last secotr of where this fat directory is storing other directories and files
+    int read_only;         // its entry has the read-only attribute (never set for the root)
 };
 
 struct fat_item
@@ -822,6 +823,7 @@ struct fat_directory  *fat16_load_fat_directory(struct disk *disk, struct fat_di
         goto out;
     }
     directory->first_cluster = cluster;
+    directory->read_only = (item->attribute & FAT_FILE_READ_ONLY) != 0;
     int cluster_sector = fat16_cluster_to_sector(fat_private, cluster);
     int total_items = fat16_get_total_items_for_directory(disk, cluster_sector);
     if (total_items < 0)
@@ -2045,6 +2047,12 @@ static struct fat_item *fat16_create(struct disk *disk, struct path_part *path)
         }
         directory = parent->directory;
         path = path->next;
+    }
+    // A read-only directory takes no new entries, as for syscalls 25 and 22.
+    if (directory->read_only)
+    {
+        res = -ERDONLY;
+        goto out;
     }
     struct fat_directory_cursor cursor;
     res = fat16_directory_start(disk, directory->first_cluster, &cursor);

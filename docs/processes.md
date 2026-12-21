@@ -385,9 +385,10 @@ the others `# ready shell2` to `# ready shell4`. Alt+F1 to Alt+F4 put a console 
   stays in the parent's records, though, and `wait` for a new child that got the same pid would return that old
   status instead of waiting. Reaching it takes about two billion process starts, so I haven't seen it happen.
 - **A writable `PATH` directory can hold a planted command.** The shell takes the first match in `PATH`
-  order, `0:/bin/;0:/`. The programs in `0:/bin/` are read-only and come first, but the directory itself is not, so a program with `cpath`
-  can add a file there (say `0:/bin/ls`) and the shell runs it instead of the real one. The same goes for any other
-  writable directory on the list (`0:/`, or one you add with `set PATH=...`).
+  order, `0:/bin/;0:/`. `0:/bin/` and its programs are read-only, so nothing can shadow or replace them there. A
+  writable directory later in `PATH` (`0:/`, or one you add with `set PATH=...`) can still hold a command for a name
+  `0:/bin/` doesn't have. Syscalls 6 and 7 search `0:/` first (`PROGRAM_SEARCH_PATHS`), so for them a file in the
+  root still shadows a program in `0:/bin/`.
 - **Keyboard.** See [devices](devices.md#known-limitations): the LEDs were only tried in QEMU, a 1024-key queue,
   Pause swallows two bytes. Shift doesn't flip the keypad between digits and the navigation keys.
 - **Line editing.** The line reader returns on its own, as if Enter was pressed, once the caller's buffer is full.

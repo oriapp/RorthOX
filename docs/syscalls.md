@@ -124,7 +124,7 @@ blocks only this program for at least the requested milliseconds (rounded up to 
 
 ### 13 file_open
 
-opens a short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF. The path is absolute (`0:/A/B.TXT`), starts at the root (`/A`) or is relative to the current directory, with `.` and `..` resolved as for chdir; it has at most 107 characters before and after. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT); -EISDIR for a directory or the root `0:/` in any mode (was -EINVARG)
+opens a short (8.3) path and returns a handle (1-16); READ opens existing files, WRITE truncates or creates, APPEND creates or writes at EOF. The path is absolute (`0:/A/B.TXT`), starts at the root (`/A`) or is relative to the current directory, with `.` and `..` resolved as for chdir; it has at most 107 characters before and after. -EFAULT for a `path` the process can't read (was -EINVARG); -ENOTDIR for a file used as a directory in the path (was -EIO) or a file with a trailing `/`; a trailing `/` never creates a file (-ENOENT); -EISDIR for a directory or the root `0:/` in any mode (was -EINVARG); -ERDONLY for a new file in a read-only directory (was created)
 
 ### 14 file_read
 

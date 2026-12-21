@@ -444,6 +444,8 @@ $(BIN)/os.bin: $(BIN)/boot.bin $(BIN)/kernel.bin $(BUILD)/config/image-files.sha
 	@if [ -n "$(strip $(IMAGE_BIN_FILES))" ]; then \
 		mattrib -i $@ +r $(addprefix ::bin/,$(notdir $(IMAGE_BIN_FILES))); \
 	fi
+	# The directory too, so nothing can be added, renamed or removed in it.
+	mattrib -i $@ +r ::bin
 	mdir -i $@ ::
 
 cmd_cc = $(CROSS_COMPILE)gcc $(INCLUDES) $(KBUILD_OBJ_FLAGS_$@) $(KBUILD_CFLAGS) $(KBUILD_OBJ_CFLAGS_$@) -std=gnu99 -c $(srctree)/kernel/$*.c -o $@
