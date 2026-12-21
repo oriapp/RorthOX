@@ -3,6 +3,16 @@
 What changed in RorthOX, newest first. Each section is one batch of work; the short hash is the last code commit of it.
 There are no tagged releases. `git log` has the rest.
 
+## v0.11.0: File dates (2026-12-21)
+
+- Files and directories the kernel makes get their FAT creation, modified and access dates and times from the CMOS
+  clock, and writing to a file updates its modified and access times. Reads, renames and moves leave the times alone.
+  If the clock can't be read, the date stays 1980-01-01 00:00. The image build keeps its fixed dates, so it stays
+  reproducible. `fat-time` and `file-dates` test it.
+- The shell's prompt shows the current directory (`0:/bin> `); a long one is shortened from the left.
+- The `Codename Spectrum` line is gone and the banner shows `RorthOX v0.11.0`.
+- 176 tests now. Sizes are unchanged: `kernel.bin` 138,060 bytes (test), `os.bin` 16,879,616, ISO 5,261,312.
+
 ## Follow-ups to the shell batch (2026-12-21)
 
 - Syscalls 6 (`process_load_start`) and 7 (`invoke_system_command`) give the keyboard to the new program only when the

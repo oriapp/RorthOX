@@ -79,7 +79,7 @@ DEFAULT_PATH = 0:/bin/;0:/
 
 # Display identity and guest RAM (MiB)
 RORTHOX_NAME = RorthOX
-RORTHOX_VERSION = 1.0.0
+RORTHOX_VERSION = 0.11.0
 QEMU_RAM_MIB = 128
 
 # First of the 4 I/O ports of QEMU's isa-debug-exit device (syscall 27 and the test harness).

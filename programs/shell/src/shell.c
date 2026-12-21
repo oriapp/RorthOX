@@ -15,12 +15,15 @@
 // How much of a background program's name the shell keeps for its status line.
 #define SHELL_JOB_NAME_SIZE 32
 
-// The prompt before each line.
-#define SHELL_PROMPT "> "
+// The prompt is the current directory and "> "; a directory longer than this is shortened from the left.
+#define SHELL_PROMPT_DIR_MAX 38
+// The directory, "> " and the NUL.
+#define SHELL_PROMPT_SIZE (SHELL_PROMPT_DIR_MAX + 3)
 
 // Lines typed at this shell, for Up and Down; Tab completes words (complete.c).
 static struct rorthox_history history;
-static const struct rorthox_readline readline_options = {&history, shell_complete, SHELL_PROMPT};
+static char prompt[SHELL_PROMPT_SIZE] = "> ";
+static const struct rorthox_readline readline_options = {&history, shell_complete, prompt};
 
 // Programs started with a trailing '&' that haven't been reaped yet (pid 0: a free entry).
 struct shell_job
@@ -296,6 +299,43 @@ static void shell_run(char **words, bool background)
     }
 }
 
+// Writes "<current directory>> " to the prompt. A long directory keeps "..." and its last characters,
+// starting at a '/' when there is one; without a directory the prompt is just "> ".
+static void shell_make_prompt(void)
+{
+    char cwd[SHELL_PATH_SIZE];
+    if (rorthox_getcwd(cwd, sizeof(cwd)) < 0)
+    {
+        strcpy(prompt, "> ");
+        return;
+    }
+    const char *dir = cwd;
+    int length = strlen(cwd);
+    int out = 0;
+    if (length > SHELL_PROMPT_DIR_MAX)
+    {
+        dir = cwd + length - (SHELL_PROMPT_DIR_MAX - 3);
+        for (const char *p = dir; *p; p++)
+        {
+            if (*p == '/')
+            {
+                dir = p;
+                break;
+            }
+        }
+        prompt[out++] = '.';
+        prompt[out++] = '.';
+        prompt[out++] = '.';
+    }
+    while (*dir)
+    {
+        prompt[out++] = *dir++;
+    }
+    prompt[out++] = '>';
+    prompt[out++] = ' ';
+    prompt[out] = 0;
+}
+
 int main(int argc, char const *argv[])
 {
     // The kernel starts a shell on each console with CONSOLE=1 to 4. The marker before each prompt
@@ -308,11 +348,11 @@ int main(int argc, char const *argv[])
         ready[6] = 0;
     }
 
-    print("Codename Spectrum\n");
     print(RORTHOX_NAME " v" RORTHOX_VERSION "\n");
     while (1) {
         shell_reap();
-        print(SHELL_PROMPT);
+        shell_make_prompt();
+        print(prompt);
         tap_ready(ready);
         char buf[1024];
         rorthox_terminal_readline_history(buf, sizeof(buf), true, &readline_options);
