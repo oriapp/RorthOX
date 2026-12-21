@@ -37,7 +37,7 @@ cd "$(dirname "$0")/../.."
 . ./build/config/rorthox-config.env
 . ./scripts/tests/lib/heap-snapshot.sh
 require_unoptimized
-# The QEMU part runs on the 100 MiB process-budget profile (lib/pressure-profile.sh).
+# The QEMU part runs on the 4 GiB process-budget profile (lib/pressure-profile.sh).
 . ./scripts/tests/lib/pressure-profile.sh
 pressure_profile heap-oom.sh "$@"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"

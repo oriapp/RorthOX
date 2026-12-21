@@ -33,7 +33,7 @@ budget_profile_build() {
                 rm -rf "$stage"; echo 'budget profile: copying source failed' >&2; exit 1
             fi
             if ! awk '
-                /^PROCESS_HEAP_LIMIT_BYTES = / { print "PROCESS_HEAP_LIMIT_BYTES = 104857600"; found++; next }
+                /^PROCESS_HEAP_LIMIT_BYTES = / { print "PROCESS_HEAP_LIMIT_BYTES = 4294963200"; found++; next }
                 { print }
                 END { if (found != 1) exit 1 }
             ' "$stage/config.mk" > "$stage/config.mk.tmp"; then
@@ -46,9 +46,9 @@ budget_profile_build() {
                 echo "budget profile: build failed (see $root/budget-profile-build.log)" >&2
                 rm -rf "$stage"; exit 1
             fi
-            if ! grep -qxF '#define PROCESS_HEAP_LIMIT_BYTES 104857600' "$stage/build/config/rorthox-config.h" ||
-               ! grep -qxF 'PROCESS_HEAP_LIMIT_BYTES=104857600' "$stage/build/config/rorthox-config.env"; then
-                echo 'budget profile: built configuration is not 100 MiB' >&2
+            if ! grep -qxF '#define PROCESS_HEAP_LIMIT_BYTES 4294963200' "$stage/build/config/rorthox-config.h" ||
+               ! grep -qxF 'PROCESS_HEAP_LIMIT_BYTES=4294963200' "$stage/build/config/rorthox-config.env"; then
+                echo 'budget profile: built configuration is not the 4 GiB budget' >&2
                 rm -rf "$stage"; exit 1
             fi
             printf '%s\n' "$fingerprint" > "$stage/.source-fingerprint"

@@ -18,7 +18,6 @@ and return.
 | 0x0-0xFFF | not mapped (virtual), so a NULL access is a page fault |
 | 0x1000-0x1C07 | the BIOS memory map the boot sector leaves for the kernel (read once at boot, [boot.md](boot.md#the-memory-map)) |
 | 0x7C00 | boot sector |
-| 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |
 | 0x100000-0x121B4B | kernel image (`kernel.bin`, test and debug profiles, 138,060 bytes; release 113,452; the disk reserves 261,632) |
 | 0x122000-0x145403 | kernel `.bss` (test and debug profiles) |
@@ -26,7 +25,8 @@ and return.
 | 0x3FB000-0x3FEFFF | user stack (virtual, 16 KiB, top 0x3FF000) |
 | 0x400000-0x4FFFFF | user program load window (virtual) |
 | 0x500000-0x5FFFFF | kernel stacks for interrupts and syscalls from ring 3: 64 KiB per process id, slot `id` ends at 0x600000 - id x 0x10000 (TSS `esp0` is set to the running task's slot top; 16 slots use all of it), each with a 4 KiB canary at its bottom. The idle loop runs on the stack of the task that went idle; there is no separate idle stack |
-| 0x01000000-0x073FFFFF | kernel heap (100 MiB), so the machine needs 128 MiB of RAM |
+| 0x600000-0x600FFF | reserved guard block over the kernel stacks: a write past the top of slot 0 can't reach the heap's table |
+| 0x601000 and up | the kernel heap: every usable 4 KiB frame of the firmware's memory map up to 4 GiB. Its frame table (one byte per frame from address 0) sits at the start of the first usable region above 0x601000 that holds it |
 
 The values shared between C, NASM, the linker scripts and the shell scripts live in one place, `config.mk`: among
 others the codes of the special keys (`KEY_UP` = 0x100 to `KEY_PAGE_DOWN` = 0x109). It also
@@ -35,12 +35,12 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
 
 | Config key | Default | Constraint |
 |---|---:|---|
-| `PROCESS_HEAP_LIMIT_BYTES` | 8 MiB | Positive 4 KiB multiple no larger than the 100 MiB kernel heap; limits page-rounded process allocations, including copied arguments (not total process memory). |
-| `ELF_FILE_LIMIT_BYTES` | 8 MiB | Positive 4 KiB multiple no larger than the 100 MiB kernel heap; limits the ELF file buffer (not aggregate process memory). |
+| `PROCESS_HEAP_LIMIT_BYTES` | 8 MiB | Positive 4 KiB multiple within 32 bits; limits page-rounded process allocations, including copied arguments (not total process memory). |
+| `ELF_FILE_LIMIT_BYTES` | 8 MiB | Positive 4 KiB multiple within 32 bits; limits the ELF file buffer (not aggregate process memory). |
 
 ## What works
 
-- **Memory:** a block allocator for the kernel heap (100 MiB, 4 KiB blocks) that refuses requests it can't satisfy, and
+- **Memory:** a block allocator for the kernel heap (all usable RAM above 6 MiB, 4 KiB blocks) that refuses requests it can't satisfy, and
   one paging directory per process. Each process has an 8 MiB allocation budget, counting every `malloc` and copied
   argument allocation rounded up to 4 KiB. User `malloc` clears every byte of its backing pages, including trailing
   padding. A successful `free` returns its charge to the budget; programs that exit give their memory back.
@@ -81,6 +81,12 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
   and filesystem work are separate. One program can still exhaust the shared heap by
   starting children through syscalls 6 or 7: each child has an independent budget, and only a kill (syscall 42 or
   Ctrl+C, see [Ending a process](processes.md#ending-a-process)) frees what a child that never ends holds.
-- **Fixed memory layout.** The kernel heap is at 16 MiB and the machine needs 128 MiB of RAM; there's no BIOS
-  memory map, and the one GRUB passes is ignored. The boot sector turns A20 on itself before it loads the kernel to
+- **Memory layout.** The kernel heap is built from the firmware's memory map (E820 through the boot sector, or the
+  Multiboot map): its table has one byte per 4 KiB frame from address 0 to the end of the highest usable region, and
+  everything the map doesn't call usable, the first 6 MiB (kernel, boot stack, program window, kernel stacks) with a
+  4 KiB guard block over them and the table itself are reserved, never handed out. Memory above 4 GiB is left out. The kernel logs
+  `mem: <n> frames, <u> used, <f> free` at boot, and panics when no usable region above the guard block holds the table
+  or less than 5 MiB stays free (the kernel's 4 MiB of page tables and 1 MiB for the rest of the boot; about 12 MiB of
+  RAM). A failing allocation scans the whole table with interrupts off (262,112 entries with 1 GiB of
+  RAM). The boot sector turns A20 on itself before it loads the kernel to
   1 MiB, with the fast A20 port (0x92) only; on a machine where that port doesn't work it stops instead of booting.

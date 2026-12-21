@@ -8,7 +8,8 @@ static int heap_validate_table(void *ptr, void *end, struct heap_table *table)
 {
     int res = 0;
 
-    size_t table_size = (size_t)((uint8_t *)end - (uint8_t *)ptr);
+    // In integers: the heap starts at address 0, and end - ptr can pass PTRDIFF_MAX.
+    size_t table_size = (size_t)((uintptr_t)end - (uintptr_t)ptr);
     size_t total_blocks = table_size / RORTHOX_HEAP_BLOCK_SIZE;
     if (table->total != total_blocks)
     {
@@ -22,7 +23,7 @@ out:
 
 static bool heap_validate_alignment(void *ptr)
 {
-    return ((unsigned int)ptr % RORTHOX_HEAP_BLOCK_SIZE) == 0;
+    return ((uintptr_t)ptr % RORTHOX_HEAP_BLOCK_SIZE) == 0;
 }
 
 int heap_create(struct heap *heap, void *ptr, void *end, struct heap_table *table)
@@ -66,7 +67,7 @@ static uint32_t heap_align_value_to_upper(uint32_t val)
 
 static int heap_get_entry_type(HEAP_BLOCK_TABLE_ENTRY entry)
 {
-    return entry & 0x0f; // Get the first 4 bits (F = 1111)
+    return entry & HEAP_BLOCK_TABLE_ENTRY_TYPE_MASK;
 }
 
 int heap_get_start_block(struct heap *heap, uint32_t total_blocks)
@@ -106,7 +107,8 @@ int heap_get_start_block(struct heap *heap, uint32_t total_blocks)
 
 static void *heap_block_to_address(struct heap *heap, int block)
 {
-    return (uint8_t *)heap->saddr + (block * RORTHOX_HEAP_BLOCK_SIZE);
+    // In integers: saddr is 0 for the kernel heap, and arithmetic on a null pointer is undefined.
+    return (void *)((uintptr_t)heap->saddr + (uintptr_t)block * RORTHOX_HEAP_BLOCK_SIZE);
 }
 
 static void heap_mark_blocks_taken(struct heap *heap, int start_block, int total_blocks)
@@ -228,6 +230,55 @@ uint32_t heap_allocation_blocks(struct heap *heap, void *ptr)
         }
     }
     return count;
+}
+
+int heap_reserve(struct heap *heap, uint32_t start_block, uint32_t count)
+{
+    struct heap_table *table = heap->table;
+    if (start_block > table->total || count > table->total - start_block)
+    {
+        return -EINVARG;
+    }
+
+    for (uint32_t i = start_block; i < start_block + count; i++)
+    {
+        if (heap_get_entry_type(table->entries[i]) == HEAP_BLOCK_TABLE_ENTRY_TAKEN)
+        {
+            return -EINVARG;
+        }
+    }
+
+    for (uint32_t i = start_block; i < start_block + count; i++)
+    {
+        table->entries[i] = HEAP_BLOCK_TABLE_ENTRY_RESERVED;
+    }
+    return 0;
+}
+
+void heap_count(struct heap *heap, uint32_t *free, uint32_t *taken, uint32_t *reserved)
+{
+    uint32_t counts[3] = {0, 0, 0}; // free, taken, reserved: the entry types
+    for (size_t i = 0; i < heap->table->total; i++)
+    {
+        int type = heap_get_entry_type(heap->table->entries[i]);
+        if (type <= HEAP_BLOCK_TABLE_ENTRY_RESERVED)
+        {
+            counts[type]++;
+        }
+    }
+
+    if (free)
+    {
+        *free = counts[HEAP_BLOCK_TABLE_ENTRY_FREE];
+    }
+    if (taken)
+    {
+        *taken = counts[HEAP_BLOCK_TABLE_ENTRY_TAKEN];
+    }
+    if (reserved)
+    {
+        *reserved = counts[HEAP_BLOCK_TABLE_ENTRY_RESERVED];
+    }
 }
 
 void heap_free(struct heap *heap, void *ptr)

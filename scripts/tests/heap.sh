@@ -12,7 +12,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-# The QEMU part runs on the 100 MiB process-budget profile (lib/pressure-profile.sh).
+# The QEMU part runs on the 4 GiB process-budget profile (lib/pressure-profile.sh).
 . ./scripts/tests/lib/pressure-profile.sh
 pressure_profile heap.sh "$@"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-60}"

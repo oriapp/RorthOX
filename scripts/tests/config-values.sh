@@ -9,7 +9,8 @@
 #              (however spelled), zero-padded or non-numeric values, a value that wraps at 64 bits,
 #              a stack over the boot stack, limits that
 #              aren't a positive page multiple
-#   emitted    the kernel's C refuses a limit above the kernel heap
+#   emitted    the kernel's C builds with a limit at the largest 32-bit page multiple (the heap
+#              itself is sized from the memory map at boot)
 # Needs the cross compiler and the outputs of 'make all'.
 
 set -euo pipefail
@@ -86,19 +87,12 @@ c_build() {
         -o "$CFG/c.o" > "$CFG/c.log" 2>&1
 }
 compiles() { c_build "$@"; }
-refused_by_c() {
-    local rc=0
-    c_build "$@" || rc=$?
-    [ "$rc" -ne 0 ] && [ "$rc" -ne 99 ]
-}
 # The limits come from the kernel's own headers, read through the preprocessor.
 define() { printf '#include "isr80h/isr80h.h"\n' | i686-elf-gcc -E -dM -std=gnu99 -ffreestanding -I build/config -I kernel -x c - |
     awk -v n="$1" '$2 == n { $1 = $2 = ""; print }'; }
-heap=$(( $(define RORTHOX_HEAP_SIZE_BYTES) ))
 block=$(( $(define RORTHOX_HEAP_BLOCK_SIZE) ))
 for key in ELF_FILE_LIMIT_BYTES PROCESS_HEAP_LIMIT_BYTES; do
-    check_that "$key up to the kernel heap size compiles" compiles '#include "config.h"' "$key=$heap"
-    check_that "$key one block above the kernel heap is refused by the kernel's C" refused_by_c '#include "config.h"' "$key=$((heap + block))"
+    check_that "$key at the largest 32-bit page multiple compiles" compiles '#include "config.h"' "$key=$((0x100000000 - block))"
 done
 
 tap_end config-values

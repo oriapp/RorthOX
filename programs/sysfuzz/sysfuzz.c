@@ -49,7 +49,7 @@ _Static_assert(SCRATCH - 8 + LONG_BUFFER <= AREA, "a long buffer at the end of t
 #define PAST_TABLE 4
 #define SLEEP_MAX_MS 20
 #define PROGRESS_EVERY 500
-#define KERNEL_HEAP 0x01000000u // the start of the kernel heap (kernel/config.h): the blocks malloc gives come from there
+#define KERNEL_HEAP 0x01000000u // in the kernel heap: the blocks malloc gives come from above 6 MiB
 #define KEPT 16
 #define FREED 32
 
@@ -90,8 +90,8 @@ static char *page_of(unsigned slot)
 }
 
 // Addresses the program doesn't own: a kernel that reads or writes them for a call is wrong. Beside the kernel
-// image, the heap table, unmapped memory and the top: the start of the kernel heap, the byte under the user
-// stack, the page over it, and the first address past the program's image area.
+// image, low memory (0x7E00, where the heap table used to be), unmapped memory and the top: an address in the
+// kernel heap, the byte under the user stack, the page over it, and the first address past the program's image area.
 static const uint32_t foreign[] = {0, 0x1, 0xFFC, 0x100000, 0x7E00, 0x800000, KERNEL_HEAP, RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START - USER_PROGRAM_STACK_SIZE - 4,
                                    RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START, RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START + 0xFFC,
                                    RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT, 0x7FFFFFFF, 0x80000000, 0xC0000000, 0xFFFFF000, 0xFFFFFFFC, 0xFFFFFFFF};

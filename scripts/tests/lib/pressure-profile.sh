@@ -2,7 +2,7 @@
 # through it, print-oom.sh) fill the kernel heap from one program. A per-process allocation budget
 # (PROCESS_HEAP_LIMIT_BYTES in config.mk) would refuse that program long before the heap is full
 # and hide the failure these tests are about. So their QEMU part runs on a separately built copy of
-# the same source, where only the copied config.mk sets the budget to 100 MiB, the whole heap
+# the same source, where only the copied config.mk sets the budget to 4 GiB - 4 KiB, more than any heap
 # (scripts/tests/lib/budget-profile.sh). The shipped image and its budget don't change.
 #
 # Source it right after changing to the checkout root, then:
@@ -13,10 +13,10 @@
 #       the checkout. Inside the profile (RORTHOX_BUDGET_PROFILE set): check that the working
 #       directory is that profile and return.
 #   pressure_profile_checks <outdir>
-#       Inside the profile, after qemu-lib.sh: the profile's config has the 100 MiB budget and is
+#       Inside the profile, after qemu-lib.sh: the profile's config has the 4 GiB budget and is
 #       the checkout's config with only that value changed, and the checkout keeps the shipped
 #       budget.
-PRESSURE_PROFILE_LIMIT=104857600
+PRESSURE_PROFILE_LIMIT=4294963200
 PRESSURE_SHIPPED_LIMIT=8388608
 
 pressure_profile() {
@@ -33,7 +33,7 @@ pressure_profile() {
     root=${RORTHOX_TEST_ROOT:-build/tests}
     mkdir -p "$root" && root=$(cd "$root" && pwd -P) || exit 1
     . ./scripts/tests/lib/budget-profile.sh
-    budget_profile_build "$root" || { echo "$script: the 100 MiB budget profile did not build" >&2; exit 1; }
+    budget_profile_build "$root" || { echo "$script: the 4 GiB budget profile did not build" >&2; exit 1; }
     dir=$(cd "$BUDGET_PROFILE_DIR" && pwd -P) || { echo "$script: no profile at $BUDGET_PROFILE_DIR" >&2; exit 1; }
     if [ "$dir" = "$main" ] || [ ! -f "$dir/scripts/tests/$script" ]; then
         echo "$script: $dir is not a separate built copy of the checkout" >&2
@@ -41,7 +41,7 @@ pressure_profile() {
     fi
     cd "$dir" || exit 1
     [ "$(pwd -P)" = "$dir" ] || { echo "$script: could not change to $dir" >&2; exit 1; }
-    echo "$script: QEMU part on the 100 MiB budget profile ($dir)"
+    echo "$script: QEMU part on the 4 GiB budget profile ($dir)"
     RORTHOX_BUDGET_PROFILE="$dir" RORTHOX_BUDGET_MAIN="$main" RORTHOX_TEST_ROOT="$root" exec bash "scripts/tests/$script" "$@"
 }
 

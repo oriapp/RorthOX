@@ -71,8 +71,8 @@ void boot_args_parse(const char *cmdline, struct boot_args *args);
 // initcall_debug turns on do_initcalls' log lines, or warns in a build without them, strace= names
 // the program the syscall tracer traces, or warns in a build without it, ata_slow= slows every
 // ATA pause for the disk tests, or warns in a build without test hooks). Call
-// once with IF=0 and paging off, before kheap_init: QEMU's Multiboot information lies in the
-// heap's block table, which kheap_init overwrites, and its command line right after .bss (a
+// once with IF=0 and paging off, before kheap_init, after which the heap may hand out what a loader
+// left in usable memory. QEMU puts its command line right after .bss (a
 // wider .bss clear or a lower boot stack would wipe it). A loader that puts either under the
 // boot stack may lose it before this runs: the level then stays, nothing reads past the bounds.
 // The line is not kept after the parse.

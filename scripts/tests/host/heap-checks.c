@@ -1,7 +1,8 @@
 /*
  * Host check for scripts/tests/heap-checks.sh: the heap checks of kmalloc/kfree (kernel/memory/heap/kheap.c
- * on top of the block allocator heap.c). The kernel's real heap geometry is mapped where the kernel has
- * it (the table is a host array: 0x7E00 is below what a process may map); PANIC is a stub that records
+ * on top of the block allocator heap.c). kheap_init builds the kernel's heap from a memory map with one
+ * usable region at 16 MiB, mapped there, so its table and side tables land at the region's start and the
+ * blocks after them are handed out; PANIC is a stub that records
  * its message and jumps back, as the real one never returns, and klog counts the warnings.
  * kheap.c keeps static side tables, so every scenario runs in its own process over a fresh heap.
  *
@@ -37,9 +38,12 @@
 #include "include/kernel/klog.h"
 #include "memory/heap/heap.h"
 #include "memory/heap/kheap.h"
+#include "memory/memmap.h"
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
-#define HEAP_BLOCKS (RORTHOX_HEAP_SIZE_BYTES / RORTHOX_HEAP_BLOCK_SIZE)
+#define REGION_START 0x01000000
+#define REGION_BYTES (101 * 1024 * 1024) // a 100 MiB heap and its tables
+#define TABLE_BLOCKS ((REGION_START + REGION_BYTES) / BLOCK)
 #define FAR_BLOCK 5000 // a block no scenario allocates
 
 void *mmap(void *addr, unsigned long length, int prot, int flags, int fd, long offset);
@@ -47,9 +51,9 @@ int strcmp(const char *a, const char *b);
 
 extern struct heap kernel_heap;
 
-static struct heap_table table;
-static HEAP_BLOCK_TABLE_ENTRY table_entries[HEAP_BLOCKS];
+// The first block kheap_init left free, and the end of the heap.
 static unsigned char *heap_start;
+static unsigned char *heap_end;
 
 static jmp_buf escape;
 static int panics;
@@ -66,6 +70,11 @@ void PANIC(const char *msg, const char *file, int line)
         message[i + 1] = 0;
     }
     longjmp(escape, 1);
+}
+
+void panic(const char *msg)
+{
+    PANIC(msg, 0, 0);
 }
 
 void print(const char *str) {}
@@ -118,9 +127,21 @@ static void scenario(void (*body)(long), long arg)
     if (pid == 0)
     {
         alarm(30);
-        table.entries = table_entries;
-        table.total = HEAP_BLOCKS;
-        if (heap_create(&kernel_heap, heap_start, heap_start + RORTHOX_HEAP_SIZE_BYTES, &table) < 0)
+        static struct memmap map = {.count = 1, .region = {{REGION_START, REGION_BYTES, MEMMAP_USABLE}}};
+        kheap_init(&map);
+        if (kernel_heap.table->total != TABLE_BLOCKS)
+        {
+            _exit(2);
+        }
+        for (size_t i = 0; i < TABLE_BLOCKS && !heap_start; i++)
+        {
+            if (kernel_heap.table->entries[i] == HEAP_BLOCK_TABLE_ENTRY_FREE)
+            {
+                heap_start = (unsigned char *)(i * BLOCK);
+            }
+        }
+        heap_end = (unsigned char *)REGION_START + REGION_BYTES;
+        if (heap_start < (unsigned char *)REGION_START)
         {
             _exit(2);
         }
@@ -368,16 +389,16 @@ static void case_pages(void)
 // The table and the first blocks (and one far block) of the heap, to see that nothing moved.
 static struct snapshot
 {
-    HEAP_BLOCK_TABLE_ENTRY entries[HEAP_BLOCKS];
+    HEAP_BLOCK_TABLE_ENTRY entries[TABLE_BLOCKS];
     unsigned char first_blocks[16 * BLOCK];
     unsigned char far_block[BLOCK];
 } before, after;
 
 static void take(struct snapshot *s)
 {
-    for (size_t i = 0; i < HEAP_BLOCKS; i++)
+    for (size_t i = 0; i < TABLE_BLOCKS; i++)
     {
-        s->entries[i] = table_entries[i];
+        s->entries[i] = kernel_heap.table->entries[i];
     }
     for (size_t i = 0; i < sizeof(s->first_blocks); i++)
     {
@@ -420,13 +441,13 @@ static void badfree_all(long arg)
         const char *what;
         void *ptr;
     } bad[] = {
-        { "NULL", 0 },
-        { "inside a live block", a + 1 },
-        { "the second block of a live allocation", a + BLOCK },
-        { "an allocation that was freed (double free)", c },
-        { "a block never allocated", heap_start + FAR_BLOCK * BLOCK },
-        { "below the heap", heap_start - BLOCK },
-        { "the first address after the heap", heap_start + RORTHOX_HEAP_SIZE_BYTES },
+        {"NULL", 0},
+        {"inside a live block", a + 1},
+        {"the second block of a live allocation", a + BLOCK},
+        {"an allocation that was freed (double free)", c},
+        {"a block never allocated", heap_start + FAR_BLOCK * BLOCK},
+        {"below the heap", heap_start - BLOCK},
+        {"the first address after the heap", heap_end},
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
     {
@@ -464,7 +485,7 @@ static void refused_all(long arg)
     expect(panics == 0 && p == 0, "kzalloc(0) is NULL");
     RUN(p = kmalloc((size_t)-1););
     expect(panics == 0 && p == 0, "an impossible size is NULL");
-    RUN(p = kmalloc(RORTHOX_HEAP_SIZE_BYTES + BLOCK););
+    RUN(p = kmalloc(heap_end - heap_start + BLOCK););
     expect(panics == 0 && p == 0, "more than the heap is NULL");
     RUN(kfree(p););
     take(&after);
@@ -539,12 +560,12 @@ int main(int argc, char **argv)
         { "off", 0, case_off },
     };
 
-    // The kernel's heap, where the kernel has it, and the counters the scenario processes add to.
-    heap_start = mmap((void *)RORTHOX_HEAP_ADDRESS, RORTHOX_HEAP_SIZE_BYTES, 3, 0x2 | 0x20 | 0x4000 | 0x100000, -1, 0);
+    // The region the kernel's heap is built in, and the counters the scenario processes add to.
+    void *region = mmap((void *)REGION_START, REGION_BYTES, 3, 0x2 | 0x20 | 0x4000 | 0x100000, -1, 0);
     tally = mmap(0, 4096, 3, 0x1 | 0x20, -1, 0);
-    if (heap_start != (unsigned char *)RORTHOX_HEAP_ADDRESS || tally == (void *)-1)
+    if (region != (void *)REGION_START || tally == (void *)-1)
     {
-        printf("can't map the heap at 0x%x\n", RORTHOX_HEAP_ADDRESS);
+        printf("can't map the heap at 0x%x\n", REGION_START);
         return 2;
     }
 

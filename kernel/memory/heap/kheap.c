@@ -1,42 +1,159 @@
 #include "kheap.h"
 #include "heap.h"
 #include "config.h"
-#include "include/kernel/tty.h"
+#include "kernel.h"
 #include "memory/memory.h"
 #include "include/kernel/kconfig.h"
 #include "include/kernel/klog.h"
-#include "include/kernel/errname.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
+#include "memory/memmap.h"
 #include <stdbool.h>
 
-// Blocks the side tables of the heap checks cover: the whole kernel heap, one without the checks.
-#define KHEAP_CHECKED_BLOCKS (IS_ENABLED(CONFIG_HEAP_CHECKS) ? RORTHOX_HEAP_SIZE_BYTES / RORTHOX_HEAP_BLOCK_SIZE : 1)
+#define KHEAP_BLOCK_MASK ((uint64_t)RORTHOX_HEAP_BLOCK_SIZE - 1)
+// The lowest address the heap hands out: the kernel's fixed area ends at the top of stack slot 0, and one
+// reserved guard block over it keeps a write past that top off the table.
+#define KHEAP_FLOOR (RORTHOX_KERNEL_TSS_STACK_TOP + RORTHOX_HEAP_BLOCK_SIZE)
 
+// The heap's table describes every 4 KiB frame from address 0 up (heap->saddr is 0), so a block's
+// address is its physical address.
 struct heap kernel_heap;
 struct heap_table kernel_heap_table;
 
 // Side tables of the heap checks (CONFIG_HEAP_CHECKS): the size kmalloc was asked for, by the
-// allocation's first block, and one bit per block that holds the free poison.
-static uint32_t kheap_sizes[KHEAP_CHECKED_BLOCKS];
-static uint8_t kheap_poisoned[(KHEAP_CHECKED_BLOCKS + 7) / 8];
+// allocation's first block, and one bit per block that holds the free poison. kheap_init puts them
+// next to the table; without the checks they cover no block.
+static uint32_t *kheap_sizes;
+static uint8_t *kheap_poisoned;
+static uint32_t kheap_checked_blocks;
 
-void kheap_init(void)
+// The part of a usable region at or above floor and below ARCH_PHYS_LIMIT, cut inward to whole blocks.
+// Clipped in 64 bits first, so a region above 4 GiB can't wrap to low memory. 0 when nothing is left.
+static int kheap_usable(const struct memmap_region *region, uint64_t floor, uint64_t *start, uint64_t *end)
 {
-    // 104857600 (heap size in byte) / 4096 (block size) = 25600
-    int total_table_entries = RORTHOX_HEAP_SIZE_BYTES / RORTHOX_HEAP_BLOCK_SIZE;
-    kernel_heap_table.entries = (HEAP_BLOCK_TABLE_ENTRY*)(RORTHOX_HEAP_TABLE_ADDRESS) ;
-    kernel_heap_table.total = total_table_entries;
-
-    void *end = (void*) (RORTHOX_HEAP_ADDRESS + RORTHOX_HEAP_SIZE_BYTES); // End of table
-    int res = heap_create(&kernel_heap, (void*)(RORTHOX_HEAP_ADDRESS), end, &kernel_heap_table);
-    if (res < 0)
+    uint64_t s = region->base;
+    uint64_t e = region->base + region->length; // never past 2^64 - 1 (memmap.h)
+    if (region->type != MEMMAP_USABLE)
     {
-        print("Falied to create heap\n");
-        klog_err("heap", "can't create the heap: %s (%d)", errname(res), res);
+        return 0;
+    }
+
+    s = s < floor ? floor : s;
+    e = e > ARCH_PHYS_LIMIT ? ARCH_PHYS_LIMIT : e;
+    if (s >= e)
+    {
+        return 0;
+    }
+    s = (s + KHEAP_BLOCK_MASK) & ~KHEAP_BLOCK_MASK;
+    e &= ~KHEAP_BLOCK_MASK;
+    if (s >= e)
+    {
+        return 0;
+    }
+    *start = s;
+    *end = e;
+    return 1;
+}
+
+// Reserves the blocks of [start, end), both block multiples. Panics if one of them is taken.
+static void kheap_reserve(uint64_t start, uint64_t end)
+{
+    if (start >= end)
+    {
         return;
     }
-    klog_debug("heap", "%d KiB at 0x%x", RORTHOX_HEAP_SIZE_BYTES / 1024, RORTHOX_HEAP_ADDRESS);
+    int res = heap_reserve(&kernel_heap, (uint32_t)(start / RORTHOX_HEAP_BLOCK_SIZE),
+                           (uint32_t)((end - start) / RORTHOX_HEAP_BLOCK_SIZE));
+    KASSERT(res == 0);
+}
+
+void kheap_init(const struct memmap *map)
+{
+    uint64_t start, end, top = 0, place = 0;
+    for (uint32_t i = 0; i < map->count; i++)
+    {
+        if (kheap_usable(&map->region[i], 0, &start, &end) && end > top)
+        {
+            top = end;
+        }
+    }
+
+    // The table, with the side tables of the heap checks before it (the sizes need 4-byte alignment).
+    uint32_t blocks = (uint32_t)(top / RORTHOX_HEAP_BLOCK_SIZE);
+    uint32_t checked = IS_ENABLED(CONFIG_HEAP_CHECKS) ? blocks : 0;
+    uint64_t table_bytes = (uint64_t)checked * sizeof(uint32_t) + blocks + (checked + 7) / 8;
+    table_bytes = (table_bytes + KHEAP_BLOCK_MASK) & ~KHEAP_BLOCK_MASK;
+    for (uint32_t i = 0; i < map->count && !place; i++)
+    {
+        if (kheap_usable(&map->region[i], KHEAP_FLOOR, &start, &end) && end - start >= table_bytes)
+        {
+            place = start;
+        }
+    }
+    if (!place)
+    {
+        klog_err("heap", "no usable region above 0x%x holds the %u KiB table for %u frames",
+                 (unsigned int)KHEAP_FLOOR, (unsigned int)(table_bytes / 1024), (unsigned int)blocks);
+        panic(KHEAP_PANIC_NO_MEMORY);
+    }
+
+    uint8_t *tables = (uint8_t *)(uintptr_t)place;
+    kheap_sizes = (uint32_t *)tables;
+    kernel_heap_table.entries = tables + checked * sizeof(uint32_t);
+    kernel_heap_table.total = blocks;
+    kheap_poisoned = kernel_heap_table.entries + blocks;
+    kheap_checked_blocks = checked;
+    memset(kheap_sizes, 0, checked * sizeof(uint32_t));
+    memset(kheap_poisoned, 0, (checked + 7) / 8);
+
+    int res = heap_create(&kernel_heap, 0, (void *)(uintptr_t)top, &kernel_heap_table);
+    KASSERT(res == 0);
+
+    // Every block starts free: reserve the gaps between the usable regions (the map is sorted and
+    // disjoint), then the kernel's fixed area with its guard block and the tables.
+    uint64_t next = 0;
+    for (uint32_t i = 0; i < map->count; i++)
+    {
+        if (kheap_usable(&map->region[i], 0, &start, &end))
+        {
+            kheap_reserve(next, start);
+            next = end > next ? end : next;
+        }
+    }
+    kheap_reserve(0, KHEAP_FLOOR);
+    kheap_reserve(place, place + table_bytes);
+
+    uint32_t free_blocks;
+    heap_count(&kernel_heap, &free_blocks, 0, 0);
+    klog_info("mem", "%u frames, %u used, %u free", (unsigned int)blocks, (unsigned int)(blocks - free_blocks),
+              (unsigned int)free_blocks);
+    klog_debug("heap", "table at 0x%x, %u KiB", (unsigned int)place, (unsigned int)(table_bytes / 1024));
+    if (free_blocks < KHEAP_MIN_BYTES / RORTHOX_HEAP_BLOCK_SIZE)
+    {
+        klog_err("heap", "%u KiB free, the kernel needs %u KiB", (unsigned int)(free_blocks * (RORTHOX_HEAP_BLOCK_SIZE / 1024)),
+                 (unsigned int)(KHEAP_MIN_BYTES / 1024));
+        panic(KHEAP_PANIC_NO_MEMORY);
+    }
+}
+
+int kheap_holds(const void *ptr, size_t size)
+{
+    uintptr_t address = (uintptr_t)ptr;
+    uintptr_t top = (uintptr_t)kernel_heap_table.total * RORTHOX_HEAP_BLOCK_SIZE;
+    if (address < KHEAP_FLOOR || !size || size > top || address > top - size)
+    {
+        return 0;
+    }
+
+    uintptr_t last = (address + size - 1) / RORTHOX_HEAP_BLOCK_SIZE;
+    for (uintptr_t block = address / RORTHOX_HEAP_BLOCK_SIZE; block <= last; block++)
+    {
+        if ((kernel_heap_table.entries[block] & HEAP_BLOCK_TABLE_ENTRY_TYPE_MASK) != HEAP_BLOCK_TABLE_ENTRY_TAKEN)
+        {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 // The block that ptr points to the start of, -1 if ptr isn't a block start in the heap.
@@ -50,7 +167,7 @@ static inline int kheap_block(void *ptr)
     }
 
     uintptr_t block = (address - start) / RORTHOX_HEAP_BLOCK_SIZE;
-    if (block >= kernel_heap.table->total || block >= KHEAP_CHECKED_BLOCKS)
+    if (block >= kernel_heap.table->total || block >= kheap_checked_blocks)
     {
         return -1;
     }
@@ -91,7 +208,7 @@ static inline void kheap_check_new(void *ptr, size_t size)
 {
     int first = kheap_block(ptr);
     uint32_t blocks = heap_allocation_blocks(&kernel_heap, ptr);
-    KASSERT(first >= 0 && blocks && first + blocks <= KHEAP_CHECKED_BLOCKS);
+    KASSERT(first >= 0 && blocks && first + blocks <= kheap_checked_blocks);
 
     for (uint32_t i = 0; i < blocks; i++)
     {
@@ -122,7 +239,7 @@ static inline bool kheap_check_free(void *ptr)
 {
     uint32_t blocks = heap_allocation_blocks(&kernel_heap, ptr);
     int first = kheap_block(ptr);
-    if (!blocks || first < 0 || first + blocks > KHEAP_CHECKED_BLOCKS)
+    if (!blocks || first < 0 || first + blocks > kheap_checked_blocks)
     {
         klog_warn("heap", "free of 0x%x, which doesn't start an allocation", (unsigned int)(uintptr_t)ptr);
         return false;

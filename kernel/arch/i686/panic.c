@@ -12,6 +12,7 @@
 #include "task/task.h"
 #include "fs/file.h"
 #include "disk/disk.h"
+#include "memory/heap/kheap.h"
 
 /*
  * The panic report after PANIC's first line: what the CPU was doing, where it was called from
@@ -277,8 +278,7 @@ static void panic_backtrace(const uint32_t *first, int count, uint32_t ebp)
 
 static int panic_heap_object(const void *ptr, size_t size)
 {
-    uintptr_t address = (uintptr_t)ptr;
-    return address >= RORTHOX_HEAP_ADDRESS && address <= RORTHOX_HEAP_ADDRESS + RORTHOX_HEAP_SIZE_BYTES - size;
+    return kheap_holds(ptr, size);
 }
 
 static const char *panic_task_state(enum task_state state)

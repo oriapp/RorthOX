@@ -73,6 +73,10 @@ void console_write(const char *buf, size_t len)
 void print(const char *str) {}
 struct task *task_current() { return 0; }
 uint32_t klog_copy(uint32_t *cursor, char *buf, size_t len) { return 0; }
+int kheap_holds(const void *ptr, size_t size)
+{
+    return 0;
+}
 
 int current_syscall = -1;
 struct syscall_snapshot current_syscall_args = {.nr = -1};

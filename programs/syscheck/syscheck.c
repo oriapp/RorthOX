@@ -36,6 +36,9 @@ int load_result(const char *) __asm__("rorthox_process_load_start");
 static struct process_arguments writable = {123, (void *)456};
 static struct process_arguments zeroed;
 static const unsigned char readonly[16] = "do not overwrite";
+/* Memory no program owns and the kernel never uses: below its fixed area's top, outside the kernel image and
+   stacks. Kernel heap frames, even ones nobody has taken yet, can become a program's memory. */
+#define UNOWNED ((void *)0x300000)
 
 /* One result: passed if <got> is <want>, else failed with both values. */
 static void expect(const char *name, int got, int want)
@@ -83,11 +86,11 @@ static int arguments_test(int argc, char **argv)
     expect("read-only memory is refused", get_arguments((void *)readonly), -EFAULT);
     tap_ok(same(readonly, before, 16), "read-only memory is unchanged");
     /* Memory the program doesn't own: syscall 8 must refuse it and write nothing. The program can't
-       read it (a page fault), so the script reads its physical bytes at the two "# ready syscheck"
-       markers around the call. */
+       read it (a page fault), so the script reads its physical bytes (at 3 MiB, which the kernel
+       never uses) at the two "# ready syscheck" markers around the call. */
     tap_ready("syscheck");
     rorthox_getkeyblock();
-    expect("unowned memory is refused", get_arguments((void *)0x800000), -EFAULT);
+    expect("unowned memory is refused", get_arguments(UNOWNED), -EFAULT);
     tap_ready("syscheck");
     rorthox_getkeyblock();
     /* Only four of eight bytes are owned: refusal must not store argc first. */
@@ -154,14 +157,14 @@ static int command_refused(const char *mode)
     if (!strncmp(mode,"bad",4))
     {
         rejected("a NULL list", 0, -EFAULT);
-        rejected("an unowned list", (void *)0x800000, -EFAULT);
+        rejected("an unowned list", UNOWNED, -EFAULT);
         rejected("a list at the end of the address space", (void *)0xffffff00U, -EFAULT);
         nodes[0].argument[0] = 0;
         rejected("an empty program name", nodes, -EINVARG);
         memset(nodes[0].argument, 'x', sizeof(nodes[0].argument));
         rejected("an unterminated program name", nodes, -EINVARG);
         strcpy(nodes[0].argument,"syscheck.elf");
-        nodes[0].next = (void *)0x800000;
+        nodes[0].next = UNOWNED;
         rejected("an unowned next node", nodes, -EFAULT);
         nodes[0].next=&nodes[1];
         memset(nodes[1].argument, 'x', sizeof(nodes[1].argument));
@@ -233,14 +236,14 @@ static int pointer_test(void)
     strcpy(freed, "syscheck: stale\n");
     free(freed);
     expect("freed string: syscall 1 (print)", print_result(freed), -EFAULT);
-    expect("unowned string: syscall 1 (print)", print_result((void *)0x800000), -EFAULT);
-    expect("unowned string: syscall 10 (printc)", printc_result((void *)0x800000, 2), -EFAULT);
+    expect("unowned string: syscall 1 (print)", print_result(UNOWNED), -EFAULT);
+    expect("unowned string: syscall 10 (printc)", printc_result(UNOWNED, 2), -EFAULT);
     expect("NULL string: syscall 1 (print)", print_result(0), -EFAULT);
     expect("NULL string: syscall 10 (printc)", printc_result(0, 2), -EFAULT);
     /* Load returns 0 on every error, so this only shows that a freed path doesn't fault. */
     expect("freed string: syscall 6 (load) returns 0", load_result(freed), 0);
     expect("freed string: syscall 26 (debug write)", rorthox_debug_write(freed), -EFAULT);
-    expect("unowned string: syscall 26 (debug write)", rorthox_debug_write((void *)0x800000), -EFAULT);
+    expect("unowned string: syscall 26 (debug write)", rorthox_debug_write(UNOWNED), -EFAULT);
     memset(end, 'A', 4096);
     /* Nothing the program owns follows end: it was allocated after freed and is freed last. */
     expect("unterminated string: syscall 1 (print)", print_result(end + 4096 - 8), -EFAULT);
@@ -366,9 +369,8 @@ static int registers_test(int argc, char **argv)
     expect("500 seeded sums with random registers and esp (first failure)", first, -1);
 
     /* A bad pointer in each argument position reaches that argument's check, and nothing changes. */
-    struct raw_call bad = { .eax = SYSCALL_PRINT, .ebx = 0x800000U, .ecx = 0x55555555U, .edx = 0x66666666U,
-                            .esi = 0x77777777U, .edi = 0x88888888U, .ebp = 0x99999999U, .esp = GOOD_ESP };
-    expect_kept("print with 0x800000 in ebx", &bad, -EFAULT);
+    struct raw_call bad = {.eax = SYSCALL_PRINT, .ebx = (uint32_t)UNOWNED, .ecx = 0x55555555U, .edx = 0x66666666U, .esi = 0x77777777U, .edi = 0x88888888U, .ebp = 0x99999999U, .esp = GOOD_ESP};
+    expect_kept("print with an unowned pointer in ebx", &bad, -EFAULT);
     bad.eax = SYSCALL_RENAME;
     bad.ebx = (uint32_t)"0:/blank.elf";
     bad.ecx = 0x100000U;

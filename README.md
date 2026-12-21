@@ -19,7 +19,7 @@ Everything in this list is checked by `make test` or was run in QEMU. Each point
 - **Boot:** my own boot sector or a BIOS GRUB ISO, into the same kernel ([boot](docs/boot.md)).
 - **CPU setup:** GDT, TSS, IDT, remapped PICs, a 100 Hz PIT and the FPU/SSE state ([boot](docs/boot.md#what-works)).
 - **Exceptions:** a fault in a user program ends only that program; a kernel fault stops the machine with a panic screen and report ([processes](docs/processes.md#what-works)).
-- **Memory:** a 100 MiB kernel heap, one page directory per process, an 8 MiB allocation budget per process, and user pages that can reach only their own memory ([memory](docs/memory.md)).
+- **Memory:** a kernel heap built from the firmware's memory map (all usable RAM above 6 MiB, up to 4 GiB), one page directory per process, an 8 MiB allocation budget per process, and user pages that can reach only their own memory ([memory](docs/memory.md)).
 - **Disk and FAT16:** ATA PIO reads and writes, long names, subdirectories, and creating, writing, removing and renaming files and directories in a fixed, flushed order ([filesystem](docs/filesystem.md)).
 - **Programs and tasks:** ELF32 and flat programs in ring 3, 16 process slots, round-robin switching, per-task x87/SSE state and `sleep` ([processes](docs/processes.md)).
 - **Syscalls:** 43 calls, numbered 0 to 42 (39 in the release profile) through `int 0x80` with checked user copies, and a pledge-style filter ([processes](docs/processes.md#syscalls), [syscall reference](docs/syscalls.md)).

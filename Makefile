@@ -287,7 +287,7 @@ $(error MAX_COMMAND_ARGUMENTS must be between 1 and 1023)
 endif
 
 # Check spelling length before arithmetic (both dash and bash can overflow on long values).
-# The kernel header checks the real heap geometry; make only checks 32-bit page sizes.
+# The heap is sized from the memory map at boot; make only checks 32-bit page sizes.
 ifneq ($(shell n='$(strip $(PROCESS_HEAP_LIMIT_BYTES))'; [ $${#n} -le 10 ] && \
 	[ $$((n)) -gt 0 ] && [ $$((n)) -le 4294967295 ] && \
 	[ $$((n % 4096)) -eq 0 ] && echo valid),valid)

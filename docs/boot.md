@@ -50,15 +50,16 @@ the command line, for `loglevel=` (see `docs/debugging.md`), and the memory map 
 
 ### The memory map
 
-`boot_memmap_init` (`kernel/boot/bootmem.c`) copies the firmware's map before the heap's block table overwrites
-QEMU's Multiboot information: the loader's mmap on the Multiboot path (never the block at 0x1000, which only the boot
+`boot_memmap_init` (`kernel/boot/bootmem.c`) copies the firmware's map before anything allocates: the loader's
+mmap on the Multiboot path (never the block at 0x1000, which only the boot
 sector writes), the boot sector's E820 block otherwise. `kernel/memory/memmap.c` sorts it and makes the regions
 disjoint: where regions overlap the higher type wins, so usable memory never wins over a reserved one; touching
 regions of one type merge, usable ones are cut inward to whole 4 KiB pages, empty ones and E820 entries whose ACPI 3.0
 attribute bit 0 is clear are left out (unless it is clear on every entry, as some BIOSes report it; then it is
 ignored). A Multiboot map at address 0, under the kernel or its boot stack, is refused. The kernel logs one `mem:`
 line per region and then the usable total
-(`mem: usable <n> KiB`). With no usable memory in the map it panics. Nothing allocates from the map yet.
+(`mem: usable <n> KiB`). With no usable memory in the map it panics. `kheap_init` then builds the kernel heap from
+the map (see [memory.md](memory.md)).
 
 ## Disk image
 

@@ -2,7 +2,7 @@
  * Heap free test for scripts/tests/heap-free.sh (only copied into the test image).
  *
  * The kernel's own kernel/memory/heap/heap.c is built into this program and run on a small
- * private heap: four blocks whose start address is the real heap address (it is only used as a
+ * private heap: four blocks that start at HEAP_ADDRESS, 16 MiB (it is only used as a
  * number, nothing at that address is touched). The block table lives in the middle of an array
  * filled with guard bytes, so a free that writes outside the table changes a guard byte instead
  * of memory the program doesn't own. The part before the table is longer than heap address /
@@ -27,16 +27,17 @@
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
 #define BLOCKS 4
+#define HEAP_ADDRESS 0x01000000
 // More bytes before the table than the block index of NULL on an unchecked heap.
-#define PREFIX (2 * (RORTHOX_HEAP_ADDRESS / BLOCK))
+#define PREFIX (2 * (HEAP_ADDRESS / BLOCK))
 #define SUFFIX 64
 #define TOTAL (PREFIX + BLOCKS + SUFFIX)
 // Guard bytes look like a taken one-block run (TAKEN | IS_FIRST), so only the bounds checks keep
 // heap_free() off them. HEAP_BLOCK_HAS_NEXT is clear, so an unchecked free writes one byte and stops.
 #define GUARD (HEAP_BLOCK_TABLE_ENTRY_TAKEN | HEAP_BLOCK_IS_FIRST)
-#define BASE ((char *)RORTHOX_HEAP_ADDRESS)
+#define BASE ((char *)HEAP_ADDRESS)
 
-_Static_assert(PREFIX > RORTHOX_HEAP_ADDRESS / BLOCK, "prefix must cover the block index of NULL");
+_Static_assert(PREFIX > HEAP_ADDRESS / BLOCK, "prefix must cover the block index of NULL");
 _Static_assert((GUARD & HEAP_BLOCK_HAS_NEXT) == 0, "guard byte must not look like a chain");
 
 #define FIRST_TAKEN (HEAP_BLOCK_TABLE_ENTRY_TAKEN | HEAP_BLOCK_IS_FIRST)

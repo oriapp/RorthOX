@@ -10,6 +10,11 @@ extern "C" {
 
 #define HEAP_BLOCK_TABLE_ENTRY_TAKEN 0x01
 #define HEAP_BLOCK_TABLE_ENTRY_FREE 0x00
+// Never handed out and never freed: memory the firmware's map doesn't call usable, the kernel's own area
+// and the table itself.
+#define HEAP_BLOCK_TABLE_ENTRY_RESERVED 0x02
+// The low 4 bits of an entry hold its type, the high bits the flags below.
+#define HEAP_BLOCK_TABLE_ENTRY_TYPE_MASK 0x0f
 
 #define HEAP_BLOCK_HAS_NEXT 0b10000000
 #define HEAP_BLOCK_IS_FIRST 0b01000000
@@ -39,6 +44,11 @@ uint32_t heap_allocation_blocks(struct heap *heap, void *ptr);
 // First block of a free run of total_blocks blocks, -ENOMEM if there is none.
 int heap_get_start_block(struct heap *heap, uint32_t total_blocks);
 void *heap_malloc_blocks(struct heap *heap, uint32_t total_blocks);
+// Marks count blocks from start_block reserved; blocks already reserved stay so. -EINVARG, with
+// nothing changed, if the range passes the end of the table or holds a taken block.
+int heap_reserve(struct heap *heap, uint32_t start_block, uint32_t count);
+// Counts the free, taken and reserved blocks of the table. Any of the pointers may be NULL.
+void heap_count(struct heap *heap, uint32_t *free, uint32_t *taken, uint32_t *reserved);
 
 #ifdef __cplusplus
 }

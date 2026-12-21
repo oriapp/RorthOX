@@ -23,9 +23,8 @@ struct task *current_task = 0;
 // stack runs: NULL after an exit, while the dead task's state may still be in the CPU.
 static struct task *fpu_owner = 0;
 
-// Heap blocks start at RORTHOX_HEAP_ADDRESS and are RORTHOX_HEAP_BLOCK_SIZE apart, so each
-// task's fpu area is 16-byte aligned.
-_Static_assert(RORTHOX_HEAP_ADDRESS % FPU_STATE_ALIGN == 0, "heap blocks must be 16-byte aligned");
+// Heap blocks start at address 0 and are RORTHOX_HEAP_BLOCK_SIZE apart, so each task's fpu
+// area is 16-byte aligned.
 _Static_assert(RORTHOX_HEAP_BLOCK_SIZE % FPU_STATE_ALIGN == 0, "heap blocks must be 16-byte aligned");
 
 // Keep count of the tasks, night be useful (?)

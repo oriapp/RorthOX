@@ -251,6 +251,9 @@ void *process_malloc(struct process *process, size_t size)
     }
 
     process_check_user_memory(ptr);
+    // The heap never hands out the kernel's fixed area (kheap_init), so a user address equal to the
+    // physical one is never in the program window, the user stack or the kernel stacks.
+    KASSERT((uintptr_t)ptr >= RORTHOX_KERNEL_TSS_STACK_TOP);
     int res = paging_map_to(process->task->page_directory, ptr, ptr, paging_align_address((uint8_t *)ptr + size), PAGING_IS_WRITEABLE | PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
     if (res < 0)
     {
@@ -271,8 +274,8 @@ out_err:
     return 0;
 }
 
-_Static_assert(RORTHOX_HEAP_ADDRESS >= RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT,
-    "heap allocations must not overlap the program window or user stack");
+_Static_assert(RORTHOX_KERNEL_TSS_STACK_TOP >= RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT,
+               "heap allocations (all above the kernel stacks) must not overlap the program window or user stack");
 _Static_assert(RORTHOX_HEAP_BLOCK_SIZE == PAGING_PAGE_SIZE,
     "heap blocks must match pages to keep allocation ownership separate");
 _Static_assert(USER_PROGRAM_STACK_SIZE % PAGING_PAGE_SIZE == 0,
@@ -927,6 +930,7 @@ int process_map_memory(struct process *process)
 
     // Finally map the stack
     process_check_user_memory(process->stack);
+    KASSERT((uintptr_t)process->stack >= RORTHOX_KERNEL_TSS_STACK_TOP);
     res = paging_map_to(process->task->page_directory, (void*)RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address((uint8_t *)process->stack + USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
 
 out:
