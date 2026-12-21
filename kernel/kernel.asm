@@ -101,9 +101,11 @@ kernel_registers:
 ; Second boot path: GRUB (Multiboot 1) loads kernel.bin as a flat binary.
 ; The header uses the address fields (flags bit 16): load the whole file at
 ; KERNEL_LOAD_ADDRESS, zero up to __bss_end and enter at multiboot_entry.
+; Flags bit 1 asks for the memory fields: only then must the loader give
+; them, and the kernel needs its memory map (Multiboot 1, 3.1.2).
 ; The boot sector still jumps to _start, which never runs the code below.
 MULTIBOOT_HEADER_MAGIC equ 0x1BADB002
-MULTIBOOT_HEADER_FLAGS equ 0x00010000  ; address fields only, no other requests
+MULTIBOOT_HEADER_FLAGS equ 0x00010002  ; memory information, address fields
 MULTIBOOT_BOOT_MAGIC   equ 0x2BADB002  ; in EAX at entry
 
 align 4, db 0

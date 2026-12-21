@@ -37,6 +37,22 @@ DATA_SEG equ gdt_data - gdt_start
 A20_PROBE equ 0x500
 A20_TRIES equ 0x10000
 
+; The BIOS memory map (INT 15h, EAX = E820h; ACPI 6.5 section 15.1, "INT 15H, E820H - Query
+; System Address Map"), read while real mode can still call the BIOS. The kernel finds it at
+; BOOT_MEMORY_MAP_ADDRESS (kernel/boot/bootmem.c reads the same layout): dword signature "E820",
+; dword count, then count entries of qword base, qword length, dword type and dword ACPI 3.0
+; extended attributes.
+MEMORY_MAP_COUNT equ BOOT_MEMORY_MAP_ADDRESS + 4
+MEMORY_MAP_ENTRY equ BOOT_MEMORY_MAP_ADDRESS + 8
+MEMORY_MAP_ENTRY_SIZE equ 24
+MEMORY_MAP_END equ MEMORY_MAP_ENTRY + BOOT_MEMORY_MAP_ENTRIES * MEMORY_MAP_ENTRY_SIZE
+SMAP equ 0x534D4150     ; 'SMAP' as the call wants it in EDX and returns it in EAX
+; Free conventional memory: past the BIOS data area and the A20 probe, and below the real-mode
+; stack under 0x7C00, which the BIOS call itself uses.
+%if BOOT_MEMORY_MAP_ENTRIES < 1 || BOOT_MEMORY_MAP_ADDRESS < A20_PROBE + 4 || MEMORY_MAP_END > 0x7000
+%fatal "the memory map must hold 1 or more entries and lie in [A20_PROBE + 4, 0x7000)"
+%endif
+
 
 jmp short start
 nop
@@ -104,7 +120,34 @@ step2:
     mov ss, ax
     mov sp, 0x7c00
     sti ;   Enable Interrupts
-    
+
+    ; Read the memory map, one entry per call. EAX, EDX and ECX are loaded for every call: EAX
+    ; comes back as 'SMAP' and some BIOSes change EDX. The attribute dword of each slot is set to 1
+    ; (bit 0: the entry is valid) first, because a BIOS that returns only 20 bytes (ECX = 20, as
+    ; SeaBIOS does) leaves it alone. The loop stops on CF (an error, or the call after the last
+    ; entry on some BIOSes), on EAX != 'SMAP' (the entries read so far stay), when EBX comes back 0
+    ; (that was the last entry) and when the map is full. ES:DI comes back unchanged (same
+    ; section). A BIOS without E820 leaves a count of 0, and the kernel stops with a panic.
+    xor ebx, ebx        ;   Continuation value: 0 = the first entry
+    mov [MEMORY_MAP_COUNT], ebx
+    mov di, MEMORY_MAP_ENTRY ; ES:DI = the next slot (ES = 0)
+.e820_next:
+    mov eax, 0xE820
+    mov edx, SMAP
+    mov ecx, MEMORY_MAP_ENTRY_SIZE
+    mov dword [di + 20], 1
+    int 0x15
+    jc .e820_done
+    cmp eax, SMAP
+    jne .e820_done
+    inc word [MEMORY_MAP_COUNT]
+    add di, MEMORY_MAP_ENTRY_SIZE
+    test ebx, ebx
+    jz .e820_done
+    cmp di, MEMORY_MAP_END
+    jb .e820_next
+.e820_done:
+    mov dword [BOOT_MEMORY_MAP_ADDRESS], 'E820'
 
 .load_protected:
     cli

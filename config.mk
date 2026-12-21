@@ -25,6 +25,12 @@ KERNEL_BOOT_STACK_SIZE = 0x10000
 KERNEL_TSS_STACK_TOP = 0x600000
 KERNEL_TSS_STACK_SIZE = 0x100000
 
+# Where the boot sector leaves the BIOS memory map (INT 15h E820) for the kernel: a signature, a
+# count and at most BOOT_MEMORY_MAP_ENTRIES entries of 24 bytes. It must lie in free conventional
+# memory and end below 0x7000, under the boot sector's real-mode stack (boot.asm checks it).
+BOOT_MEMORY_MAP_ADDRESS = 0x1000
+BOOT_MEMORY_MAP_ENTRIES = 128
+
 # User virtual addresses and stack extent (bytes)
 PROGRAM_LOAD_ADDRESS = 0x400000
 # Exclusive program load limit; keep mappings below the kernel entry-stack reservation.

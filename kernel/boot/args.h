@@ -49,7 +49,8 @@ extern uint32_t ata_slow_kcycles;
 #endif
 
 // The physical address of the Multiboot information, 0 when there is none (boot sector path).
-// kernel.asm's multiboot_entry writes it before .bss is cleared; only boot_args_init reads it.
+// kernel.asm's multiboot_entry writes it before .bss is cleared; boot_args_init and
+// boot_memmap_init read it.
 extern uint32_t multiboot_info_addr;
 
 // Copies the command line at src into dst (size bytes) and NUL-terminates it (size 0: returns 1

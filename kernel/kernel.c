@@ -13,6 +13,7 @@
 #include "include/kernel/stack_protector.h"
 #include "include/kernel/assert.h"
 #include "boot/args.h"
+#include "boot/bootmem.h"
 #include "idt/idt.h"
 #include "io/io.h"
 #include "memory/heap/kheap.h"
@@ -66,6 +67,7 @@ void kernel_main(void)
     serial_init();          // after idt_init, so a fault in it is reported; from here on the log also goes to COM1
     boot_args_init();       // before kheap_init, which overwrites QEMU's Multiboot information; sets the log level for the lines below
     klog_info("kernel", "%s %s, %s build (-O%s)", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE, RORTHOX_OPT_LEVEL);
+    boot_memmap_init();     // before kheap_init too (QEMU's Multiboot mmap lies in the heap's block table); panics with no usable memory
     kheap_init();           // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
     do_initcalls();         // needs the heap; pit_init, fs_init, keyboard_init, disk_search_and_init (only the disk probe allocates)
     tss_init();             // needs gdt_init; ring-3 interrupts load SS0:ESP0 from it, so before the first task; esp0 = slot 0's top until task_switch sets each task's

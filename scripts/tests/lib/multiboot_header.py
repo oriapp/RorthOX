@@ -57,7 +57,7 @@ def main(kernel_path, map_path, config_path, object_path):
     magic_value, flags, checksum, header, load_addr, load_end, bss_end, entry = fields
     print("header words: " + " ".join("%08x" % value for value in fields))
     check("magic", magic_value == 0x1BADB002, "%#x" % magic_value)
-    check("flags", flags == 0x00010000, "%#x" % flags)
+    check("flags", flags == 0x00010002, "%#x (memory information, address fields)" % flags)
     check("checksum", (magic_value + flags + checksum) & 0xFFFFFFFF == 0,
           "32-bit magic + flags + checksum == 0")
     check("header symbol", header == symbols.get("multiboot_header"),

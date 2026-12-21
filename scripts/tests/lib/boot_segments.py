@@ -23,7 +23,7 @@ import sys
 
 from rsp import Results, Rsp, RspError, read_config
 
-STUB = 0x1000
+STUB = 0x7000    # free: above the boot sector's memory map (BOOT_MEMORY_MAP_ADDRESS), below its stack
 DIRTY_ESP = 0xDEAD7C00
 BOOT_STACK = 0x7C00
 LISTING = re.compile(r"^\s*\d+\s+([0-9A-F]{8})\s+[0-9A-F]+-?\s+(.*)$")

@@ -1,2 +1,3 @@
 ccflags-y += -I ./kernel/memory
+obj-y += memmap.o
 obj-y += memory.o

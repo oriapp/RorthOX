@@ -16,6 +16,7 @@ and return.
 | Address | What |
 |---|---|
 | 0x0-0xFFF | not mapped (virtual), so a NULL access is a page fault |
+| 0x1000-0x1C07 | the BIOS memory map the boot sector leaves for the kernel (read once at boot, [boot.md](boot.md#the-memory-map)) |
 | 0x7C00 | boot sector |
 | 0x7E00-0xE1FF | kernel heap block table (one byte per 4 KiB block) |
 | 0xB8000 | VGA text screen |

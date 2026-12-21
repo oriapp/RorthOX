@@ -7,8 +7,11 @@ How RorthOX starts and what the disk image holds. The memory it sets up is in [m
 The default path is my own boot sector:
 
 1. The BIOS loads the boot sector (`kernel/boot/boot.asm`) to 0x7C00.
-2. It loads a flat GDT, sets CR0.PE and far-jumps to 32-bit code.
-3. It reads the kernel area (sectors 1-511, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
+2. It asks the BIOS for the memory map (INT 15h, EAX = E820h), one entry per call, and leaves it at 0x1000
+   (`BOOT_MEMORY_MAP_ADDRESS`): the signature `E820`, a count and at most 128 entries of 24 bytes. It stops on a
+   carry, on an answer other than `SMAP`, after the last entry (EBX = 0) or when the room is full.
+3. It loads a flat GDT, sets CR0.PE and far-jumps to 32-bit code.
+4. It reads the kernel area (sectors 1-511, `RESERVED_SECTORS - 1`) from the primary ATA disk with PIO to 0x100000
    and jumps there. It reads in chunks of at most 255 sectors, one READ SECTORS command each (the sector count
    register is 8 bits, and 0 would mean 256), so 511 sectors take three commands (255, 255 and 1). Before each
    command it waits until the drive shows BSY and DRQ clear; before each sector it reads the Alternate Status
@@ -16,9 +19,9 @@ The default path is my own boot sector:
    to clear and then needs DRQ set with ERR and DF clear. Every wait gives up after about 2^25 status reads
    (roughly 30 seconds on real hardware). A drive error, a wrong status or a wait that gives up shows `BE`
    (boot error, white on red) in the top left corner of the screen and halts.
-4. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
+5. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
-5. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT, IDT and kernel heap,
+6. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT and IDT, reads the memory map (below), sets up the kernel heap,
    runs the initcalls (PIT, filesystems, keyboard, disk, see [docs/build.md](build.md#initcalls)), sets up the
    TSS and paging, checks the CPU and sets up the FPU (`fpu_init`), loads `0:/shell.elf` once for each of the four
    consoles (console 1 first) and drops into ring 3 with `iret` into console 1's shell.
@@ -43,7 +46,19 @@ The second path is GRUB (`make iso`, `./qemu.sh --iso`):
 
 The ISO holds only GRUB, `kernel.bin` and `grub.cfg`. Programs still come from the FAT16 disk `bin/os.bin`, which
 has to be attached as the primary ATA disk. Of the Multiboot information GRUB passes in EBX the kernel reads only
-the command line, for `loglevel=` (see `docs/debugging.md`).
+the command line, for `loglevel=` (see `docs/debugging.md`), and the memory map (flags bit 6).
+
+### The memory map
+
+`boot_memmap_init` (`kernel/boot/bootmem.c`) copies the firmware's map before the heap's block table overwrites
+QEMU's Multiboot information: the loader's mmap on the Multiboot path (never the block at 0x1000, which only the boot
+sector writes), the boot sector's E820 block otherwise. `kernel/memory/memmap.c` sorts it and makes the regions
+disjoint: where regions overlap the higher type wins, so usable memory never wins over a reserved one; touching
+regions of one type merge, usable ones are cut inward to whole 4 KiB pages, empty ones and E820 entries whose ACPI 3.0
+attribute bit 0 is clear are left out (unless it is clear on every entry, as some BIOSes report it; then it is
+ignored). A Multiboot map at address 0, under the kernel or its boot stack, is refused. The kernel logs one `mem:`
+line per region and then the usable total
+(`mem: usable <n> KiB`). With no usable memory in the map it panics. Nothing allocates from the map yet.
 
 ## Disk image
 

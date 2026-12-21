@@ -52,7 +52,7 @@ savedefconfig:
 	@ARCH=$(ARCH) python3 scripts/kconfig.py savedefconfig --build $(BUILD) --profile $(PROFILE)
 
 # Config values must come from config.mk, not untracked make command-line overrides.
-GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_BOOT_STACK_SIZE KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN IMAGE_DATE_EPOCH COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS ENVIRONMENT_SIZE DEFAULT_PATH RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
+GEN_CONFIG_KEYS := RESERVED_SECTORS SECTORS_PER_FAT SECTORS_PER_CLUSTER ROOT_DIR_ENTRIES TOTAL_SECTORS SECTOR_SIZE KERNEL_LOAD_ADDRESS KERNEL_BOOT_STACK_TOP KERNEL_BOOT_STACK_SIZE KERNEL_TSS_STACK_TOP KERNEL_TSS_STACK_SIZE BOOT_MEMORY_MAP_ADDRESS BOOT_MEMORY_MAP_ENTRIES PROGRAM_LOAD_ADDRESS PROGRAM_LOAD_LIMIT USER_STACK_TOP USER_STACK_SIZE KERNEL_CODE_SELECTOR KERNEL_DATA_SELECTOR USER_CODE_SELECTOR USER_DATA_SELECTOR TSS_SELECTOR SYSCALL_VECTOR PIC_MASTER_VECTOR_BASE PIC_SLAVE_VECTOR_BASE TOTAL_INTERRUPTS KEY_UP KEY_DOWN KEY_LEFT KEY_RIGHT KEY_HOME KEY_END KEY_INSERT KEY_DELETE KEY_PAGE_UP KEY_PAGE_DOWN IMAGE_DATE_EPOCH COMMAND_ARGUMENT_SIZE MAX_COMMAND_ARGUMENTS PROCESS_HEAP_LIMIT_BYTES ELF_FILE_LIMIT_BYTES PROGRAM_SEARCH_PATHS ENVIRONMENT_SIZE DEFAULT_PATH RORTHOX_NAME RORTHOX_VERSION QEMU_RAM_MIB DEBUG_EXIT_PORT SERIAL_PORT
 $(foreach key,$(GEN_CONFIG_KEYS),$(if $(filter command line environment override,$(origin $(key))),$(error $(key) must be set in config.mk, not on the command line)))
 
 define read_kbuild
@@ -139,6 +139,8 @@ $(GEN_CONFIG_H): config.mk Makefile $(BUILD)/config/autoconf.h $(BUILD)/config/s
 		'#define RORTHOX_KERNEL_BOOT_STACK_SIZE $(KERNEL_BOOT_STACK_SIZE)' \
 		'#define RORTHOX_OPT_LEVEL "$(OPT_LEVEL)"' \
 		'#define RORTHOX_KERNEL_LOAD_ADDRESS $(KERNEL_LOAD_ADDRESS)' \
+		'#define RORTHOX_BOOT_MEMORY_MAP_ADDRESS $(BOOT_MEMORY_MAP_ADDRESS)' \
+		'#define RORTHOX_BOOT_MEMORY_MAP_ENTRIES $(BOOT_MEMORY_MAP_ENTRIES)' \
 		'#define KERNEL_CODE_SELECTOR $(KERNEL_CODE_SELECTOR)' \
 		'#define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
 		'#define USER_CODE_SEGMENT $(USER_CODE_SELECTOR)' \
@@ -180,6 +182,8 @@ $(GEN_CONFIG_INC): config.mk Makefile $(BUILD)/config/auto.conf $(BUILD)/config/
 		'%define KERNEL_LOAD_ADDRESS $(KERNEL_LOAD_ADDRESS)' \
 		'%define KERNEL_BOOT_STACK_TOP $(KERNEL_BOOT_STACK_TOP)' \
 		'%define KERNEL_BOOT_STACK_SIZE $(KERNEL_BOOT_STACK_SIZE)' \
+		'%define BOOT_MEMORY_MAP_ADDRESS $(BOOT_MEMORY_MAP_ADDRESS)' \
+		'%define BOOT_MEMORY_MAP_ENTRIES $(BOOT_MEMORY_MAP_ENTRIES)' \
 		'%define RORTHOX_OPT_LEVEL "$(OPT_LEVEL)"' \
 		'%define KERNEL_CODE_SELECTOR $(KERNEL_CODE_SELECTOR)' \
 		'%define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
@@ -481,7 +485,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2|rtc|resolve|environment|argv FUZZ_SECONDS=<seconds>'
+	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2|rtc|resolve|environment|argv|memmap FUZZ_SECONDS=<seconds>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:
@@ -513,7 +517,8 @@ analyze: all
 	./scripts/tests/static-analysis.sh
 
 # Fuzz one parser with libFuzzer (docs/development.md): FUZZ_TARGET fat (the FAT driver), elf, path, ps2 (the keyboard driver), rtc (the CMOS clock reader)
-# resolve (the current-directory resolver), environment (the environment block checks) or argv (spawn's argument block parser), for
+# resolve (the current-directory resolver), environment (the environment block checks), argv (spawn's argument block parser) or memmap
+# (the memory map readers), for
 # FUZZ_SECONDS. Needs clang-18 with libFuzzer. Findings are written to build/fuzz/artifacts/<target>/.
 FUZZ_TARGET ?= fat
 FUZZ_SECONDS ?= 60
