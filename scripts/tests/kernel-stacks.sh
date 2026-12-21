@@ -13,7 +13,9 @@
 #     slot number of whole slots lower, all in the TSS stack region;
 #   - each entry's frame sits right below that task's own top and the kernel stack pointer is in its
 #     own slot;
-#   - an entry of another task never moves the frame of the first one (a shared stack would);
+#   - when another task enters, the frame at the first process's top is the one the kernel saved for
+#     the first process at its own last entry (a syscall, or a tick that preempted it in ring 3); a
+#     shared stack would hold the other task's frame;
 #   - the lowest words of every slot are guard words;
 #   - the last process reads its file again and again on a throttled drive, so it is often blocked in the
 #     disk wait: while it is, the stack pointer saved for it lies inside its own slot.
@@ -64,7 +66,7 @@ unset Q_DRIVE_OPTS
 if wait_log '^# ready stktest$' "$BOOT_TIMEOUT"; then
     if timeout 300 python3 -B scripts/tests/lib/kernel_stacks.py "$SOCK" build/kernel.map "$R" \
         task_process="$TASK_PROCESS_OFFSET" process_id="$PROCESS_ID_OFFSET" task_state="$TASK_STATE_OFFSET" task_kernel_esp="$TASK_KERNEL_ESP_OFFSET" \
-        wait_queue_head="$WAIT_QUEUE_HEAD_OFFSET" \
+        task_registers="$TASK_REGISTERS_OFFSET" wait_queue_head="$WAIT_QUEUE_HEAD_OFFSET" \
         > "$OUT/debugger.log" 2>&1; then debugger_status=0; else debugger_status=$?; fi
     sed 's/^/  /' "$OUT/debugger.log"
     # With the guard broken the sleeping task's next switch panics.

@@ -1,7 +1,7 @@
 """kernel-stacks.sh, debugger side: every task enters the kernel on a stack of its own.
 
 kernel_stacks.py <socket> <map> <results> task_process=<offset> process_id=<offset> task_state=<offset>
-                 task_kernel_esp=<offset>   (offsets in hex)
+                 task_kernel_esp=<offset> task_registers=<offset> wait_queue_head=<offset>   (offsets in hex)
 
 Three tasks (programs/stktest: the first one is process 0, the shell of console 1, and the two it starts
 get the next free slots after the other consoles' shells, which only wait for a key and never enter
@@ -14,8 +14,11 @@ checks, once every task has been seen four times:
     two of them differ by, over the distance of their slot numbers;
   - every entry's frame (eip cs eflags esp ss, user code and data selectors) lies right below that
     task's own top, and the kernel stack pointer is inside the task's own slot;
-  - an entry of another task never changes the frame at the first process's top (the three tasks'
-    frames differ, so a shared stack would show);
+  - at an entry of another task, the frame at the first process's top is still its own: the eip cs
+    eflags esp ss the kernel saved for it at its last entry from ring 3. That entry may be a syscall
+    or an interrupt (a tick preempts it in ring 3 and another task runs); an entry of another task on
+    that stack would leave that task's frame there (the three tasks' frames differ, so a shared stack
+    would show);
   - the lowest word of every slot holds the same non-zero guard word.
 Then it waits for a stop at which a task is blocked on the disk wait (the last process reads its file on a
 throttled drive: the wait queue of the ATA channel holds it) and checks that the stack pointer saved for it
@@ -33,6 +36,7 @@ from rsp import Results, Rsp, RspError, kernel_stack_top, read_config, read_map
 
 STOPS = 4           # entries seen of each task before judging
 MIN_SLOT = 0x4000   # a slot must hold the deepest kernel path (about 7 KiB) several times
+REGISTERS_IP = 28   # ip cs flags esp ss: offsets 28..47 of struct registers, the CPU frame's order (task.h)
 SLEEPING = 1        # enum task_state
 BLOCKED = 3
 
@@ -62,7 +66,7 @@ def main():
         tops, frames, tasks = {}, {}, {}
         inside, kept = [], []
         seen = {}
-        shell = None   # the first process's top and its last frame
+        shell = None   # the first process's top
         deadline = time.monotonic() + 60
         while (len(seen) < 3 or min(seen.values()) < STOPS) and time.monotonic() < deadline:
             task, pid, top, esp = next_entry()
@@ -75,9 +79,10 @@ def main():
             frames.setdefault(pid, set()).add(frame[:8] + frame[12:])   # eip cs, esp ss (eflags varies)
             inside.append((pid, top, esp, struct.unpack("<5I", frame)))
             if pid == 0:
-                shell = (top, frame)
+                shell = top
             elif shell is not None:
-                kept.append(r.read(shell[0] - 20, 20) == shell[1])
+                saved = r.read(tasks[0] + opt["task_registers"] + REGISTERS_IP, 20)
+                kept.append(r.read(shell - 20, 20) == saved)
         res.add("all_tasks_seen", len(seen) == 3 and min(seen.values()) >= STOPS and 0 in seen,
                 "entries per process %s" % seen)
         # The three slot numbers in order: the first process (0), the one it started, the last one
