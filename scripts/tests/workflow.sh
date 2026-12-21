@@ -425,6 +425,10 @@ with tempfile.TemporaryDirectory() as temp:
 
     nightly = workflows['nightly.yml']
     assert concurrency_ok(nightly), 'nightly job groups do not match the scheduler policy'
+    # The weekly hunt's cron in the flake job's condition must be one the workflow schedules.
+    crons = [s['cron'] for s in nightly[True]['schedule']]
+    hunt = re.findall(r"github\.event\.schedule == '([^']+)'", nightly['jobs']['flake']['if'])
+    assert hunt and set(hunt) <= set(crons), 'flake condition names a cron that is not scheduled'
     def workflow_group(doc):
         doc['concurrency'] = {'group': 'nightly-${{ github.ref }}', 'cancel-in-progress': True}
     def cancel_flake(doc):

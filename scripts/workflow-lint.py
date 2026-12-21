@@ -29,7 +29,7 @@ import sys
 
 ACTION = re.compile(r'actions/(?:checkout|upload-artifact|download-artifact)@[0-9a-f]{40}')
 # Fields of the github context that carry no credential and no attacker text we pass on.
-GITHUB_FIELD = re.compile(r'\s*\.\s*(?:event_name|event\.before|event\.pull_request\.base\.sha|repository|ref|sha|workflow)\b')
+GITHUB_FIELD = re.compile(r'\s*\.\s*(?:event_name|event\.before|event\.schedule|event\.pull_request\.base\.sha|repository|ref|sha|workflow)\b')
 # The one way a step may receive the github token: for push events only, never for pull requests.
 PUSH_TOKEN = re.compile(r"\$\{\{\s*github\.event_name\s*==\s*'push'\s*&&\s*github\.token\s*\|\|\s*''\s*\}\}")
 REF = re.compile(r"github\.ref\s*==\s*'refs/heads/(?:features|main)'")

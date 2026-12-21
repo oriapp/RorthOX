@@ -3,6 +3,8 @@ name: nightly
 on:
   schedule:
     - cron: '37 2 * * *'
+    # The flake hunt runs only for this weekly schedule and by hand.
+    - cron: '17 3 * * 0'
   workflow_dispatch:
   # Rollout check on features; schedules run only on main.
   push:
@@ -230,6 +232,7 @@ jobs:
           if-no-files-found: warn
 
   flake:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * 0' }}
     # Leave a running flake hunt intact when a newer push arrives.
     # Only the newest queued hunt waits for the current one.
     concurrency:

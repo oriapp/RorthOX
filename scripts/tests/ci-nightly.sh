@@ -12,6 +12,7 @@ fi
 python3 -B - "$PWD" "$OUT" <<'PY'
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -78,5 +79,9 @@ with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
     check('job failed', False, jobs=('success', 'success', 'failure', 'success', 'success'))
     check('job cancelled', False, jobs=('success', 'success', 'success', 'cancelled', 'success'))
     check('fuzz failed', False, jobs=('success',) * 4 + ('failure',))
+    check('fuzz skipped', False, jobs=('success',) * 4 + ('skipped',))
+    shutil.rmtree(flake)
+    check('flake skipped', True, jobs=('success', 'success', 'success', 'skipped', 'success'))
+    assert '| scripts/smoke.sh |' not in summary.read_text()
     print('PASS ci-nightly: green, exits, reports, missing inputs and job results')
 PY

@@ -58,9 +58,12 @@ def main(args):
     lines = ['## Nightly optimized test build', '',
              f'O2: {sum(result == "passed" for result, _ in optimized.values())} passed, '
              f'{sum(result == "skipped" for result, _ in optimized.values())} skipped '
-             f'of {len(expected)} expected.', '', '## Nightly flake hunt', '', 'Three serial TCG runs, one host CPU; no retries.', '']
+             f'of {len(expected)} expected.', '', '## Nightly flake hunt', '']
+    # The hunt runs weekly and by hand; any other run skips it.
+    hunted = args[7] != 'skipped'
+    lines.append('Three serial TCG runs, one host CPU; no retries.' if hunted else 'Not run: the flake hunt is weekly and manual only.')
     counts = dict.fromkeys(expected, 0)
-    for number in range(1, 4):
+    for number in (range(1, 4) if hunted else ()):
         run = flake / f'iteration-{number}'
         try:
             status = (run / 'status.txt').read_text().strip()
@@ -78,22 +81,24 @@ def main(args):
             bad = True
             lines.append(f'Iteration {number}: invalid or missing report ({markdown(str(error))[:160]}).')
     candidate = flake / 'test-timings.json'
-    if not candidate.is_file():
+    if hunted and not candidate.is_file():
         bad = True
         lines.append('Timing candidate missing.')
-    lines.extend(['', '| Test | Passes |', '| --- | ---: |'])
-    for name in sorted(counts):
-        lines.append(f'| {markdown(name)[:160]} | {counts[name]}/3 |')
+    if hunted:
+        lines.extend(['', '| Test | Passes |', '| --- | ---: |'])
+        for name in sorted(counts):
+            lines.append(f'| {markdown(name)[:160]} | {counts[name]}/3 |')
     lines.append('')
     lines.append('Jobs: ' + ', '.join(f'{name}={markdown(value)[:40]}' for name, value in zip(('image', 'build', 'axis', 'flake', 'fuzz'), args[4:])))
-    if any(value != 'success' for value in args[4:]):
+    if any(value != 'success' and not (value == 'skipped' and name == 'flake')
+           for name, value in zip(('image', 'build', 'axis', 'flake', 'fuzz'), args[4:])):
         bad = True
     summary_text = '\n'.join(lines) + '\n'
     with summary.open('a', encoding='utf-8') as out:
         if parity_summary.is_file():
             out.write(parity_summary.read_text(encoding='utf-8'))
         out.write(summary_text[:12000])
-    failed = sum(count != 3 for count in counts.values())
+    failed = sum(count != 3 for count in counts.values()) if hunted else 0
     print(('::error::' if bad else '::notice::') + escape(f'Nightly: {len(expected)} tests, {failed} below 3/3; parity {"failed" if parity.returncode else "OK"}; jobs {args[4:]}'))
     return int(bad)
 

@@ -45,13 +45,13 @@ TCG shards built with `CC_OPTIMIZE_FOR_PERFORMANCE=y` in the test profile. The
 aggregate checks O2 results separately, outside TCG/KVM parity. The O2 run skips
 heap-snapshot code-shape tests (`heap-oom`, `print-oom` and their OOM variants):
 they depend on unoptimized instruction shapes, not kernel behaviour. An unavailable KVM device fails
-its axis instead of falling back to TCG. Separately, a flake hunt runs the full suite three times in order (`-j 1`)
+its axis instead of falling back to TCG. Separately, a flake hunt (weekly on Sundays and on manual runs; the daily and push runs skip it) runs the full suite three times in order (`-j 1`)
 under TCG on one host CPU from the runner's allowed cpuset. Each iteration keeps its own report, including failures;
 the aggregate compares the TCG/KVM results and counts passes per test out of three. It reports failed iterations and
-missing results, and uploads reports and bounded failed-test evidence. A newer push to `features` cancels
-older axis and fuzz legs, but never a running flake hunt; at most one newer hunt waits behind it (a later
-push replaces that waiting hunt). The superseded run's aggregate reports `axis=cancelled` and/or
-`fuzz=cancelled` for legs that were still running, and `flake=cancelled` if its waiting hunt was replaced.
+missing results, and uploads reports and bounded failed-test evidence. A run without a hunt reports the flake job as
+skipped, which counts as fine. A newer push to `features` cancels older axis and fuzz legs; the superseded run's
+aggregate reports `axis=cancelled` and/or `fuzz=cancelled` for legs that were still running. A running hunt is
+never cancelled by a newer run; at most one newer hunt waits behind it.
 
 A `fuzz` job fuzzes the FAT driver, the ELF loader, the path parsers, the PS/2 keyboard driver and the CMOS clock reader for ten minutes each with libFuzzer
 (`scripts/fuzz.sh`, see [development.md](development.md)); a crash, a sanitizer report, a harness invariant (such as a block left allocated) or a hang fails the job and
