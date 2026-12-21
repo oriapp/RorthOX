@@ -52,7 +52,11 @@ extern struct task *task_tail;
 
 // ---- stand-ins for what task.c calls outside its own file ----
 
-struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
+const struct paging_4gb_chunk *kernel_paging_chunk(void)
+{
+    return 0;
+}
+struct paging_4gb_chunk *paging_new_directory(const struct paging_4gb_chunk *kernel)
 {
     return kzalloc(sizeof(struct paging_4gb_chunk));
 }

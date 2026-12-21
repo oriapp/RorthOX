@@ -31,6 +31,9 @@ void heap_snapshot_done(void);
 
 // Free blocks in the copy.
 int heap_snapshot_free(void);
+// Make the kernel give this program its own page table in every 4 MiB region that has free blocks
+// (see heap_snapshot.c), so the setup's own mallocs take no hidden blocks. 0, or -1 without a copy.
+int heap_snapshot_own_tables(void);
 // The free run in the copy starting at or after block *start. Returns its length, 0 if there is none.
 int heap_snapshot_next_run(int *start);
 

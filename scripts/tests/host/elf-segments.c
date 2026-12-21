@@ -12,7 +12,9 @@
  * and user, writable only with PF_W. Each mapping must be page aligned and be exactly one live
  * allocation of its own (not the file buffer, not shared with another segment), holding the
  * p_filesz bytes of the file at the right page offset and zeroes in every other byte. When the
- * process ends, everything it took must be freed. A file with the ELF magic that is malformed
+ * process ends, everything it took must be freed. After the load the file buffer is gone and the
+ * kept ELF header and program header table equal the file's, also when the table sits at 0x800.
+ * A file with the ELF magic that is malformed
  * or unsupported (header fields, program header table, segment offsets and sizes, alignment,
  * the load window, overlapping or page-sharing segments, the entry point, PT_INTERP/PT_DYNAMIC,
  * any length from 4 to 51 bytes) must be refused with -EINVARG, must not be loaded as a flat
@@ -305,11 +307,11 @@ static int check_segments(const char *what, struct process *child)
             say("%s: program header %d maps memory that is not one live allocation\n", what, i);
             return 1;
         }
-        if (base == (unsigned char *)elf->elf_memory || base == (unsigned char *)elf || base == child->stack ||
+        if (base == (unsigned char *)elf->header || base == (unsigned char *)elf || base == child->stack ||
             base == (unsigned char *)child)
         {
             say("%s: program header %d maps the %s\n", what, i,
-                base == (unsigned char *)elf->elf_memory ? "file buffer" : "ELF object, stack or process");
+                base == (unsigned char *)elf->header ? "header copy" : "ELF object, stack or process");
             return 1;
         }
         if (base != phys || kalloc_size(base) != (long)(hi - lo))
@@ -381,6 +383,14 @@ static int good_case(const char *what)
     if (out->filetype != PROCESS_FILETYPE_ELF)
     {
         say("%s: not loaded as an ELF file\n", what);
+        return 1;
+    }
+    // The file buffer is gone; the headers stay, read from wherever e_phoff put the table.
+    struct elf_file *elf = out->elf_file;
+    if (elf->elf_memory || memcmp(elf_header(elf), file, sizeof(struct elf_header)) ||
+        memcmp(elf_program_headers(elf), phdr(0), header()->e_phnum * sizeof(struct elf32_phdr)))
+    {
+        say("%s: the file buffer was kept, or the kept headers differ from the file's\n", what);
         return 1;
     }
     if (host_paging_problems || host_open_files || kalloc_bad_frees() || kalloc_poison_errors())
@@ -598,7 +608,16 @@ static int run_good(int which, int where)
         char what[120];
         make_good();
         guard = where;
-        host_snprintf(what, sizeof(what), "made-up program with 4 loaded segments%s", guard_names[where]);
+        const char *table = "";
+        if (which == -2)
+        {
+            // A gap before the program header table: copy it to 0x800, then spoil the old one.
+            memcpy(file + 0x800, phdr(0), 7 * 32);
+            memset(phdr(0), 0x5A, 7 * 32);
+            header()->e_phoff = 0x800;
+            table = ", program headers at 0x800";
+        }
+        host_snprintf(what, sizeof(what), "made-up program with 4 loaded segments%s%s", table, guard_names[where]);
         return good_case(what);
     }
     int fd = open(real_files[which], O_RDONLY);
@@ -669,6 +688,8 @@ int main(int argc, char **argv)
 
     cases++;
     failed += run(run_good, -1, KALLOC_GUARD_NONE, "made-up program") != 0;
+    cases++;
+    failed += run(run_good, -2, KALLOC_GUARD_NONE, "made-up program, program headers at 0x800") != 0;
     for (int i = 0; i < argc - 1; i++)
     {
         cases++;

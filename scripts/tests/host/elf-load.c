@@ -13,10 +13,10 @@
  * allocation is all that is live); a file with the ELF magic that is not a supported ELF file
  * (here a 64-bit one) is -EINVARG and is never tried as a flat binary (the file is opened once). With
  * spawn's ELF-only flag the file that is not an ELF file is -EINFORMAT, opened once, nothing left. A good ELF file keeps
- * its object, its buffer, the pointer array and one zeroed allocation per loaded segment (and
- * nothing else) until elf_close(). A short fread (0 items, with nothing or all but the last byte
- * copied) is -EIO before any header is read, and is not tried as a flat binary. Each case runs in
- * its own process.
+ * its object, a copy of its headers, the pointer array and one zeroed allocation per loaded segment
+ * (and nothing else: the file buffer is freed) until elf_close(). A short fread (0 items, with
+ * nothing or all but the last byte copied) is -EIO before any header is read, and is not tried as
+ * a flat binary. Each case runs in its own process.
  *
  * Usage: elf-load <blank.elf>
  */
@@ -41,8 +41,8 @@ static int blank_size;
 
 static struct elf_file *const untouched = (struct elf_file *)0x1234;
 
-// After a good load exactly these are live: the ELF object, the file buffer, the pointer array,
-// and for each PT_LOAD with p_memsz > 0 one allocation of its whole pages (from the page of
+// After a good load exactly these are live: the ELF object, the copy of the headers, the pointer
+// array, and for each PT_LOAD with p_memsz > 0 one allocation of its whole pages (from the page of
 // p_vaddr) holding p_filesz bytes of the file at p_vaddr % 4096 and zeroes everywhere else.
 static int owned_allocations(const char *what, struct elf_file *out)
 {
@@ -70,7 +70,8 @@ static int owned_allocations(const char *what, struct elf_file *out)
         for (int j = 0; j < live && found < 0; j++)
         {
             unsigned char *base = kalloc_live_at(j);
-            if (used[j] || base == (unsigned char *)out || base == out->elf_memory || kalloc_size(base) != span)
+            if (used[j] || base == (unsigned char *)out || base == (unsigned char *)out->header ||
+                kalloc_size(base) != span)
             {
                 continue;
             }
@@ -97,7 +98,7 @@ static int owned_allocations(const char *what, struct elf_file *out)
     }
     if (live != 3 + loads)
     {
-        say("%s: %d allocations live, expected %d (ELF object, file buffer, pointer array, %d segments)\n", what,
+        say("%s: %d allocations live, expected %d (ELF object, header copy, pointer array, %d segments)\n", what,
             live, 3 + loads, loads);
         return 1;
     }
@@ -253,10 +254,12 @@ static int run_case(int which)
             say("%s: elf_load returned %d\n", what, res);
             return 1;
         }
-        if (host_open_files != 0 || !kalloc_is_live(out) || !kalloc_is_live(out->elf_memory) ||
-            memcmp(out->elf_memory, blank, blank_size) != 0)
+        const struct elf_header *file_header = (const struct elf_header *)blank;
+        if (host_open_files != 0 || !kalloc_is_live(out) || out->elf_memory ||
+            memcmp(elf_header(out), blank, sizeof(struct elf_header)) != 0 ||
+            memcmp(elf_program_headers(out), blank + file_header->e_phoff, file_header->e_phnum * 32) != 0)
         {
-            say("%s: expected the file closed and the ELF object and its buffer kept\n", what);
+            say("%s: expected the file closed, the ELF object and its headers kept, the file buffer freed\n", what);
             return 1;
         }
         if (owned_allocations(what, out))

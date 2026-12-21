@@ -4,8 +4,7 @@
 # give back what the failed step allocated, and the system must keep working. Copy bin/os.bin,
 # add programs/oomtest to the copy only, and boot it once per case. oomtest.elf leaves an exact
 # number of free heap blocks, so one chosen allocation fails while the kernel loads blank.elf
-# (a page table in the middle, the second page table, the paging chunk, the ELF object, the ELF
-# file, the process). It checks the syscall's result and how many blocks are still taken
+# (the ELF object, the ELF file, the process). It checks the syscall's result and how many blocks are still taken
 # afterwards, and reports both as TAP results. No program may start from the failed syscall, and
 # then blank.elf must start from the shell.
 # The heap table is kernel memory, so oomtest.elf must not read it. It counts free blocks in copies
@@ -17,8 +16,7 @@
 # back at its own key request (its prompt printed, nothing more to allocate) and oomtest owns the
 # keyboard: the heap gets nearly full only then, with the debugger attached. The second ("armed")
 # comes once the free blocks are set up, before the syscall, so it is logged even if the kernel
-# dies in the syscall. An "arg..." case writes a third after the failed syscall: the next key must
-# still reach oomtest.
+# dies in the syscall.
 # The heap must really run out: for the cases case_site (below) names, the debugger also records the
 # one kernel heap allocation that fails in the syscall and the functions it was called from
 # (lib/heap_snapshot.py), and that must be the allocation the case is about, not a refusal before
@@ -28,7 +26,7 @@
 # The script stops after the first failing case. bin/os.bin itself must not change.
 #
 # Needs python3. Env: BOOT_TIMEOUT=60 (seconds to wait for the shell)   RUN_TIMEOUT=60 (for each step)
-#      OOM_CASES="table second ..." (run only these cases, in this order)
+#      OOM_CASES="elfobject elfdata ..." (run only these cases, in this order)
 #      OOM_SUITE=heap-oom (name used for the output directory and the messages; open-oom.sh
 #      runs the open cases through this script)
 
@@ -53,19 +51,16 @@ SUITE="${OOM_SUITE:-heap-oom}"
 OUT="${RORTHOX_TEST_ROOT:-build/tests}/$SUITE"
 PROGRAM=programs/oomtest/build/oomtest.elf
 BLANK_ELF=programs/blank/build/blank.elf
-# The later page table first: it is the case that crashed before.
-CASES="${OOM_CASES:-table second wrapper elfobject elfdata process}"
+# The allocations after the ELF file (page directory, private page tables, argv and the argument
+# copies) fit in the blocks the freed ELF file and fclose() give back, so no count of free blocks
+# reaches them: the host checks of load-unwind.sh, elf-segments.sh, argument-oom.sh and
+# isolation.sh (page-tables.c, a failed table copy) cover them.
+CASES="${OOM_CASES:-elfobject elfdata process}"
 # case_site <case>: the kernel function the failing heap allocation was made in (the first caller
-# outside the heap), and for argv the caller it ran under. Under TCG,
-# recording it slows the syscall's other allocations down (lib/heap-snapshot.sh); one case that
-# fails after the whole page directory is set up (argv) is recorded, the others like it (table,
-# wrapper, arg1-arg3) are not.
-# case_from <case>: for a recorded case that fails late, the kernel function from which on the
-# failure is watched. Watched from the syscall on, building the page directory first (1024
-# allocations) ran slow enough that a busy host missed the waits below.
+# outside the heap). Under TCG, recording it slows the syscall's other allocations down
+# (lib/heap-snapshot.sh).
 case_site() {
     case "$1" in
-        second)    echo paging_new_4gb ;;                       # the second page table
         elfobject | elfdata) echo elf_load ;;                   # the ELF object, the file buffer
         process)   echo process_load_for_slot_with_arguments ;;
         openroot)  echo pathparser_create_root ;;
@@ -75,14 +70,6 @@ case_site() {
         openitem)  echo fat16_new_fat_item_for_directory_item ;;
         openclone) echo fat_16_clone_directory_item ;;
         openvfs)   echo file_new_descriptor ;;
-        argv)      echo process_zalloc_user process_inject_arguments ;;   # site, then the caller it runs under
-    esac
-}
-case_from() {
-    case "$1" in
-        # Only allocations from process_inject_arguments on are watched: a failure between
-        # process_map_memory and the injection would not count. Nothing allocates there today.
-        argv) echo process_inject_arguments ;;
     esac
 }
 mkdir -p "$OUT"
@@ -126,9 +113,8 @@ marker() {
 
 # run_case <case>: one fresh boot. Adds to $failures.
 run_case() {
-    local name="$1" dir="$OUT/$1" returned=0 site from armed=0 oom_status=
+    local name="$1" dir="$OUT/$1" returned=0 site armed=0 oom_status=
     site=$(case_site "$name")
-    from=$(case_from "$name")
     mkdir -p "$dir"
     echo "$SUITE: case $name (blank.elf is $blank_size bytes, $blank_d blocks of segment memory)"
     QEMU_FLAGS="$HEAP_QEMU_FLAGS" qemu_start "$OUT/$SUITE.bin" "$dir"
@@ -139,18 +125,12 @@ run_case() {
         # with oomtest owning the keyboard, and the heap debugger is attached. One syscall is checked
         # against the last copy.
         if wait_ready oomtest 1 "$RUN_TIMEOUT" &&
-            heap_snapshot_attach "$PROGRAM" "$dir" 1 ${site:+sites} $from; then
+            heap_snapshot_attach "$PROGRAM" "$dir" 1 ${site:+sites}; then
             qemu_cmd "sendkey g"
             # "armed": the free blocks are set up; it waits for a second key before the syscall.
             if marker 2; then
                 armed=1
                 qemu_cmd "sendkey r"
-                # An "arg..." case waits for one more key after the syscall (a third "# ready oomtest"):
-                # the failed launch must leave the keyboard with oomtest. The other cases end at once,
-                # which marker 3 reports as no third marker.
-                if marker 3; then
-                    heap_snapshot_detached "$RUN_TIMEOUT" && qemu_cmd "sendkey k"
-                fi
             fi
         fi
         if end_program "$RUN_TIMEOUT"; then
@@ -181,7 +161,6 @@ run_case() {
     if [ -n "$site" ]; then
         sed 's/^/  heap: /' "$dir/heap-sites.txt" 2> /dev/null || true
         heap_snapshot_site "$name: " "$dir" $site
-        [ -z "$from" ] || heap_snapshot_from "$name: " "$dir" "$from"
     fi
 }
 

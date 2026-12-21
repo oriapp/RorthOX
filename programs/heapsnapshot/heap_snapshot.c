@@ -1,5 +1,6 @@
 #include "heap_snapshot.h"
 #include "memory.h"
+#include "stdlib.h"
 
 // Page-aligned in .bss: the program's own memory, so taking a copy changes nothing in the heap.
 static unsigned char heap_copy[HEAP_SNAPSHOT_BLOCKS] __attribute__((aligned(4096)));
@@ -65,4 +66,58 @@ int heap_snapshot_next_run(int *start)
     }
     *start = i;
     return j - i;
+}
+
+// The kernel copies a 4 KiB page table for a program the first time the program maps memory in
+// that 4 MiB region, and keeps the copy until the program ends. Plug every free run once, then free
+// the plugs up to the biggest one: afterwards a malloc in the free runs takes exactly its own blocks,
+// so a setup can count them. The tables land after the biggest plug, and the bits of runs past them
+// stay plugged, so the biggest run is the last one.
+int heap_snapshot_own_tables(void)
+{
+    void *plugs[64];
+    int sizes[64];
+    int count = 0;
+    int biggest = 0;
+    int res = 0;
+    int from = 0;
+    while (count < (int)(sizeof(plugs) / sizeof(plugs[0])))
+    {
+        int start = from;
+        if (heap_snapshot() < 0)
+        {
+            res = -1;
+            break;
+        }
+        int length = heap_snapshot_next_run(&start);
+        if (!length)
+        {
+            break;
+        }
+        // Leave room for the tables the plug may need, one per 4 MiB region it spans.
+        int spare = length / (4 * 1024 * 1024 / RORTHOX_HEAP_BLOCK_SIZE) + 2;
+        int size = length > spare ? length - spare : length;
+        void *plug = malloc(size * RORTHOX_HEAP_BLOCK_SIZE);
+        if (!plug)
+        {
+            // Too small for its own table: leave this run and look at the next.
+            from = start + length;
+            continue;
+        }
+        if (!count || size > sizes[biggest])
+        {
+            biggest = count;
+        }
+        sizes[count] = size;
+        plugs[count++] = plug;
+        from = 0;
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if ((char *)plugs[i] <= (char *)plugs[biggest])
+        {
+            free(plugs[i]);
+        }
+    }
+    return res;
 }

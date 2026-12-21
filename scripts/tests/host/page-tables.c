@@ -13,7 +13,10 @@
  * physical range that wraps past 4 GiB, a negative count and flags above bit 11, and then no PDE
  * or PTE has changed.
  * A failed process_malloc changes no entry at all, and process_free keeps a page it could not
- * revoke (ownership and backing). Cases that crash or hang on a broken paging.c run in a child.
+ * revoke (ownership and backing). Task directories share the kernel's tables until a leaf is
+ * written: only those tables are copied, the kernel's never change, a failed copy (-ENOMEM)
+ * changes no translation, and free returns exactly the copies. Cases that crash or hang on a
+ * broken paging.c run in a child.
  */
 #include "host.h"
 #include "kalloc.h"
@@ -67,8 +70,14 @@ int fstat(int fd, struct file_stat *stat) { return -EIO; }
 int fclose(int fd) { return 0; }
 int file_open_policy(const char *filename, FILE_MODE mode, FILE_OPEN_POLICY policy) { return -EIO; }
 struct elf_header *elf_header(struct elf_file *file) { return 0; }
-struct elf32_phdr *elf_pheader(struct elf_header *header) { return 0; }
-struct elf32_phdr *elf_program_header(struct elf_header *header, int index) { return 0; }
+struct elf32_phdr *elf_program_headers(struct elf_file *file)
+{
+    return 0;
+}
+struct elf32_phdr *elf_program_header(struct elf_file *file, int index)
+{
+    return 0;
+}
 void *elf_phdr_phys_address(struct elf_file *file, struct elf32_phdr *phdr) { return 0; }
 int elf_load(const char *filename, struct elf_file **file_out) { return -EIO; }
 void elf_close(struct elf_file *file) {}
@@ -125,12 +134,39 @@ static int default_map_ok(uint32_t *directory, uint32_t pde_flags, uint32_t pte_
     return bad == 0;
 }
 
-static struct paging_4gb_chunk *new_directory(void)
+// The kernel's chunk of the running case, loaded like the kernel CR3 while tasks are set up.
+static struct paging_4gb_chunk *kernel;
+static int kernel_live;
+
+static void start_case(void)
 {
-    struct paging_4gb_chunk *chunk = paging_new_4gb(P | W);
-    if (!chunk)
+    kalloc_init();
+    kalloc_set_alignment(PAGE);
+    kernel = paging_new_4gb(P | W);
+    if (!kernel)
     {
         printf("page-tables: paging_new_4gb failed\n");
+        exit(2);
+    }
+    paging_switch(kernel);
+    kernel_live = kalloc_live();
+}
+
+// A task directory with every table made private by writing back the PTE already there, so the
+// groups below see a directory that owns all its tables. shared_cases checks the sharing.
+static struct paging_4gb_chunk *new_directory(void)
+{
+    struct paging_4gb_chunk *chunk = paging_new_directory(kernel);
+    uint32_t *d = chunk ? paging_4gb_chunk_get_directory(chunk) : 0;
+    for (uint32_t i = 0; d && i < TOTAL_TABLES; i++)
+    {
+        uint32_t v = (i << 22) | (i ? 0 : PAGE);
+        if (paging_set(d, (void *)(unsigned long)v, pte(d, v)) < 0)
+            d = 0;
+    }
+    if (!d)
+    {
+        printf("page-tables: paging_new_directory failed\n");
         exit(2);
     }
     return chunk;
@@ -208,10 +244,8 @@ static int translates(uint32_t *directory, uint32_t address, int write)
 
 static void constructor_cases(void)
 {
-    kalloc_init();
-    kalloc_set_alignment(PAGE);
-    struct paging_4gb_chunk *chunk = new_directory();
-    uint32_t *d = paging_4gb_chunk_get_directory(chunk);
+    start_case();
+    uint32_t *d = paging_4gb_chunk_get_directory(kernel);
     check(kalloc_calls() == TOTAL_TABLES + 2 && kalloc_live() == TOTAL_TABLES + 2, "new: directory, 1024 tables and the chunk");
     check(default_map_ok(d, P | W, P | W, "default"),
           "default map: identity, present, writable, supervisor-only; page zero absent, PDE 0 present");
@@ -219,8 +253,10 @@ static void constructor_cases(void)
           "identity above 0x80000000 and at 0xfffff000");
     check(!translates(d, 0x00100000u, 0) && !translates(d, 0x00B8000u, 0) && !translates(d, 0xFFFFF000u, 0),
           "no user translation in a fresh directory");
-    paging_free_4gb(chunk);
-    check(kalloc_live() == 0 && kalloc_bad_frees() == 0, "free: every table, the directory and the chunk exactly once");
+    int marked = 0;
+    for (int i = 0; i < TOTAL_TABLES; i++)
+        marked += (d[i] & PAGING_PRIVATE_TABLE) != 0;
+    check(marked == 0, "kernel directory: no table marked private (task directories free only those)");
 
     int unwind_bad = 0;
     for (int n = 1; n <= TOTAL_TABLES + 2; n++)
@@ -239,8 +275,7 @@ static void constructor_cases(void)
 
 static void paging_set_cases(void)
 {
-    kalloc_init();
-    kalloc_set_alignment(PAGE);
+    start_case();
     struct paging_4gb_chunk *a = new_directory(), *b = new_directory();
     uint32_t *da = paging_4gb_chunk_get_directory(a), *db = paging_4gb_chunk_get_directory(b);
     int shared = 0;
@@ -335,7 +370,7 @@ static void paging_set_cases(void)
     check(changed_entries(db, saved_b, 0, 0) == 0, "the other directory did not change");
     paging_free_4gb(a);
     paging_free_4gb(b);
-    check(kalloc_live() == 0 && kalloc_bad_frees() == 0, "both directories freed exactly once");
+    check(kalloc_live() == kernel_live && kalloc_bad_frees() == 0, "both directories freed exactly once");
 }
 
 // Child cases: b is loaded, a is not.
@@ -383,8 +418,7 @@ static void range_refused(struct paging_4gb_chunk *chunk, uint32_t virt, uint32_
 
 static void range_cases(void)
 {
-    kalloc_init();
-    kalloc_set_alignment(PAGE);
+    start_case();
     struct paging_4gb_chunk *a = new_directory(), *b = new_directory();
     uint32_t *d = paging_4gb_chunk_get_directory(a);
     paging_switch(b);
@@ -474,7 +508,7 @@ static void range_cases(void)
     in_child(empty_pde_refused, "PDE 0 (no table): paging_set and paging_map_range refuse, nothing written");
     paging_free_4gb(a);
     paging_free_4gb(b);
-    check(kalloc_live() == 0 && kalloc_bad_frees() == 0, "range: both directories freed exactly once");
+    check(kalloc_live() == kernel_live && kalloc_bad_frees() == 0, "range: both directories freed exactly once");
 }
 
 // Nothing maps virtual page 0 present again: paging_set and paging_map_range refuse a present
@@ -482,8 +516,7 @@ static void range_cases(void)
 // writes none of its later pages either). Not-present values and page 1 are still accepted.
 static void page_zero_cases(void)
 {
-    kalloc_init();
-    kalloc_set_alignment(PAGE);
+    start_case();
     struct paging_4gb_chunk *a = new_directory(), *b = new_directory();
     uint32_t *d = paging_4gb_chunk_get_directory(a);
     paging_switch(b);
@@ -521,7 +554,92 @@ static void page_zero_cases(void)
           changed_entries(d, saved_a, allowed, 2) == 0, "page zero: page 1 can still be mapped, PTE 0 stays 0");
     paging_free_4gb(a);
     paging_free_4gb(b);
-    check(kalloc_live() == 0 && kalloc_bad_frees() == 0, "page zero: both directories freed exactly once");
+    check(kalloc_live() == kernel_live && kalloc_bad_frees() == 0, "page zero: both directories freed exactly once");
+}
+
+// Task directories share the kernel's tables until they write a leaf: a new one is a copy of the
+// kernel's PDEs and allocates only itself, a mapping gives it private copies of exactly the tables
+// it writes, the kernel's tables and other directories see no change, a failed copy changes no
+// translation, and free gives back exactly the private tables.
+static void shared_cases(void)
+{
+    start_case();
+    uint32_t *k = paging_4gb_chunk_get_directory(kernel);
+    copy_directory(k, saved_b);
+    struct paging_4gb_chunk *a = paging_new_directory(kernel), *b = paging_new_directory(kernel);
+    if (!a || !b)
+    {
+        printf("page-tables: paging_new_directory failed\n");
+        exit(2);
+    }
+    uint32_t *da = paging_4gb_chunk_get_directory(a), *db = paging_4gb_chunk_get_directory(b);
+    check(kalloc_live() == kernel_live + 4 && memcmp(da, k, PAGE) == 0 && memcmp(db, k, PAGE) == 0,
+          "shared: a new directory is the kernel's PDEs and allocates only itself and its chunk");
+    for (int n = 1; n <= 2; n++)
+    {
+        int before = kalloc_live();
+        kalloc_fail_at(kalloc_calls() + n);
+        struct paging_4gb_chunk *c = paging_new_directory(kernel);
+        kalloc_fail_at(0);
+        check(!c && kalloc_live() == before && kalloc_bad_frees() == 0,
+              n == 1 ? "shared: new directory fails: nothing left" : "shared: new chunk fails: the directory is freed");
+    }
+
+    // The kernel's directory is never a mapping target, loaded or not.
+    paging_switch(b);
+    check(paging_set(k, (void *)0x00800000, 0x12345000u | P | W) == -EINVARG &&
+              paging_map_range(kernel, (void *)0x00800000, (void *)0x12345000, 1, P | W) == -EINVARG &&
+              changed_entries(k, saved_b, 0, 0) == 0,
+          "shared: the kernel directory is refused with a task directory loaded, nothing changed");
+    paging_switch(kernel);
+
+    uint32_t line = 0x00800000u, phys = 0x12340000u;
+    int live = kalloc_live();
+    check(paging_map_range(a, (void *)(unsigned long)(line - PAGE), (void *)(unsigned long)phys, 2, P | W | U) == 0 &&
+              kalloc_live() == live + 2,
+          "shared: a user range over two PDEs copies two tables");
+    int same = 0, copied = 1;
+    for (int i = 0; i < TOTAL_TABLES; i++)
+        same += da[i] == k[i];
+    for (int i = 1; i <= 2; i++)
+        copied &= (da[i] & PAGING_PRIVATE_TABLE) && table_of(da, i << 22) != table_of(k, i << 22) &&
+                  kalloc_size(table_of(da, i << 22)) == PAGE;
+    check(same == TOTAL_TABLES - 2 && copied, "shared: exactly the PDEs it touches point at private tables");
+    check(entry_is(pte(da, line - PAGE), phys | P | W | U) && entry_is(pte(da, line), (phys + PAGE) | P | W | U),
+          "shared: the user leaves are in the private tables");
+    uint32_t allowed[] = {line - PAGE, line, (uint32_t)-2, (uint32_t)-3};
+    check(changed_entries(da, saved_b, allowed, 4) == 0, "shared: every other entry of the copies is the kernel's");
+    check(changed_entries(k, saved_b, 0, 0) == 0, "shared: kernel table unchanged");
+    check(changed_entries(db, saved_b, 0, 0) == 0, "shared: the other directory sees no change");
+    live = kalloc_live();
+    check(paging_set(da, (void *)0x01000000, 0x01000000u | P | W | U) == 0 && kalloc_live() == live + 1 &&
+              (da[4] & PAGING_PRIVATE_TABLE) && changed_entries(k, saved_b, 0, 0) == 0,
+          "shared: paging_set copies the table it writes, the kernel's stays");
+
+    // The first copy of a range fails (nothing changes), then the second (the first copy stays,
+    // with the same entries).
+    for (int n = 1; n <= 2; n++)
+    {
+        char what[100];
+        copy_directory(da, saved_a);
+        live = kalloc_live();
+        kalloc_fail_at(kalloc_calls() + n);
+        int res = paging_map_range(a, (void *)0x023FF000, (void *)(unsigned long)phys, 2, P | W | U);
+        kalloc_fail_at(0);
+        uint32_t pde8[] = {(uint32_t)-9};
+        host_snprintf_what(what, sizeof(what), "shared: copy %d of 2 fails: -ENOMEM, no translation changed", n);
+        check(res == -ENOMEM && kalloc_live() == live + n - 1 && changed_entries(da, saved_a, pde8, n - 1) == 0 &&
+                  da[9] == k[9] && (n == 1 || (da[8] & 0xFFFu) == ((k[8] & 0xFFFu) | PAGING_PRIVATE_TABLE)),
+              what);
+    }
+
+    live = kalloc_live();
+    paging_free_4gb(a);
+    check(kalloc_live() == live - 6 && kalloc_bad_frees() == 0,
+          "shared: free gives back the directory, the chunk and its 4 private tables");
+    paging_free_4gb(b);
+    check(kalloc_live() == kernel_live && kalloc_bad_frees() == 0 && changed_entries(k, saved_b, 0, 0) == 0,
+          "shared: the kernel's tables stay, unchanged");
 }
 
 static struct process process;
@@ -529,8 +647,7 @@ static struct task task;
 
 static void process_cases(void)
 {
-    kalloc_init();
-    kalloc_set_alignment(PAGE);
+    start_case();
     struct paging_4gb_chunk *chunk = new_directory();
     uint32_t *d = paging_4gb_chunk_get_directory(chunk);
     task.page_directory = chunk;
@@ -606,6 +723,7 @@ int main(void)
     paging_set_cases();
     range_cases();
     page_zero_cases();
+    shared_cases();
     process_cases();
     printf("page-tables: %d of %d failed\n", failed, cases);
     return failed != 0;

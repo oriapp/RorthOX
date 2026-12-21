@@ -52,11 +52,10 @@ static int one(int mode)
         bad |= span(p,a-1,0,-EINVARG,0);
         process_free(p,mem); bad |= span(p,a,0,-EINVARG,0);
         bad |= span(p,(uint32_t)(unsigned long)p->stack,0,-EINVARG,0);
-        bad |= span(p,(uint32_t)(unsigned long)p->elf_file->elf_memory,0,-EINVARG,0);
-        struct elf_header *h=elf_header(p->elf_file);
-        for(int i=0;i<h->e_phnum;i++)
+        bad |= span(p, (uint32_t)(unsigned long)p->elf_file->header, 0, -EINVARG, 0);
+        for (unsigned int i = 0; i < p->elf_file->segment_count; i++)
         {
-            struct elf32_phdr *ph=elf_program_header(h,i);
+            struct elf32_phdr *ph = elf_program_header(p->elf_file, i);
             if(ph->p_type!=PT_LOAD || !ph->p_memsz) continue;
             bad |= span(p,ph->p_vaddr,0,0,ph->p_memsz);
             bad |= span(p,ph->p_vaddr,1,ph->p_flags&PF_W?0:-EINVARG,ph->p_memsz);

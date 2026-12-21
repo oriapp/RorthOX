@@ -73,8 +73,10 @@ static int one(int n)
         if (n < 11 && (out->filetype != PROCESS_FILETYPE_BINARY || out->size != lengths[n] ||
                       kalloc_size(out->ptr) != (lengths[n] + PAGING_PAGE_SIZE - 1U) / PAGING_PAGE_SIZE * PAGING_PAGE_SIZE ||
                       memcmp(out->ptr, content, lengths[n]))) bad = 1;
-        if (n == 11 && (out->filetype != PROCESS_FILETYPE_ELF ||
-                       memcmp(out->elf_file->elf_memory, content, WINDOW+1))) bad = 1;
+        if (n == 11 && (out->filetype != PROCESS_FILETYPE_ELF || out->elf_file->elf_memory ||
+                        host_read_bytes != WINDOW + 1 ||
+                        memcmp(elf_header(out->elf_file), content, sizeof(struct elf_header))))
+            bad = 1;
     }
     if (host_open_files || kalloc_bad_frees() || kalloc_poison_errors()) bad = 1;
     return bad;

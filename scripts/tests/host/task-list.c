@@ -59,7 +59,11 @@ static int idle_calls, kernel_pages, kernel_pages_before_idle;
 static uint32_t idle_now;
 
 // Stubs for what task.c calls outside the list code.
-struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
+const struct paging_4gb_chunk *kernel_paging_chunk(void)
+{
+    return 0;
+}
+struct paging_4gb_chunk *paging_new_directory(const struct paging_4gb_chunk *kernel)
 {
     return kzalloc(sizeof(struct paging_4gb_chunk));
 }

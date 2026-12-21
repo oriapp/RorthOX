@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     // enough), then fill the last run up to one block. Every step looks at a fresh copy.
     int start = 0;
     int length = 0;
-    if (heap_snapshot() < 0)
+    if (heap_snapshot_own_tables() < 0 || heap_snapshot() < 0)
     {
         setup = 7;
     }

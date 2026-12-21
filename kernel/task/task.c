@@ -827,9 +827,10 @@ int task_init(struct task *task, struct process *process)
     memset(task, 0, sizeof(struct task));
     // A new task starts with the clean state, never with what the CPU holds now.
     fpu_task_init(task->fpu);
-    // Keep kernel storage supervisor-writable, including entry and return stacks.
-    // Only owned user pages are overlaid, under kernel CR3 before task CR3 reload.
-    task->page_directory = paging_new_4gb(PAGING_IS_PRESENT | PAGING_IS_WRITEABLE);
+    // Keep kernel storage supervisor-writable, including entry and return stacks: the kernel's
+    // tables are shared. Only owned user pages are overlaid, in private copies of the tables they
+    // fall in, under kernel CR3 before task CR3 reload.
+    task->page_directory = paging_new_directory(kernel_paging_chunk());
     if (!task->page_directory)
     {
         return -EIO;

@@ -190,7 +190,11 @@ static uint32_t now;
 static int idle_calls;
 static int events_at_idle;
 
-struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
+const struct paging_4gb_chunk *kernel_paging_chunk(void)
+{
+    return 0;
+}
+struct paging_4gb_chunk *paging_new_directory(const struct paging_4gb_chunk *kernel)
 {
     paging_news++;
     return __real_kzalloc(sizeof(struct paging_4gb_chunk));

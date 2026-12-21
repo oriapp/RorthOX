@@ -319,10 +319,9 @@ int process_user_span(struct process *process, uint32_t address, int write, uint
     if (process->filetype == PROCESS_FILETYPE_ELF && process->elf_file)
     {
         struct elf_file *file = process->elf_file;
-        struct elf_header *header = elf_header(file);
         for (unsigned int i = 0; i < file->segment_count; i++)
         {
-            struct elf32_phdr *phdr = elf_program_header(header, i);
+            struct elf32_phdr *phdr = elf_program_header(file, i);
             // Only exact bytes of an owned segment count, not page padding or gaps.
             if (phdr->p_type == PT_LOAD && file->segment_memory[i] && (!write || (phdr->p_flags & PF_W)) &&
                 process_region_span(address, phdr->p_vaddr, phdr->p_memsz, available) == 0)
@@ -375,7 +374,11 @@ void process_free(struct process *process, void *ptr)
         return;
     }
 
-    int res = paging_map_to(process->task->page_directory, allocation->ptr, allocation->ptr, paging_align_address((uint8_t *)allocation->ptr + allocation->size), PAGING_IS_PRESENT | PAGING_IS_WRITEABLE);
+    // The map in process_malloc made every table of the range private, so the revocation needs
+    // no allocation and can only fail on a corrupted directory.
+    void *end = paging_align_address((uint8_t *)allocation->ptr + allocation->size);
+    KASSERT(paging_range_is_private(process->task->page_directory, allocation->ptr, end));
+    int res = paging_map_to(process->task->page_directory, allocation->ptr, allocation->ptr, end, PAGING_IS_PRESENT | PAGING_IS_WRITEABLE);
     if (res < 0)
     {
         return;
@@ -874,7 +877,7 @@ static int process_map_elf(struct process *process)
 
     struct elf_file *elf_file = process->elf_file;
     struct elf_header *header = elf_header(elf_file);
-    struct elf32_phdr *phdrs = elf_pheader(header);
+    struct elf32_phdr *phdrs = elf_program_headers(elf_file);
     for (int i = 0; i < header->e_phnum; i++)
     {
         struct elf32_phdr *phdr = &phdrs[i];

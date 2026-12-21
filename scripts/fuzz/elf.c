@@ -125,7 +125,7 @@ static void check_accepted(struct elf_file *file)
     uint32_t previous_end = LOW;
     for (int i = 0; i < header->e_phnum; i++)
     {
-        struct elf32_phdr *phdr = elf_program_header(header, i);
+        struct elf32_phdr *phdr = elf_program_header(file, i);
         if (phdr->p_type != PT_LOAD || !phdr->p_memsz)
         {
             continue;

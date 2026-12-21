@@ -1,9 +1,13 @@
 #include "paging.h"
 #include "memory/heap/kheap.h"
+#include "memory/memory.h"
+#include "include/kernel/assert.h"
 #include "status.h"
 void paging_load_directory(uint32_t *directory);
 
 static uint32_t *current_directory = 0;
+// The kernel chunk's directory: task directories copy its PDEs, so no mapping may change it.
+static const uint32_t *kernel_directory = 0;
 struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
 {
     uint32_t *directory = kzalloc(sizeof(uint32_t) * PAGING_TOTAL_ENTRIES_PER_TABLE);
@@ -44,6 +48,7 @@ struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
     }
 
     chunk_4gb->directory_entry = directory;
+    kernel_directory = directory;
     return chunk_4gb;
 
 out:
@@ -56,6 +61,35 @@ out:
     return NULL;
 }
 
+// A task directory: the kernel's 1024 PDEs, all pointing at the kernel's tables. A kernel PDE
+// marked private would make paging_free_4gb free a table every directory shares.
+struct paging_4gb_chunk *paging_new_directory(const struct paging_4gb_chunk *kernel)
+{
+    uint32_t *directory = kmalloc(sizeof(uint32_t) * PAGING_TOTAL_ENTRIES_PER_TABLE);
+    if (!directory)
+    {
+        return NULL;
+    }
+
+    // CR3 and a PDE hold bits 31:12 of the address only.
+    KASSERT(paging_is_aligned(directory));
+    for (int i = 0; i < PAGING_TOTAL_ENTRIES_PER_TABLE; i++)
+    {
+        KASSERT(!(kernel->directory_entry[i] & PAGING_PRIVATE_TABLE));
+        directory[i] = kernel->directory_entry[i];
+    }
+
+    struct paging_4gb_chunk *chunk = kzalloc(sizeof(struct paging_4gb_chunk));
+    if (!chunk)
+    {
+        kfree(directory);
+        return NULL;
+    }
+
+    chunk->directory_entry = directory;
+    return chunk;
+}
+
 void paging_switch(struct paging_4gb_chunk *directory)
 {
     paging_load_directory(directory->directory_entry);
@@ -64,12 +98,14 @@ void paging_switch(struct paging_4gb_chunk *directory)
 
 void paging_free_4gb(struct paging_4gb_chunk *chunk)
 {
-    for (int i = 0; i < 1024; i++)
+    for (int i = 0; i < PAGING_TOTAL_ENTRIES_PER_TABLE; i++)
     {
+        // Shared tables are the kernel's.
         uint32_t entry = chunk->directory_entry[i];
-        uint32_t *table = (uint32_t*)(entry & 0xfffff000); // actual page table address
-        // This is also why the page tables are aligned
-        kfree(table);
+        if (entry & PAGING_PRIVATE_TABLE)
+        {
+            kfree((uint32_t *)(entry & 0xFFFFF000));
+        }
     }
 
     kfree(chunk->directory_entry);
@@ -125,7 +161,7 @@ void *paging_align_to_lower_page(void *addr)
 // only be written not present: it stays unmapped (see paging_new_4gb).
 static int paging_check_leaf(uint32_t *directory, uint32_t virt, uint32_t val)
 {
-    if (!directory || directory == current_directory || (virt % PAGING_PAGE_SIZE))
+    if (!directory || directory == current_directory || directory == kernel_directory || (virt % PAGING_PAGE_SIZE))
     {
         return -EINVARG;
     }
@@ -144,9 +180,45 @@ static int paging_check_leaf(uint32_t *directory, uint32_t virt, uint32_t val)
     return 0;
 }
 
-// Writes a leaf that paging_check_leaf accepted; cannot fail.
+// Gives the directory its own copy of the table under PDE index, unless it has one already. The
+// copy holds the same entries, so no translation changes either way.
+static int paging_private_table(uint32_t *directory, uint32_t index)
+{
+    uint32_t entry = directory[index];
+    if (entry & PAGING_PRIVATE_TABLE)
+    {
+        return 0;
+    }
+
+    uint32_t *table = kmalloc(PAGING_PAGE_SIZE);
+    if (!table)
+    {
+        return -ENOMEM;
+    }
+
+    KASSERT(paging_is_aligned(table));
+    memcpy(table, (uint32_t *)(entry & 0xFFFFF000), PAGING_PAGE_SIZE);
+    directory[index] = (uint32_t)table | (entry & 0xFFF) | PAGING_PRIVATE_TABLE;
+    return 0;
+}
+
+bool paging_range_is_private(struct paging_4gb_chunk *chunk, void *virt, void *end)
+{
+    for (uint32_t v = (uint32_t)virt; v < (uint32_t)end; v += PAGING_PAGE_SIZE)
+    {
+        if (!(chunk->directory_entry[v >> 22] & PAGING_PRIVATE_TABLE))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Writes a leaf that paging_check_leaf accepted into a private table; cannot fail.
 static void paging_write_leaf(uint32_t *directory, uint32_t virt, uint32_t val)
 {
+    KASSERT(directory[virt >> 22] & PAGING_PRIVATE_TABLE);
     uint32_t user = PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL;
     if ((val & user) == user)
     {
@@ -164,14 +236,16 @@ int paging_map(struct paging_4gb_chunk *directory, void *virt, void *phys, int f
     return paging_map_range(directory, virt, phys, 1, flags);
 }
 
-// Every leaf and the address arithmetic are checked before the first write, so a failure
-// changes no PDE or PTE. This holds only because nothing else touches the directory between
-// the check and the writes: IF=0, one CPU, and the directory is not loaded.
+// Every leaf and the address arithmetic are checked before the first write, and the tables the
+// range needs are made private before any leaf is written, so a failure changes no translation.
+// This holds only because nothing else touches the directory between the check and the writes:
+// IF=0, one CPU, and the directory is not loaded.
 int paging_map_range(struct paging_4gb_chunk *directory, void *virt, void *phys, int count, int flags)
 {
     uint32_t v = (uint32_t)virt;
     uint32_t p = (uint32_t)phys;
-    if (!directory || !directory->directory_entry || directory->directory_entry == current_directory)
+    if (!directory || !directory->directory_entry || directory->directory_entry == current_directory ||
+        directory->directory_entry == kernel_directory)
     {
         return -EINVARG;
     }
@@ -199,6 +273,15 @@ int paging_map_range(struct paging_4gb_chunk *directory, void *virt, void *phys,
     for (uint32_t i = 0; i <= last; i++)
     {
         int res = paging_check_leaf(entries, v + i * PAGING_PAGE_SIZE, (p + i * PAGING_PAGE_SIZE) | (uint32_t)flags);
+        if (res < 0)
+        {
+            return res;
+        }
+    }
+
+    for (uint32_t index = v >> 22; index <= (v + last * PAGING_PAGE_SIZE) >> 22; index++)
+    {
+        int res = paging_private_table(entries, index);
         if (res < 0)
         {
             return res;
@@ -251,6 +334,12 @@ out:
 int paging_set(uint32_t *directory, void *virt, uint32_t val)
 {
     int res = paging_check_leaf(directory, (uint32_t)virt, val);
+    if (res < 0)
+    {
+        return res;
+    }
+
+    res = paging_private_table(directory, (uint32_t)virt >> 22);
     if (res < 0)
     {
         return res;

@@ -5,11 +5,13 @@ The kernel heap, paging and what a program can reach. Limits that come from the 
 ## Memory map
 
 Addresses below are physical unless marked virtual. The kernel directory has a supervisor-writable identity map of
-all 4 GiB except page zero, which is not mapped in any directory. Each process owns a separate directory and page
-tables with the same supervisor defaults, overlaid with
-user mappings only for its program, stack and live allocations. User access requires permission in both the directory
-entry and the individual page entry. Freeing an allocation restores supervisor-writable identity pages before reuse;
-it does not leave holes in the kernel mappings needed during entry and return.
+all 4 GiB except page zero, which is not mapped in any directory. Each process owns a separate directory whose entries
+start as copies of the kernel's, so it shares the kernel's page tables; the first user mapping in a 4 MiB region gives
+the process its own copy of that one table (marked with the directory entry's bit 9), overlaid with user mappings only
+for its program, stack and live allocations. The kernel's tables are never written after boot. User access requires
+permission in both the directory entry and the individual page entry. Freeing an allocation restores
+supervisor-writable identity pages before reuse; it does not leave holes in the kernel mappings needed during entry
+and return.
 
 | Address | What |
 |---|---|
@@ -71,10 +73,11 @@ holds the program search list, `PROGRAM_SEARCH_PATHS`: 1 to 4 directory prefixes
 - **Resources.** `PROCESS_HEAP_LIMIT_BYTES` limits each process's live `malloc` allocations and copied argv pointer
   array and strings to 8 MiB by default. Each allocation is charged rounded up to 4 KiB, while checked user copies
   still accept only the requested bytes, not the padding. Freeing an allocation returns its rounded charge. Raw
-  programs must be 1 byte to 1 MiB. ELF file buffers are limited by `ELF_FILE_LIMIT_BYTES` (8 MiB by default); a larger
-  ELF is refused with `-ENOMEM` after checking its magic, before allocating or reading the rest of the file. This is not a
-  total-resident-memory or aggregate-process limit: segment backing, the 16 KiB stack, roughly 4 MiB of page tables
-  per process, metadata and filesystem work are separate. One program can still exhaust the shared heap by
+  programs must be 1 byte to 1 MiB. ELF file buffers are limited by `ELF_FILE_LIMIT_BYTES` (8 MiB by default) and
+  freed once the segments are copied; a larger ELF is refused with `-ENOMEM` after checking its magic, before
+  allocating or reading the rest of the file. This is not a total-resident-memory or aggregate-process limit: segment
+  backing, the 16 KiB stack, a 4 KiB directory plus a 4 KiB page table per 4 MiB region the process maps, metadata
+  and filesystem work are separate. One program can still exhaust the shared heap by
   starting children through syscalls 6 or 7: each child has an independent budget, and only a kill (syscall 42 or
   Ctrl+C, see [Ending a process](processes.md#ending-a-process)) frees what a child that never ends holds.
 - **Fixed memory layout.** The kernel heap is at 16 MiB and the machine needs 128 MiB of RAM; there's no BIOS

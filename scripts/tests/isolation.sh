@@ -10,7 +10,8 @@
 # Mappings are all or nothing: a leaf under a missing or 4 MiB PDE (any value), a range touching
 # such a PDE anywhere, a NULL or loaded directory, a wrapping range, a negative count or flags
 # above bit 11 are refused with no PDE or PTE changed, and a page whose revocation is refused stays
-# owned and allocated.
+# owned and allocated. Task directories share the kernel's page tables and copy only the ones they
+# write; the kernel's tables never change.
 #
 # QEMU part: fault.elf (programs/faulttest) runs as a probe: it checks that its own data, stack,
 # allocation and code work (a TAP result), writes its mailbox ("# box <tag> 0x..."), then

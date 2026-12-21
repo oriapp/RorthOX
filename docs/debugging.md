@@ -19,9 +19,8 @@ and `kmalloc` fills the rest of an allocation's last block, after the size it wa
 for, with 0xCC. A free that finds the 0xCC bytes changed panics with "heap: write past
 the end", and an allocation that finds the 0x6B bytes of a freed block changed panics with
 "heap: write after free". A free of a pointer that doesn't start an allocation logs a
-warning and frees nothing. The checks cost time: each program start and exit checks and
-fills about 4 MiB of page tables, and each program load does the same for the file's
-buffer, all with interrupts off, so timer ticks and keys come late (most of all under
+warning and frees nothing. The checks cost time: each program load checks and
+fills the file's buffer, all with interrupts off, so timer ticks and keys come late (most of all under
 TCG). Release images leave the checks out.
 
 ## Kernel log

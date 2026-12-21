@@ -360,6 +360,13 @@ __attribute__((weak)) void dbg_puts_printable(const char *str) {}
 // The same for the protocol lines ("# end <path>", "# exit", "# fault"): a check that reads them
 // links the real kernel/klog/protocol.c. (The kind is enum protocol_kind, an int.)
 __attribute__((weak)) void protocol_line(int kind, const char *value, const char *text) {}
+// process_free asserts that its revocation needs no table copy; checks without kernel/memory/paging
+// or the paging stand-ins of process-host.c have no tables to look at.
+struct paging_4gb_chunk;
+__attribute__((weak)) _Bool paging_range_is_private(struct paging_4gb_chunk *chunk, void *virt, void *end)
+{
+    return 1;
+}
 
 // kernel/task/task.c asserts that interrupts are off in task_next, as they are in the kernel.
 int irqs_disabled(void) { return 1; }

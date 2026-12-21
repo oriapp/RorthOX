@@ -70,7 +70,7 @@ struct mapping
 };
 static struct mapping mappings[MAX_MAPPINGS];
 static int mapping_count;
-// Directories made by paging_new_4gb() and not freed yet.
+// Directories made by paging_new_directory() and not freed yet.
 static struct paging_4gb_chunk *directories[MAX_DIRECTORIES];
 static int directory_count;
 
@@ -216,12 +216,18 @@ static int known_directory(struct paging_4gb_chunk *directory)
     return 0;
 }
 
-// The paging layer. One allocation per directory (the real one makes 1026).
-struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
+// The paging layer. One allocation per directory (the real one makes 2 and copies tables later).
+static struct paging_4gb_chunk host_kernel_chunk;
+const struct paging_4gb_chunk *kernel_paging_chunk(void)
 {
-    if (flags != (PAGING_IS_PRESENT | PAGING_IS_WRITEABLE))
+    return &host_kernel_chunk;
+}
+
+struct paging_4gb_chunk *paging_new_directory(const struct paging_4gb_chunk *kernel)
+{
+    if (kernel != &host_kernel_chunk)
     {
-        problem("new directories must default to supervisor-writable identity mappings");
+        problem("new directories must share the kernel's tables");
     }
     struct paging_4gb_chunk *chunk = kzalloc(sizeof(struct paging_4gb_chunk));
     if (!chunk)
@@ -230,7 +236,7 @@ struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
     }
     if (directory_count == MAX_DIRECTORIES)
     {
-        printf("paging_new_4gb: too many directories\n");
+        printf("paging_new_directory: too many directories\n");
         exit(2);
     }
     chunk->directory_entry = (void *)chunk;
@@ -351,6 +357,12 @@ int paging_map_to(struct paging_4gb_chunk *directory, void *virt, void *phys, vo
 int paging_map(struct paging_4gb_chunk *directory, void *virt, void *phys, int flags)
 {
     return paging_map_to(directory, virt, phys, (char *)phys + PAGING_PAGE_SIZE, flags);
+}
+
+// Tables are not modelled: every live directory counts as having its own.
+bool paging_range_is_private(struct paging_4gb_chunk *chunk, void *virt, void *end)
+{
+    return known_directory(chunk);
 }
 
 int paging_set(uint32_t *directory, void *virt, uint32_t val) { return 0; }

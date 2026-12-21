@@ -17,7 +17,8 @@
  * loader's own objects come before the refusal), and after the first read nothing is allocated or
  * read. The file is
  * opened once: a too-large ELF file is never tried as a flat binary. A file of exactly the limit
- * loads, its buffer is the limit, and every byte is read. A file without the ELF magic above the
+ * loads, its buffer is the limit, every byte is read, and the buffer is gone once the segments are
+ * copied out. A file without the ELF magic above the
  * limit still goes to the flat binary loader and is refused there by the load window (-EINVARG).
  * Each case runs in its own process with a time limit.
  *
@@ -251,13 +252,13 @@ static int run_elf_load(int which, const char *what)
         FAIL("elf_load returned %d, expected %d", res, want);
     if (which == ELF_AT_LIMIT)
     {
-        if (out == untouched || !out || !kalloc_is_live(out) || !kalloc_is_live(out->elf_memory))
-            FAIL("no ELF object and buffer after a good load");
-        if (kalloc_size(out->elf_memory) != (long)LIMIT || out->in_memory_size != LIMIT)
-            FAIL("buffer of %ld bytes (in_memory_size %u), expected %u", kalloc_size(out->elf_memory),
-                 out->in_memory_size, LIMIT);
-        if (read_bytes != LIMIT || memcmp(out->elf_memory, file_data, LIMIT))
-            FAIL("%llu bytes read, expected the whole file of %u bytes in the buffer", read_bytes, LIMIT);
+        if (out == untouched || !out || !kalloc_is_live(out) || out->elf_memory)
+            FAIL("no ELF object after a good load, or its file buffer was kept");
+        if (largest_request != LIMIT || file_sized_requests != 1 || out->in_memory_size != LIMIT)
+            FAIL("largest request %llu, %llu of the file size (in_memory_size %u), expected one buffer of %u",
+                 largest_request, file_sized_requests, out->in_memory_size, LIMIT);
+        if (read_bytes != LIMIT || memcmp(elf_header(out), file_data, sizeof(struct elf_header)))
+            FAIL("%llu bytes read, expected the whole file of %u bytes and its header kept", read_bytes, LIMIT);
         if (host_open_files)
             FAIL("the file was left open");
         elf_close(out);
@@ -303,8 +304,8 @@ static int run_process_load(int which, const char *what)
     if (which == PROCESS_AT_LIMIT)
     {
         if (out == untouched || !out || out->filetype != PROCESS_FILETYPE_ELF || !out->elf_file ||
-            kalloc_size(out->elf_file->elf_memory) != (long)LIMIT || read_bytes != LIMIT)
-            FAIL("expected an ELF process with a %u-byte file buffer and the whole file read", LIMIT);
+            out->elf_file->elf_memory || largest_request != LIMIT || read_bytes != LIMIT)
+            FAIL("expected an ELF process whose %u-byte file buffer was read whole, then freed", LIMIT);
         return 0;
     }
     if (out != untouched)

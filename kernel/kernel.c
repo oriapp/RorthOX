@@ -49,6 +49,11 @@ void kernel_page(void)
     paging_switch(kernel_chunk);
 }
 
+const struct paging_4gb_chunk *kernel_paging_chunk(void)
+{
+    return kernel_chunk;
+}
+
 // Both boot paths (the boot sector and GRUB) reach this from _start in kernel.asm.
 // Runs with IF=0. No step may enable interrupts: the first IRQ arrives at the iret into the shell.
 void kernel_main(void)

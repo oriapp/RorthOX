@@ -16,44 +16,38 @@ static bool elf_valid_signature(void *buffer)
     return memcmp(buffer, (void*) elf_signature, sizeof(elf_signature)) == 0;
 }
 
-void *elf_memory(struct elf_file *file)
+// The whole file, only while elf_load runs: freed once the segments are copied.
+static void *elf_memory(struct elf_file *file)
 {
     return file->elf_memory;
 }
 
 struct elf_header *elf_header(struct elf_file *file)
 {
-    return file->elf_memory;
+    return file->header;
 }
 
-struct elf32_shdr *elf_sheader(struct elf_header *header)
+struct elf32_phdr *elf_program_headers(struct elf_file *file)
 {
-    return (struct elf32_shdr*)((int)header+header->e_shoff);
+    return file->phdrs;
 }
 
-struct elf32_phdr *elf_pheader(struct elf_header *header)
+struct elf32_phdr *elf_program_header(struct elf_file *file, int index)
 {
-    if (header->e_phoff == 0)
-    {
-        return 0;
-    }
-
-    return (struct elf32_phdr*)((int)header+header->e_phoff);
+    return &file->phdrs[index];
 }
 
-struct elf32_phdr *elf_program_header(struct elf_header *header, int index)
+// The program header table inside the file buffer, only while it is loaded and after
+// elf_validate_loaded has checked that the table lies inside the file.
+static struct elf32_phdr *elf_file_phdrs(struct elf_file *file)
 {
-    return &elf_pheader(header)[index];
-}
-
-struct elf32_shdr *elf_section(struct elf_header *header, int index)
-{
-    return &elf_sheader(header)[index];
+    struct elf_header *header = file->elf_memory;
+    return (struct elf32_phdr *)((uint8_t *)file->elf_memory + header->e_phoff);
 }
 
 void *elf_phdr_phys_address(struct elf_file *file, struct elf32_phdr *phdr)
 {
-    unsigned int index = phdr - elf_pheader(elf_header(file));
+    unsigned int index = phdr - elf_program_headers(file);
     return (uint8_t *)file->segment_memory[index] + (phdr->p_vaddr & (PAGING_PAGE_SIZE - 1));
 }
 
@@ -88,7 +82,7 @@ static int elf_validate_loaded(struct elf_file *file)
         return -EINVARG;
     }
 
-    struct elf_header *header = elf_header(file);
+    struct elf_header *header = file->elf_memory;
     if (header->e_ident[EI_CLASS] != ELFCLASS32 || header->e_ident[EI_DATA] != ELFDATA2LSB ||
         header->e_ident[EI_VERSION] != EV_CURRENT || header->e_version != EV_CURRENT ||
         header->e_machine != EM_386 || header->e_type != ET_EXEC ||
@@ -105,9 +99,10 @@ static int elf_validate_loaded(struct elf_file *file)
 
     uint32_t previous_end = RORTHOX_PROGRAM_VIRTUAL_ADDRESS;
     bool entry_found = false;
+    struct elf32_phdr *phdrs = elf_file_phdrs(file);
     for (int i = 0; i < header->e_phnum; i++)
     {
-        struct elf32_phdr *phdr = elf_program_header(header, i);
+        struct elf32_phdr *phdr = &phdrs[i];
         if (phdr->p_type == PT_INTERP || phdr->p_type == PT_DYNAMIC)
         {
             return -EINVARG;
@@ -162,7 +157,7 @@ static int elf_process_phdr_pt_load(struct elf_file *elf_file, struct elf32_phdr
         return 0;
     }
 
-    unsigned int index = phdr - elf_pheader(elf_header(elf_file));
+    unsigned int index = phdr - elf_program_headers(elf_file);
     uint32_t page_offset = phdr->p_vaddr & (PAGING_PAGE_SIZE - 1);
     uint32_t size = (page_offset + phdr->p_memsz + PAGING_PAGE_SIZE - 1) & ~(PAGING_PAGE_SIZE - 1);
     void *memory = kzalloc(size);
@@ -214,7 +209,7 @@ static int elf_process_pheaders(struct elf_file *elf_file)
     struct elf_header *header = elf_header(elf_file);
     for (int i = 0; i < header->e_phnum; i++)
     {
-        struct elf32_phdr *phdr = elf_program_header(header, i);
+        struct elf32_phdr *phdr = elf_program_header(elf_file, i);
         res = elf_process_pheader(elf_file, phdr);
         if (res < 0)
         {
@@ -228,13 +223,27 @@ static int elf_process_pheaders(struct elf_file *elf_file)
 static int elf_process_loaded(struct elf_file *elf_file)
 {
     int res = 0;
-    struct elf_header *header = elf_header(elf_file);
     res = elf_validate_loaded(elf_file);
     if (res < 0)
     {
         goto out;
     }
 
+    // Keep the headers, so the file buffer can go once the segments are copied out. e_phnum is
+    // bounded by the file size, which the validation checked.
+    struct elf_header *file_header = elf_file->elf_memory;
+    uint32_t phdrs_size = file_header->e_phnum * sizeof(struct elf32_phdr);
+    elf_file->header = kmalloc(sizeof(struct elf_header) + phdrs_size);
+    if (!elf_file->header)
+    {
+        res = -ENOMEM;
+        goto out;
+    }
+    memcpy(elf_file->header, file_header, sizeof(struct elf_header));
+    elf_file->phdrs = (struct elf32_phdr *)(elf_file->header + 1);
+    memcpy(elf_file->phdrs, elf_file_phdrs(elf_file), phdrs_size);
+
+    struct elf_header *header = elf_header(elf_file);
     elf_file->segment_memory = kzalloc(header->e_phnum * sizeof(void*));
     if (!elf_file->segment_memory)
     {
@@ -247,6 +256,9 @@ static int elf_process_loaded(struct elf_file *elf_file)
     {
         goto out;
     }
+
+    kfree(elf_file->elf_memory);
+    elf_file->elf_memory = NULL;
 
 out:
     return res;
@@ -365,6 +377,7 @@ void elf_close(struct elf_file *file)
         kfree(file->segment_memory[i]);
     }
     kfree(file->segment_memory);
+    kfree(file->header);
     kfree(file->elf_memory);
     kfree(file);
 }
