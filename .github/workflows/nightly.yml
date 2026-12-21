@@ -40,9 +40,6 @@ on:
       - 'programs/sysfuzz/**'
 
 permissions: {}
-concurrency:
-  group: nightly-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
   image-prep:
@@ -144,6 +141,11 @@ jobs:
           if-no-files-found: ignore
 
   axis:
+    # Supersede only the same shard and accelerator on a newer features push.
+    # Separate groups let every leg of one run execute independently.
+    concurrency:
+      group: nightly-axis-${{ matrix.accel }}-${{ matrix.shard }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
     needs: [image-prep, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -228,6 +230,11 @@ jobs:
           if-no-files-found: warn
 
   flake:
+    # Leave a running flake hunt intact when a newer push arrives.
+    # Only the newest queued hunt waits for the current one.
+    concurrency:
+      group: nightly-flake-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+      cancel-in-progress: false
     needs: [image-prep, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -300,6 +307,11 @@ jobs:
           if-no-files-found: warn
 
   fuzz:
+    # Replace only the matching fuzz target on a newer features push.
+    # Distinct targets do not compete for the same group.
+    concurrency:
+      group: nightly-fuzz-${{ matrix.target }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
     needs: [image-prep, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 90

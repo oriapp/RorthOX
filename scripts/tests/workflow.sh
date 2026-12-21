@@ -351,6 +351,106 @@ with tempfile.TemporaryDirectory() as temp:
                 caught += 1
         print(f'PASS {name}: clean, {len(UNRELATED)} unrelated edits stay green, {caught} changes caught', flush=True)
 
+    # Simulate the scheduler keys for every matrix leg and event, rather than pinning YAML spelling.
+    import ast
+    from types import SimpleNamespace
+
+    def evaluate(value, github, matrix):
+        def one(match):
+            source = match.group(1).replace('&&', ' and ').replace('||', ' or ')
+            tree = ast.parse(source, mode='eval')
+            allowed = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.Compare, ast.Eq,
+                       ast.NotEq, ast.Name, ast.Attribute, ast.Constant, ast.Load)
+            assert all(isinstance(node, allowed) for node in ast.walk(tree)), source
+            assert all(node.id in ('github', 'matrix') for node in ast.walk(tree)
+                       if isinstance(node, ast.Name)), source
+            return str(eval(compile(tree, '<concurrency>', 'eval'), {'__builtins__': {}},
+                            {'github': SimpleNamespace(**github), 'matrix': SimpleNamespace(**matrix)}))
+        if isinstance(value, bool):
+            return value
+        result = re.sub(r'\$\{\{\s*(.*?)\s*\}\}', one, value)
+        return {'True': True, 'False': False}.get(result, result)
+
+    def concurrency_ok(doc):
+        if 'concurrency' in doc:
+            return False  # A workflow-level group could cancel a running flake job.
+        expected = {'axis': ('accel', 'shard'), 'fuzz': ('target',), 'flake': ()}
+        groups = {}
+        seen_events = {}
+        for event, ref, sha in (('push', 'refs/heads/features', 'new'),
+                                ('push', 'refs/heads/features', 'old'),
+                                ('workflow_dispatch', 'refs/heads/features', 'new'),
+                                ('workflow_dispatch', 'refs/heads/main', 'new'),
+                                ('push', 'refs/heads/main', 'new'),
+                                ('push', 'refs/heads/main', 'old'),
+                                ('schedule', 'refs/heads/main', 'new'),
+                                ('schedule', 'refs/heads/main', 'old')):
+            github = dict(event_name=event, ref=ref, sha=sha)
+            current = set()
+            for name, dimensions in expected.items():
+                job = doc['jobs'][name]
+                config = job.get('concurrency')
+                if not isinstance(config, dict) or set(config) != {'group', 'cancel-in-progress'}:
+                    return False
+                matrix = job.get('strategy', {}).get('matrix', {})
+                from itertools import product
+                for values in product(*(matrix[key] for key in dimensions)):
+                    leg = dict(zip(dimensions, values))
+                    try:
+                        group = evaluate(config['group'], github, leg)
+                        cancel = evaluate(config['cancel-in-progress'], github, leg)
+                    except (ValueError, SyntaxError, AttributeError, TypeError, AssertionError, NameError):
+                        return False
+                    if not isinstance(group, str) or not group.startswith('nightly-') or group in current:
+                        return False
+                    current.add(group)
+                    previous_event = seen_events.setdefault((ref, group), event)
+                    if previous_event != event:
+                        return False
+                    if cancel is not (name != 'flake' and event == 'push' and ref == 'refs/heads/features'):
+                        return False
+                    key = (event, ref, sha, name, values)
+                    groups[key] = group
+        # All matching feature legs supersede their earlier push, but never a different leg.
+        for (event, ref, sha, name, values), group in groups.items():
+            if event == 'push' and ref == 'refs/heads/features':
+                other = 'old' if sha == 'new' else 'new'
+                if groups[(event, ref, other, name, values)] != group:
+                    return False
+            if ref == 'refs/heads/main' and event != 'workflow_dispatch':
+                other = 'old' if sha == 'new' else 'new'
+                if groups[(event, ref, other, name, values)] == group:
+                    return False
+        return True
+
+    nightly = workflows['nightly.yml']
+    assert concurrency_ok(nightly), 'nightly job groups do not match the scheduler policy'
+    def workflow_group(doc):
+        doc['concurrency'] = {'group': 'nightly-${{ github.ref }}', 'cancel-in-progress': True}
+    def cancel_flake(doc):
+        doc['jobs']['flake']['concurrency']['cancel-in-progress'] = True
+    # Construct broken keys directly so a harmless expression formatting change cannot hide a collision.
+    ref_key = "${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"
+    def merge_axis_shards(doc):
+        doc['jobs']['axis']['concurrency']['group'] = (
+            'nightly-axis-${{ matrix.accel }}-${{ github.event_name }}-' + ref_key)
+    def merge_fuzz_targets(doc):
+        doc['jobs']['fuzz']['concurrency']['group'] = (
+            'nightly-fuzz-${{ github.event_name }}-' + ref_key)
+    def merge_events(doc):
+        for name, leg_key in (('axis', '${{ matrix.accel }}-${{ matrix.shard }}-'),
+                              ('fuzz', '${{ matrix.target }}-'), ('flake', '')):
+            doc['jobs'][name]['concurrency']['group'] = 'nightly-' + name + '-' + leg_key + ref_key
+    for change in (workflow_group, cancel_flake, merge_axis_shards, merge_fuzz_targets, merge_events):
+        variant = copy.deepcopy(nightly)
+        change(variant)
+        assert not concurrency_ok(variant), change.__name__
+        print('PASS nightly mutant rejected: ' + change.__name__, flush=True)
+    variant = copy.deepcopy(nightly)
+    variant['jobs']['axis']['timeout-minutes'] += 1
+    assert concurrency_ok(variant), 'an unrelated timeout changed the scheduling rule'
+    print('PASS nightly concurrency: disjoint legs, preserved flake, five mutants caught', flush=True)
+
     # The lint reads decoded YAML: an escape that spells the forbidden word is caught the same way.
     doc = copy.deepcopy(workflows['build.yml'])
     first(run_steps(doc))[2]['run'] = 'ZZMARK'

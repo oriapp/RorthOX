@@ -48,7 +48,10 @@ they depend on unoptimized instruction shapes, not kernel behaviour. An unavaila
 its axis instead of falling back to TCG. Separately, a flake hunt runs the full suite three times in order (`-j 1`)
 under TCG on one host CPU from the runner's allowed cpuset. Each iteration keeps its own report, including failures;
 the aggregate compares the TCG/KVM results and counts passes per test out of three. It reports failed iterations and
-missing results, and uploads reports and bounded failed-test evidence.
+missing results, and uploads reports and bounded failed-test evidence. A newer push to `features` cancels
+older axis and fuzz legs, but never a running flake hunt; at most one newer hunt waits behind it (a later
+push replaces that waiting hunt). The superseded run's aggregate reports `axis=cancelled` and/or
+`fuzz=cancelled` for legs that were still running, and `flake=cancelled` if its waiting hunt was replaced.
 
 A `fuzz` job fuzzes the FAT driver, the ELF loader, the path parsers, the PS/2 keyboard driver and the CMOS clock reader for ten minutes each with libFuzzer
 (`scripts/fuzz.sh`, see [development.md](development.md)); a crash, a sanitizer report, a harness invariant (such as a block left allocated) or a hang fails the job and
