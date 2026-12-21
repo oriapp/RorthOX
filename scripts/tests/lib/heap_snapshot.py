@@ -3,7 +3,8 @@
 heap_snapshot.py <gdb socket> <program.elf> <results file> <ready file> <syscall checks> name=hex...
 
 The names are the kernel symbols and offsets from kernel-symbols.sh (current_task, task_head,
-next, process, directory, filename) and the heap table: table (its address) and blocks (its size).
+next, process, directory, filename) and heap_table, the address of the kernel's kernel_heap_table. The
+table's own address and length are read from there at every copy, so they are whatever the running kernel uses.
 
 Attached while the program waits for its first key. Breaks at heap_snapshot_wait and
 heap_snapshot_end in the program, lets the guest run and writes the ready file (the test script
@@ -14,9 +15,11 @@ stop in another task (the shell) is skipped; more than MAX_OTHER_STOPS of them f
     page directory are kept, and every later stop must be in the same one.
   - Every stop runs in ring 3 with CR3 = the page directory of that task.
   - heap_snapshot_wait(buffer, ack, sequence, size, wrapper): buffer and ack must be the
-    program's heap_copy and heap_ack, size the table size and sequence one more than the last
-    request. The ELF symbol sizes must match too (heap_copy the table size, heap_ack 4 bytes):
-    debugger writes ignore R/W and U/S, so nothing else stops a write past a smaller buffer. It reads the heap table, writes it into the buffer through the task's own mapping
+    program's heap_copy and heap_ack, size the size of heap_copy and sequence one more than the last
+    request. The ELF symbol sizes must match too (heap_copy the size asked for, heap_ack 4 bytes):
+    debugger writes ignore R/W and U/S, so nothing else stops a write past a smaller buffer. The kernel's
+    table must fit in the buffer (else "table_fits" fails, nothing is written and the program's request
+    goes unanswered). The rest of the buffer keeps what the program put there. It reads the heap table, writes it into the buffer through the task's own mapping
     (the gdbstub translates through the current CR3), then writes the sequence number into ack.
     A nonzero wrapper must be rorthox_system, print or printc: the next stop in the program must
     be there, and the heap table must then be exactly the copy just given (nothing was allocated
@@ -132,9 +135,8 @@ def main():
     wait_at, end_at = symbols["heap_snapshot_wait"], symbols["heap_snapshot_end"]
     (copy_at, copy_size), (ack_at, ack_size) = sized["heap_copy"], sized["heap_ack"]
     wrappers = {symbols[name]: name for name in WRAPPERS if name in symbols}
-    table, blocks = k["table"], k["blocks"]
-    print("  heap_snapshot_wait %#x, heap_snapshot_end %#x, heap_copy %#x + %d, heap_ack %#x + %d, table %#x + %d" %
-          (wait_at, end_at, copy_at, copy_size, ack_at, ack_size, table, blocks), flush=True)
+    print("  heap_snapshot_wait %#x, heap_snapshot_end %#x, heap_copy %#x + %d, heap_ack %#x + %d, kernel_heap_table %#x" %
+          (wait_at, end_at, copy_at, copy_size, ack_at, ack_size, k["heap_table"]), flush=True)
 
     r = Rsp(sock)
     for addr in (wait_at, end_at):
@@ -155,6 +157,7 @@ def main():
     me = None           # (task, process, chunk) fixed at the first stop in the program
     given = 0           # copies written and acknowledged
     last = None         # the last copy given
+    table = None        # where the kernel keeps the table (entries pointer, as it was at that copy)
     pending = None      # wrapper address armed by the last request
     checks = 0
     other_stops = 0
@@ -221,7 +224,7 @@ def main():
                 if eip != pending:
                     failed = ("unchanged", "stop at %#x before %s was called" % (eip, wrappers[pending]))
                     break
-                now = r.read(table, blocks)
+                now = r.read(table, len(last))
                 changed = sum(1 for a, b in zip(now, last) if a != b)
                 print("  %s called: %d heap table entries changed since copy %d" % (wrappers[pending], changed, given),
                       flush=True)
@@ -253,14 +256,21 @@ def main():
                 failed = ("requests", "unexpected stop at %#x" % eip)
                 break
             buffer, ack, sequence, size, wrapper = struct.unpack("<5I", r.read(r.reg("esp") + 4, 20))
-            if (buffer, ack, sequence, size) != (copy_at, ack_at, given + 1, blocks) or \
+            if (buffer, ack, sequence, size) != (copy_at, ack_at, given + 1, copy_size) or \
                     (wrapper and wrapper not in wrappers):
                 failed = ("requests", "request %#x %#x %d %d %#x, want %#x %#x %d %d and a known wrapper" %
-                          (buffer, ack, sequence, size, wrapper, copy_at, ack_at, given + 1, blocks))
+                          (buffer, ack, sequence, size, wrapper, copy_at, ack_at, given + 1, copy_size))
                 break
-            if (copy_size, ack_size) != (blocks, 4):
-                failed = ("requests", "heap_copy is %d bytes, heap_ack %d, want %d and 4" %
-                          (copy_size, ack_size, blocks))
+            if ack_size != 4:
+                failed = ("requests", "heap_ack is %d bytes, want 4" % ack_size)
+                break
+            table, blocks = r.read32(k["heap_table"]), r.read32(k["heap_table"] + 4)
+            if not table or not blocks:
+                failed = ("table_fits", "the kernel's heap table says %d entries at %#x" % (blocks, table))
+                break
+            if blocks > copy_size:
+                failed = ("table_fits", "the kernel's heap table has %d entries, the program's buffer holds %d "
+                          "(build with a larger QEMU_RAM_MIB)" % (blocks, copy_size))
                 break
             last = r.read(table, blocks)
             r.write(buffer, last)
@@ -290,7 +300,7 @@ def main():
                     f.write("failure %d caller %s\n" % (i, name))
     if failed:
         res.add(failed[0], False, failed[1])
-    for ident in ("other_stops", "identity", "task_context", "requests", "unchanged"):
+    for ident in ("other_stops", "identity", "task_context", "requests", "unchanged", "table_fits"):
         if not failed or failed[0] != ident:
             res.add(ident, me is not None, "no stop in %s" % program)
     res.add("every_copy", ended is not None and ended == given and given > 0,

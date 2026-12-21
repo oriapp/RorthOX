@@ -7,6 +7,7 @@
 #   SYM_TASK_NEXT      task_next
 #   SYM_TSS            tss, the TSS (esp0 at offset 4 is the top of the running task's kernel stack)
 #   SYM_KERNEL_CHUNK   kernel_chunk (static in kernel.c), the kernel's page directory
+#   SYM_HEAP_TABLE     kernel_heap_table, the kernel heap's table: a pointer to the entries, then their number
 #   SYM_TASK_TAIL, SYM_CURRENT_PROCESS (keyboard_owners: its first entry is console 1's keyboard owner), SYM_PROCESSES (static in process.c,
 #   the process slots), SYM_ISR80H_HANDLER
 #   TASK_WAIT_KEY      the value of TASK_WAIT_KEY (the state of a task that waits for a key, syscall 33)
@@ -37,7 +38,7 @@
 kernel_link_symbols() {
     local out="$1" elf="$1/kernel.elf" map=build/kernel.map linked=ok
     shift
-    SYM_TICKS='' SYM_CURRENT_TASK='' SYM_TASK_HEAD='' SYM_PAUSE='' SYM_KERNEL_CHUNK=''
+    SYM_TICKS='' SYM_CURRENT_TASK='' SYM_TASK_HEAD='' SYM_PAUSE='' SYM_KERNEL_CHUNK='' SYM_HEAP_TABLE=''
     SYM_TASK_TAIL='' SYM_CURRENT_PROCESS='' SYM_PROCESSES='' SYM_ISR80H_HANDLER='' SYM_TASK_NEXT='' SYM_TSS=''
     local tool
     for tool in i686-elf-ld i686-elf-nm i686-elf-objcopy i686-elf-gcc; do
@@ -53,6 +54,7 @@ kernel_link_symbols() {
     SYM_TASK_HEAD=$(sym task_head)
     SYM_PAUSE=$(sym IRQ_ON_AND_PAUSE)
     SYM_KERNEL_CHUNK=$(sym kernel_chunk)
+    SYM_HEAP_TABLE=$(sym kernel_heap_table)
     SYM_TASK_TAIL=$(sym task_tail)
     SYM_CURRENT_PROCESS=$(sym keyboard_owners)
     SYM_PROCESSES=$(sym processes)
@@ -166,7 +168,7 @@ EOF
         "struct interrupt_frame: cs at $FRAME_CS_OFFSET"
     [ "$linked" = ok ] &&
         [ -n "$SYM_TICKS" ] && [ -n "$SYM_CURRENT_TASK" ] && [ -n "$SYM_TASK_HEAD" ] && [ -n "$SYM_PAUSE" ] &&
-        [ -n "$SYM_KERNEL_CHUNK" ] && [ -n "$TASK_STATE_OFFSET" ] && [ -n "$TASK_WAKE_OFFSET" ] &&
+        [ -n "$SYM_KERNEL_CHUNK" ] && [ -n "$SYM_HEAP_TABLE" ] && [ -n "$TASK_STATE_OFFSET" ] && [ -n "$TASK_WAKE_OFFSET" ] &&
         [ -n "$TASK_REGISTERS_OFFSET" ] && [ -n "$TASK_NEXT_OFFSET" ] && [ -n "$TASK_PROCESS_OFFSET" ] &&
         [ -n "$TASK_DIRECTORY_OFFSET" ] && [ -n "$PROCESS_FILENAME_OFFSET" ] &&
         [ -n "$SYM_TASK_TAIL" ] && [ -n "$SYM_CURRENT_PROCESS" ] && [ -n "$SYM_PROCESSES" ] &&

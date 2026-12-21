@@ -1,7 +1,8 @@
 # Debugger side of the heap table copies that the out-of-memory test programs count in
 # (programs/heapsnapshot/heap_snapshot.h, scripts/tests/lib/heap_snapshot.py). Source it after
 # qemu-lib.sh, then:
-#   heap_snapshot_setup <outdir>      once: kernel symbols, heap table geometry, gdbstub socket;
+#   heap_snapshot_setup <outdir>      once: kernel symbols (the heap table is found through the kernel's own
+#                                     kernel_heap_table), gdbstub socket;
 #                                     returns 1 when the symbols or settings are missing (stop then)
 #   QEMU_FLAGS="$HEAP_QEMU_FLAGS" qemu_start ...; heap_snapshot_trap
 #   heap_snapshot_attach <program.elf> <dir> <wrapper checks> [sites [<from>]]
@@ -40,21 +41,15 @@ require_unoptimized() {
 }
 
 heap_snapshot_setup() {
-    local out="$1" table bytes block
+    local out="$1"
     HEAP_SYMBOLS="$out/symbols.txt"
     kernel_symbols_or_stop "$out" heap-snapshot || return 1
-    config_value() { awk -v key="$1" '$1 == "#define" && $2 == key { print $3 }' kernel/config.h; }
-    table=$(config_value RORTHOX_HEAP_TABLE_ADDRESS)
-    bytes=$(config_value RORTHOX_HEAP_SIZE_BYTES)
-    block=$(config_value RORTHOX_HEAP_BLOCK_SIZE)
-    [ -n "$table" ] && [ -n "$bytes" ] && [ -n "$block" ] ||
-        { echo "heap settings not found in kernel/config.h" >&2; return 1; }
     enomem=$(awk '$1 == "#define" && $2 == "ENOMEM" { print $3 }' include/rorthox/status.h)
     [ -n "$enomem" ] || { echo "ENOMEM not found in include/rorthox/status.h" >&2; return 1; }
     HEAP_KERNEL_ELF="$out/kernel.elf"
     HEAP_SNAPSHOT_ARGS="current_task=$SYM_CURRENT_TASK task_head=$SYM_TASK_HEAD next=$TASK_NEXT_OFFSET"
     HEAP_SNAPSHOT_ARGS+=" process=$TASK_PROCESS_OFFSET directory=$TASK_DIRECTORY_OFFSET filename=$PROCESS_FILENAME_OFFSET"
-    HEAP_SNAPSHOT_ARGS+=" table=$(printf %x $((table))) blocks=$(printf %x $((bytes / block))) enomem=$(printf %x $((enomem)))"
+    HEAP_SNAPSHOT_ARGS+=" heap_table=$SYM_HEAP_TABLE enomem=$(printf %x $((enomem)))"
     HEAP_GDB_DIR=$(mktemp -d --tmpdir rorthox-gdb.XXXXXX)
     HEAP_QEMU_FLAGS="-gdb unix:$HEAP_GDB_DIR/gdb,server=on,wait=off"
     trap 'rm -rf "$HEAP_GDB_DIR"' EXIT
@@ -123,6 +118,7 @@ heap_snapshot_checks() {
     check "${label}stops only in the program's own task"         "$dir/heap-result.txt"    "PASS identity" line
     check "${label}stops in ring 3 with the task's page directory" "$dir/heap-result.txt"  "PASS task_context" line
     check "${label}every copy request well formed"               "$dir/heap-result.txt"    "PASS requests" line
+    check "${label}the kernel's heap table fits the program's buffer" "$dir/heap-result.txt" "PASS table_fits" line
     check "${label}few stops in other tasks"                     "$dir/heap-result.txt"    "PASS other_stops" line
     check "${label}every copy the program asked for was given"   "$dir/heap-result.txt"    "PASS every_copy" line
     check "${label}heap unchanged from the last copy to the syscall" "$dir/heap-result.txt" "PASS unchanged" line

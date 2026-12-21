@@ -59,31 +59,11 @@ vector_of() {
     esac
 }
 
-# The kernel heap table: one byte per block, 0 = free. The geometry is in the kernel's own config header.
-config_value() {
-    awk -v key="$1" '$1 == "#define" && $2 == key { print $3 }' kernel/config.h
-}
-table_address=$(config_value RORTHOX_HEAP_TABLE_ADDRESS)
-table_bytes=$(( $(config_value RORTHOX_HEAP_SIZE_BYTES) / $(config_value RORTHOX_HEAP_BLOCK_SIZE) ))
 # Blocks kept for good: none. The user library frees the shell's command nodes after each command.
 KEPT=0
 
-# free_blocks: number of free heap blocks, read twice with the guest stopped until two reads agree.
-free_blocks() {
-    local i n last=
-    for ((i = 0; i < 20; i++)); do
-        rm -f "$Q_OUT/heap.bin"
-        qemu_cmd "stop"
-        qemu_cmd "pmemsave $table_address $table_bytes \"$Q_OUT/heap.bin\""
-        qemu_cmd "cont"
-        wait_file "$Q_OUT/heap.bin" "$table_bytes" || return 1
-        n=$(LC_ALL=C tr -d '\001-\377' < "$Q_OUT/heap.bin" | wc -c)
-        [ "$n" = "$last" ] && { echo "$n"; return 0; }
-        last=$n
-        sleep 0.3
-    done
-    return 1
-}
+# free_blocks: number of free heap blocks, from the kernel's own heap table (qemu-lib.sh).
+free_blocks() { heap_free_blocks; }
 
 # key_when_running: send a key once the monitor reports the guest running again. The debugger
 # has just continued it, and QEMU drops key presses that arrive while the guest is stopped.

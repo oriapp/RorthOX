@@ -362,21 +362,36 @@ run_log() {
     tail -n +$((Q_START + 1)) "$Q_LOG" > "$Q_RUN_LOG"
 }
 
-# heap_free_blocks: print the number of free blocks in the kernel heap. The table (one byte per block, 0 = free) is
-# read through the monitor with the guest stopped, until two reads agree: the end of a process or a print may be
-# halfway through a block. The table's address and size are in the kernel's own config header.
+# heap_table_save: with the guest stopped, put the kernel heap table (one byte per block, 0 = free) in
+# $Q_OUT/heap-entries.dump. Where the table is and how long, the kernel says itself: the global
+# kernel_heap_table (build/kernel.map) holds a pointer to the entries and their number, and the kernel maps
+# its memory 1:1, so the pointer is also the physical address the monitor wants.
+heap_table_save() {
+    local symbol entries total
+    symbol=$(awk '$2 == "kernel_heap_table" && $1 ~ /^0x/ { print $1; exit }' build/kernel.map)
+    [ -n "$symbol" ] || { echo "  kernel_heap_table is not in build/kernel.map" >&2; return 1; }
+    rm -f "$Q_OUT/heap-table.dump" "$Q_OUT/heap-entries.dump"
+    qemu_cmd "pmemsave $symbol 8 \"$Q_OUT/heap-table.dump\""
+    wait_file "$Q_OUT/heap-table.dump" 8 || return 1
+    read -r entries total < <(od -An -v -tu4 -w8 "$Q_OUT/heap-table.dump")
+    [ "${entries:-0}" -gt 0 ] && [ "${total:-0}" -gt 0 ] ||
+        { echo "  the kernel's heap table is empty (entries ${entries:-?}, total ${total:-?})" >&2; return 1; }
+    # A table that describes more blocks than the machine has memory, or sits past it, is not the heap table.
+    [ "$total" -le $((QEMU_RAM_MIB * 256)) ] && [ "$entries" -lt $((QEMU_RAM_MIB * 1048576)) ] ||
+        { echo "  kernel_heap_table says $total entries at $entries: more than $QEMU_RAM_MIB MiB of RAM" >&2; return 1; }
+    qemu_cmd "pmemsave $entries $total \"$Q_OUT/heap-entries.dump\""
+    wait_file "$Q_OUT/heap-entries.dump" "$total"
+}
+
+# heap_free_blocks: print the number of free blocks in the kernel heap, read with the guest stopped until two reads
+# agree: the end of a process or a print may be halfway through a block.
 heap_free_blocks() {
-    local table_address table_bytes i n last=
-    table_address=$(awk '$1 == "#define" && $2 == "RORTHOX_HEAP_TABLE_ADDRESS" { print $3 }' kernel/config.h)
-    table_bytes=$(awk '$1 == "#define" { v[$2] = $3 } END { print v["RORTHOX_HEAP_SIZE_BYTES"] / v["RORTHOX_HEAP_BLOCK_SIZE"] }' kernel/config.h)
-    [ -n "$table_address" ] && [ "${table_bytes:-0}" -gt 0 ] || { echo "  no heap table in kernel/config.h" >&2; return 1; }
+    local i n last=
     for ((i = 0; i < 20; i++)); do
-        rm -f "$Q_OUT/heap.bin"
         qemu_cmd "stop"
-        qemu_cmd "pmemsave $table_address $table_bytes \"$Q_OUT/heap.bin\""
+        heap_table_save || { qemu_cmd "cont"; return 1; }
         qemu_cmd "cont"
-        wait_file "$Q_OUT/heap.bin" "$table_bytes" || return 1
-        n=$(LC_ALL=C tr -d '\001-\377' < "$Q_OUT/heap.bin" | wc -c)
+        n=$(LC_ALL=C tr -d '\001-\377' < "$Q_OUT/heap-entries.dump" | wc -c)
         if [ "$n" = "$last" ]; then
             echo "$n"
             return 0

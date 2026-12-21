@@ -19,7 +19,8 @@ attack <socket> <map> <kernel elf> <offsets> <probe elf> <results> <tag> <op> <t
     owner=1 (the target is a live allocation of another fault.elf process: it stays a user page
     there and its bytes must not change), freed=1 (the target is box[2]: freed by the probe and
     now allocated by the kernel), done=<hex> (write 1 there afterwards: the owner's done word).
-    Targets: 0x<hex>, owndir, owntask, shelldir, elfalias, stackalias, freed, afterprog.
+    Targets: 0x<hex>, heaptable (the kernel's heap table), owndir, owntask, shelldir, elfalias, stackalias, freed,
+    afterprog.
 
 Offsets file: "name value" lines (struct offsets, see isolation.sh).
 Results: one "PASS <tag>_<id>" / "FAIL <tag>_<id>: ..." line per assertion.
@@ -170,6 +171,8 @@ class Attack:
         top = self.config["RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START"]
         if spec.startswith("0x"):
             return int(spec, 16)
+        if spec == "heaptable":
+            return self.heap_table()
         if spec == "owndir":
             return probe_dir
         if spec == "owntask":
@@ -185,6 +188,10 @@ class Attack:
         if spec == "afterprog":
             return max(end for _, end, _ in self.segments)
         raise RspError("unknown target %s" % spec)
+
+    def heap_table(self):
+        """Address of the kernel heap's table: the entries pointer of kernel_heap_table (struct heap_table)."""
+        return self.r.read32(self.symbols["kernel_heap_table"])
 
     def run(self):
         box = int(self.opts["box"], 16)
@@ -227,9 +234,9 @@ class Attack:
             self.add("owner_live", ok, "target %#x is not a live user page of exactly one other fault.elf" % target)
             before = r.read(page_down(target), PAGE)
         if self.opts.get("freed") == "1":
-            table = self.config["RORTHOX_HEAP_TABLE_ADDRESS"]
-            block = (target - self.config["RORTHOX_HEAP_ADDRESS"]) // PAGE
-            entry = r.read(table + block, 1)[0]
+            # The heap's first block and its table, as the kernel holds them (struct heap: table, saddr).
+            block = (target - r.read32(self.symbols["kernel_heap"] + 4)) // PAGE
+            entry = r.read(self.heap_table() + block, 1)[0]
             owners = [t for t in tasks if any(page_down(ptr) <= target < page_up(ptr + n)
                                               for ptr, n in self.allocations(self.process_of(t)))]
             what = ["task %#x" % t for t in tasks if page_down(t) == target]

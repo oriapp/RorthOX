@@ -22,7 +22,13 @@
 
 #include "config.h"
 
-#define HEAP_SNAPSHOT_BLOCKS (RORTHOX_HEAP_SIZE_BYTES / RORTHOX_HEAP_BLOCK_SIZE)
+// The buffer holds a table for the suite's guest RAM (QEMU_RAM_MIB, passed by the Kbuild file): the heap
+// can't have more blocks than that. The debugger gives the kernel's real table, whatever its size and place
+// (kernel_heap_table), and refuses one that doesn't fit; the rest of the buffer stays 0xee.
+#ifndef HEAP_SNAPSHOT_RAM_MIB
+#error "HEAP_SNAPSHOT_RAM_MIB (the guest's RAM in MiB) is not defined"
+#endif
+#define HEAP_SNAPSHOT_BLOCKS (HEAP_SNAPSHOT_RAM_MIB * (1024 * 1024 / RORTHOX_HEAP_BLOCK_SIZE))
 
 // 0 when the debugger acknowledged the request, -1 if not (the copy is then unusable).
 int heap_snapshot(void);

@@ -1,8 +1,11 @@
 /*
  * Heap test for scripts/tests/heap.sh (only copied into the test image).
  *
- * Asks for more memory than the free run at the end of the kernel heap holds. The kernel
- * must refuse, and a small allocation must still work afterwards.
+ * Asks for more memory than the kernel heap has free. The kernel must refuse, and a small
+ * allocation must still work afterwards. The size comes from the script: argv[1] is the number
+ * of blocks the heap had free while the shell was idle (read from the kernel's own heap table),
+ * and the program, now running, has taken some of them. That many blocks is more than any free
+ * run now, so the heap's search ends without a fit and the budget check is not what refuses it.
  *
  * Before the big request it leaves one free block between the used blocks and a "fence"
  * block, so the kernel's print syscall still finds a scratch block even if the big request
@@ -14,15 +17,12 @@
  */
 #include "rorthox.h"
 #include "stdlib.h"
+#include "string.h"
 #include "stdio.h"
 #include "tap.h"
 #include "config.h"
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
-// The whole heap less 1024 blocks: 96 MiB with the 100 MiB heap. More than is free once the
-// kernel, the shell and this program are loaded, and still inside 128 MiB of RAM if a broken
-// allocator hands it out anyway.
-#define BIG_REQUEST (RORTHOX_HEAP_SIZE_BYTES - 1024U * RORTHOX_HEAP_BLOCK_SIZE)
 
 // One print call per line: the shell runs alongside and may print between two calls.
 static int fail(const char *line, const char *name)
@@ -34,8 +34,36 @@ static int fail(const char *line, const char *name)
     return 1;
 }
 
+// The block count in the argument, 0 if it isn't a number of 1 to 8 digits.
+static unsigned int blocks_arg(int argc, char **argv)
+{
+    unsigned int n = 0;
+    if (argc < 2 || !argv[1][0] || strlen(argv[1]) > 8)
+    {
+        return 0;
+    }
+    for (const char *s = argv[1]; *s; s++)
+    {
+        if (*s < '0' || *s > '9')
+        {
+            return 0;
+        }
+        n = n * 10 + (*s - '0');
+    }
+    return n;
+}
+
 int main(int argc, char **argv)
 {
+    unsigned int free_blocks = blocks_arg(argc, argv);
+    if (!free_blocks)
+    {
+        print("heaptest: FAIL needs the free block count as its argument\n");
+        print("heaptest: done\n");
+        tap_fail("free block count argument", "usage: heaptest.elf <free heap blocks>");
+        tap_done();
+        return 1;
+    }
     char *hole = malloc(BLOCK);
     char *fence = malloc(BLOCK);
     if (!hole || !fence || fence != hole + BLOCK)
@@ -50,7 +78,7 @@ int main(int argc, char **argv)
     free(hole);
 
     print("heaptest: requesting more than is free\n");
-    void *big = malloc(BIG_REQUEST);
+    void *big = malloc(free_blocks * BLOCK);
     if (big)
     {
         // Don't touch or free it: the kernel gave out blocks past the end of its heap table.

@@ -142,7 +142,7 @@ int main(int argc, char **argv)
     // The first free block: a refused request that kept a block would move the next malloc.
     void *first = malloc(1);
     free(first);
-    static const unsigned int refused[] = {0, 0xFFFFF001U, 0xFFFFFFFFU, RORTHOX_HEAP_SIZE_BYTES};
+    static const unsigned int refused[] = {0, 0xFFFFF001U, 0xFFFFFFFFU, 0x40000000U}; // the last: 1 GiB, past any budget and any heap here
     for (int i = 0; i < 4; i++)
     {
         if (malloc(refused[i]))

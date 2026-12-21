@@ -25,39 +25,9 @@ mkdir -p "$OUT"
 # "blank.elf tagN" when the launch syscall returns.
 KEPT_PER_LAUNCH=0
 
-# The heap table: one byte per block, 0 = free.
-config_value() {
-    awk -v key="$1" '$1 == "#define" && $2 == key { print $3 }' kernel/config.h
-}
-table_address=$(config_value RORTHOX_HEAP_TABLE_ADDRESS)
-heap_bytes=$(config_value RORTHOX_HEAP_SIZE_BYTES)
-block_size=$(config_value RORTHOX_HEAP_BLOCK_SIZE)
-if [ -z "$table_address" ] || [ -z "$heap_bytes" ] || [ -z "$block_size" ]; then
-    echo "process-release: heap settings not found in kernel/config.h" >&2
-    exit 1
-fi
-table_bytes=$((heap_bytes / block_size))
-
-# free_blocks: print the number of free heap blocks. Reads the table twice with the guest stopped
-# and retries until both reads agree, so a block that print borrows for a moment is not counted.
-free_blocks() {
-    local i n last=
-    for ((i = 0; i < 20; i++)); do
-        rm -f "$OUT/heap.bin"
-        qemu_cmd "stop"
-        qemu_cmd "pmemsave $table_address $table_bytes \"$OUT/heap.bin\""
-        qemu_cmd "cont"
-        wait_file "$OUT/heap.bin" "$table_bytes" || return 1
-        n=$(LC_ALL=C tr -d '\001-\377' < "$OUT/heap.bin" | wc -c)
-        if [ "$n" = "$last" ]; then
-            echo "$n"
-            return 0
-        fi
-        last=$n
-        sleep 0.3
-    done
-    return 1
-}
+# free_blocks: print the number of free heap blocks, from the kernel's own heap table (qemu-lib.sh): read with the
+# guest stopped until two reads agree, so a block that print borrows for a moment is not counted.
+free_blocks() { heap_free_blocks; }
 
 image_hash() { sha256sum bin/os.bin | cut -d' ' -f1; }
 hash_before=$(image_hash)

@@ -111,28 +111,8 @@ KDATA=$(grep -E '^\s+0x[0-9a-f]+\s+current_task$' build/kernel.map | awk '{ prin
 echo "  kernel text ret at $KTEXT, current_task at $KDATA"
 [ -n "$KTEXT" ] && [ -n "$KDATA" ] || { echo "isolation: kernel addresses missing" >&2; exit 1; }
 
-config_value() {
-    awk -v key="$1" '$1 == "#define" && $2 == key { print $3 }' kernel/config.h
-}
-table_address=$(config_value RORTHOX_HEAP_TABLE_ADDRESS)
-table_bytes=$(( $(config_value RORTHOX_HEAP_SIZE_BYTES) / $(config_value RORTHOX_HEAP_BLOCK_SIZE) ))
-
-# free_blocks: number of free heap blocks, read twice with the guest stopped until two reads agree.
-free_blocks() {
-    local i n last=
-    for ((i = 0; i < 20; i++)); do
-        rm -f "$Q_OUT/heap.bin"
-        qemu_cmd "stop"
-        qemu_cmd "pmemsave $table_address $table_bytes \"$Q_OUT/heap.bin\""
-        qemu_cmd "cont"
-        wait_file "$Q_OUT/heap.bin" "$table_bytes" || return 1
-        n=$(LC_ALL=C tr -d '\001-\377' < "$Q_OUT/heap.bin" | wc -c)
-        [ "$n" = "$last" ] && { echo "$n"; return 0; }
-        last=$n
-        sleep 0.3
-    done
-    return 1
-}
+# free_blocks: number of free heap blocks, from the kernel's own heap table (qemu-lib.sh).
+free_blocks() { heap_free_blocks; }
 
 # wait_heap <free blocks> : the kernel heap settles at that many free blocks (programs ending).
 wait_heap() {
@@ -255,8 +235,8 @@ run_boot() {
             kernel)
                 attack k1 probe x "$KTEXT" pde_u=1
                 ((STOP)) || attack k2 probe r "$KDATA" pde_u=1
-                ((STOP)) || attack k3 probe r 0x7e00 pde_u=1
-                ((STOP)) || attack k4 probe w 0x7e00 pde_u=1
+                ((STOP)) || attack k3 probe r heaptable
+                ((STOP)) || attack k4 probe w heaptable
                 ((STOP)) || attack k5 probe r 0xb8000 pde_u=1
                 ((STOP)) || attack k6 probe r 0x1ff000 pde_u=1
                 ((STOP)) || attack k7 probe r 0x5ff000 pde_u=1

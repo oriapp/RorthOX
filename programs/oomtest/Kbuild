@@ -1,5 +1,5 @@
 prog-y := oomtest
 oomtest-y := oomtest.o heap_snapshot.o
 image := test
-ccflags-y := -I$(srctree)/kernel
+ccflags-y := -I$(srctree)/kernel -DHEAP_SNAPSHOT_RAM_MIB=$(QEMU_RAM_MIB)
 heap_snapshot.o-src := ../heapsnapshot/heap_snapshot.c
