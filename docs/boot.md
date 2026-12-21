@@ -6,7 +6,7 @@ How RorthOX starts and what the disk image holds. The memory it sets up is in [m
 
 The default path is my own boot sector:
 
-1. The BIOS loads the boot sector (`kernel/boot/boot.asm`) to 0x7C00.
+1. The BIOS loads the boot sector (`kernel/arch/x86/boot/boot.asm`) to 0x7C00.
 2. It asks the BIOS for the memory map (INT 15h, EAX = E820h), one entry per call, and leaves it at 0x1000
    (`BOOT_MEMORY_MAP_ADDRESS`): the signature `E820`, a count and at most 128 entries of 24 bytes. It stops on a
    carry, on an answer other than `SMAP`, after the last entry (EBX = 0) or when the room is full.
@@ -19,7 +19,7 @@ The default path is my own boot sector:
    to clear and then needs DRQ set with ERR and DF clear. Every wait gives up after about 2^25 status reads
    (roughly 30 seconds on real hardware). A drive error, a wrong status or a wait that gives up shows `BE`
    (boot error, white on red) in the top left corner of the screen and halts.
-5. `_start` (`kernel/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
+5. `_start` (`kernel/arch/i686/kernel.asm`) loads the data segments, sets the stack to 0x200000, turns on A20 (port 0x92),
    clears `.bss`, remaps and masks both PICs and calls `kernel_main`.
 6. `kernel_main` (`kernel/kernel.c`) sets up the terminal, GDT and IDT, reads the memory map (below), sets up the kernel heap,
    runs the initcalls (PIT, filesystems, keyboard, disk, see [docs/build.md](build.md#initcalls)), sets up the
@@ -35,8 +35,8 @@ keeps its own page directory: the timer tick only counts and wakes sleepers, and
 The second path is GRUB (`make iso`, `./qemu.sh --iso`):
 
 1. BIOS GRUB 2 boots from the CD and shows a menu with one entry and a 5-second timeout
-   (`kernel/boot/grub.cfg.in`). The entry runs `multiboot /boot/kernel.bin`.
-2. `kernel.bin` is still a flat binary. Its Multiboot 1 header (in `kernel/kernel.asm`, inside the first 8 KiB,
+   (`kernel/arch/x86/boot/grub.cfg.in`). The entry runs `multiboot /boot/kernel.bin`.
+2. `kernel.bin` is still a flat binary. Its Multiboot 1 header (in `kernel/arch/i686/kernel.asm`, inside the first 8 KiB,
    checked by the linker script) uses the address fields, so GRUB loads the whole file at 0x100000, zeroes up to
    the end of `.bss` and jumps to `multiboot_entry`.
 3. `multiboot_entry` checks the magic value in EAX, loads its own copy of the flat GDT, far-jumps to the kernel

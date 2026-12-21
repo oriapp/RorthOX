@@ -164,9 +164,10 @@ This builds everything and runs every test (`scripts/smoke.sh` plus every `scrip
 ## Project layout
 
 ```
-kernel/            the kernel (boot sector, entry, drivers, memory, filesystems, loader, tasks, syscalls)
+kernel/            the kernel (drivers, memory, filesystems, loader, tasks, syscalls)
+kernel/arch/i686/  i686 entry, GDT, interrupt stubs, TSS and paging
+kernel/arch/x86/   PC boot sector, GRUB menu, PIC, PIT, I/O and text consoles
 kernel/**/Kbuild   ordered kernel objects and local compiler flags; see docs/build.md
-kernel/boot/grub.cfg.in   the GRUB menu for the ISO
 include/rorthox/   shared headers (file types, the time struct, error codes) and the syscall table (syscalls.tbl)
 programs/stdlib/   user-space runtime and syscall wrappers
 programs/shell/    the shell

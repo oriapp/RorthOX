@@ -49,7 +49,7 @@ accept "a DEFAULT_PATH of two directories" "#define RORTHOX_DEFAULT_PATH \"$two\
 # The default block of that build: the kernel's environment_default against the header just written.
 fixture_default() {
     user_lib "$CFG/build/config" > "$OUT/fixture-build.log" 2>&1 &&
-        "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w $HOST_UBSAN -I kernel -I include \
+        "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w $HOST_UBSAN -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include \
             -I "$CFG/build/config" -I scripts/tests/host scripts/tests/host/environment-block.c kernel/task/environment.c \
             "$OUT/user-environment-prefixed.o" -o "$OUT/host-fixture" >> "$OUT/fixture-build.log" 2>&1 &&
         ASAN_OPTIONS=detect_leaks=0 "$OUT/host-fixture" "$two" 1 200 > "$OUT/host-fixture.log" 2>&1 &&

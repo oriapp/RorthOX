@@ -98,7 +98,7 @@ TESTS = ('pic', 'heap', 'heap-oom', 'argument-oom', 'elf-unwind', 'open-oom', 'e
          'select-tests', 'ci-parity', 'workflow', 'ci-nightly')
 baseline = {
     'README.md': 'readme\n', 'docs/a.md': 'a\n', 'docs/sub/b.md': 'b\n', 'kernel/kernel.c': 'int x;\n',
-    'kernel/boot/boot.asm': 'nop\n', 'programs/blank/blank.c': 'int y;\n', 'programs/stdlib/src/stdio.c': '\n',
+    'kernel/arch/x86/boot/boot.asm': 'nop\n', 'programs/blank/blank.c': 'int y;\n', 'programs/stdlib/src/stdio.c': '\n',
     'Makefile': 'all:\n', 'config.mk': 'A = 1\n', 'configure.sh': 'true\n', 'scripts/smoke.sh': 'true\n',
     'scripts/run-tests.sh': 'true\n', 'scripts/qemu-lib.sh': 'true\n', 'scripts/select-tests.py': '\n',
     'scripts/tests/lib/helper.sh': 'true\n', 'scripts/tests/host/check.c': 'int z;\n',
@@ -230,7 +230,7 @@ rows = [
     ('test renamed into docs', PUSH, F, 'base', [], [('mv', 'scripts/tests/pic.sh', 'docs/pic.sh')], 'full',
      FULL_KIND, []),
     ('kernel', PUSH, F, 'base', [], [('w', 'kernel/kernel.c', '2\n')], 'full', FULL_PATH, []),
-    ('boot', PUSH, F, 'base', [], [('w', 'kernel/boot/boot.asm', '2\n')], 'full', FULL_PATH, []),
+    ('boot', PUSH, F, 'base', [], [('w', 'kernel/arch/x86/boot/boot.asm', '2\n')], 'full', FULL_PATH, []),
     ('programs', PUSH, F, 'base', [], [('w', 'programs/blank/blank.c', '2\n')], 'full', FULL_PATH, []),
     ('stdlib', PUSH, F, 'base', [], [('w', 'programs/stdlib/src/stdio.c', '2\n')], 'full', FULL_PATH, []),
     ('Makefile', PUSH, F, 'base', [], [('w', 'Makefile', '2\n')], 'full', FULL_PATH, []),

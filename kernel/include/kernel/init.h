@@ -10,7 +10,7 @@ extern "C" {
 // A subsystem's start function: 0 when it is ready, else a negative status (logged, boot goes on).
 typedef int (*initcall_t)(void);
 
-// One entry of the initcall table (kernel/linker.ld collects them between __initcall_start and
+// One entry of the initcall table (kernel/arch/i686/linker.ld collects them between __initcall_start and
 // __initcall_end). name is the function's name with CONFIG_INITCALL_DEBUG, else 0; the field is
 // there in every profile so an entry is always 8 bytes, the size linker.ld checks.
 struct initcall

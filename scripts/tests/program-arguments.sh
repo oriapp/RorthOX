@@ -10,7 +10,7 @@ host_check program-arguments -rdynamic -- \
     kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
     kernel/string/string.c kernel/memory/memory.c -- programs/blank/build/blank.elf
 host_check user-paging -rdynamic -- \
-    scripts/tests/host/user-paging.c scripts/tests/host/kalloc.c kernel/memory/paging/paging.c -- \
+    scripts/tests/host/user-paging.c scripts/tests/host/kalloc.c kernel/arch/i686/memory/paging/paging.c -- \
     programs/blank/build/blank.elf
 [ "${HOST_ONLY:-0}" = 0 ] || { host_end; exit 0; }
 IMAGE="$OUT/os.bin"

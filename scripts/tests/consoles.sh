@@ -4,7 +4,7 @@
 # own screen, its own keyboard owner and a shell started at boot. Output of a program goes to the
 # console it was started on, shown or not; keys go only to the console on the screen.
 #
-# 1. Host check (scripts/tests/host/tty-screen.c, group "consoles"): the real kernel/arch/i686/tty.c
+# 1. Host check (scripts/tests/host/tty-screen.c, group "consoles"): the real kernel/arch/x86/tty.c
 #    on a VGA page mapped at 0xB8000: output to a hidden console stays in its own cells (also when
 #    it scrolls) and leaves the VGA page and the CRT cursor alone; showing a console copies its page
 #    and cursor exactly; showing it again does nothing; a panic takes the console on the screen.

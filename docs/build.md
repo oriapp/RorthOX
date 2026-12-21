@@ -218,7 +218,7 @@ order, and inside a level the link order of the `Kbuild` files decides:
 | `late_initcall` | 7 | |
 
 The entries go into `.initcall<level>.init` sections, which
-`kernel/linker.ld` collects at the end of `.rodata` between
+`kernel/arch/i686/linker.ld` collects at the end of `.rodata` between
 `__initcall_start` and `__initcall_end`. The terminal, GDT, IDT, serial
 port, boot arguments and heap come before the initcalls, and the TSS,
 paging and FPU after them; they stay explicit in `kernel_main`. Boot with

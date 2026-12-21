@@ -360,7 +360,7 @@ __attribute__((weak)) void dbg_puts_printable(const char *str) {}
 // The same for the protocol lines ("# end <path>", "# exit", "# fault"): a check that reads them
 // links the real kernel/klog/protocol.c. (The kind is enum protocol_kind, an int.)
 __attribute__((weak)) void protocol_line(int kind, const char *value, const char *text) {}
-// process_free asserts that its revocation needs no table copy; checks without kernel/memory/paging
+// process_free asserts that its revocation needs no table copy; checks without kernel/arch/i686/memory/paging
 // or the paging stand-ins of process-host.c have no tables to look at.
 struct paging_4gb_chunk;
 __attribute__((weak)) _Bool paging_range_is_private(struct paging_4gb_chunk *chunk, void *virt, void *end)
@@ -519,7 +519,7 @@ __attribute__((weak)) struct process *process_keyboard_owner(int console)
 {
     return 0;
 }
-// The consoles (kernel/arch/i686/tty.c) for the checks that link process.c, idt.c or pledge.c
+// The consoles (kernel/arch/x86/tty.c) for the checks that link process.c, idt.c or pledge.c
 // without tty.c: console 1 is on the screen, and lines about ended processes go nowhere.
 __attribute__((weak)) int vt_visible_console(void)
 {

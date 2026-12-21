@@ -6,5 +6,5 @@ cd "$(dirname "$0")/../.."
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/multiboot-header
 mkdir -p "$OUT"
 python3 -B scripts/tests/lib/multiboot_header.py \
-    bin/kernel.bin build/kernel.map build/config/rorthox-config.inc build/kernel.asm.o \
+    bin/kernel.bin build/kernel.map build/config/rorthox-config.inc build/arch/i686/kernel.asm.o \
     2>&1 | tee "$OUT/check.log"

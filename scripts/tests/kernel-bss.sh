@@ -87,7 +87,7 @@ FIX="$OUT/odd-tail"
 mkdir -p "$FIX"
 nasm -f elf32 scripts/tests/lib/bss-tail.asm -o "$FIX/bss-tail.o"
 i686-elf-gcc -ffreestanding -nostdlib -Wl,-Map,"$FIX/kernel.map" -Wl,-L,build/config \
-    -T kernel/linker.ld -o "$FIX/kernel.elf" build/kernelfull.o "$FIX/bss-tail.o"
+    -T kernel/arch/i686/linker.ld -o "$FIX/kernel.elf" build/kernelfull.o "$FIX/bss-tail.o"
 i686-elf-objcopy -O binary "$FIX/kernel.elf" "$FIX/kernel.bin"
 size=$(wc -c < "$FIX/kernel.bin")
 [ "$size" -le $((kernel_sectors * 512)) ] || { echo "kernel-bss: fixture kernel too big ($size)" >&2; exit 1; }

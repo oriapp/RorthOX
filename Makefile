@@ -66,8 +66,74 @@ $(foreach obj,$(head-y) $(filter-out %/,$(obj-y)),$(eval undefine CFLAGS_$(obj))
 $(foreach sub,$(filter %/,$(obj-y)),$(call read_kbuild,$(1)$(sub)))
 endef
 $(call read_kbuild,)
-FILES = $(KBUILD_OBJECTS)
-INCLUDES = -I./kernel -I./include -I$(BUILD)/config
+# Preserve the original i686 link order while sources move into architecture directories.
+# New objects still follow the old ones; remove this list when an architecture-specific layout is selected.
+KBUILD_I686_LINK_ORDER := $(BUILD)/arch/i686/kernel.asm.o \
+	$(BUILD)/kernel.o \
+	$(BUILD)/init.o \
+	$(BUILD)/arch/i686/sys.o \
+	$(BUILD)/arch/i686/panic.o \
+	$(BUILD)/arch/x86/pit.o \
+	$(BUILD)/arch/i686/sys.asm.o \
+	$(BUILD)/arch/i686/fpu.o \
+	$(BUILD)/arch/i686/fpu.asm.o \
+	$(BUILD)/arch/i686/syscall.o \
+	$(BUILD)/arch/x86/tty.o \
+	$(BUILD)/arch/x86/console.o \
+	$(BUILD)/arch/x86/serial.o \
+	$(BUILD)/arch/i686/stack_protector.o \
+	$(BUILD)/arch/i686/idt/idt.asm.o \
+	$(BUILD)/idt/idt.o \
+	$(BUILD)/arch/x86/idt/pic.o \
+	$(BUILD)/memory/memmap.o \
+	$(BUILD)/memory/memory.o \
+	$(BUILD)/arch/x86/io/io.asm.o \
+	$(BUILD)/loader/formats/elfloader.o \
+	$(BUILD)/loader/formats/elf.o \
+	$(BUILD)/arch/i686/gdt/gdt.o \
+	$(BUILD)/arch/i686/gdt/gdt.asm.o \
+	$(BUILD)/memory/heap/heap.o \
+	$(BUILD)/memory/heap/kheap.o \
+	$(BUILD)/arch/i686/memory/paging/paging.o \
+	$(BUILD)/arch/i686/memory/paging/paging.asm.o \
+	$(BUILD)/isr80h/isr80h.o \
+	$(BUILD)/isr80h/heap.o \
+	$(BUILD)/isr80h/io.o \
+	$(BUILD)/isr80h/process.o \
+	$(BUILD)/isr80h/file.o \
+	$(BUILD)/isr80h/fs.o \
+	$(BUILD)/isr80h/misc.o \
+	$(BUILD)/isr80h/klog.o \
+	$(BUILD)/isr80h/pledge.o \
+	$(BUILD)/isr80h/debug.o \
+	$(BUILD)/isr80h/trace.o \
+	$(BUILD)/keyboard/keyboard.o \
+	$(BUILD)/keyboard/classic.o \
+	$(BUILD)/disk/disk.o \
+	$(BUILD)/disk/streamer.o \
+	$(BUILD)/task/process.o \
+	$(BUILD)/task/task.o \
+	$(BUILD)/arch/i686/task/task.asm.o \
+	$(BUILD)/task/kstack.o \
+	$(BUILD)/arch/i686/task/tss.o \
+	$(BUILD)/arch/i686/task/tss.asm.o \
+	$(BUILD)/task/environment.o \
+	$(BUILD)/task/args.o \
+	$(BUILD)/fs/pparser.o \
+	$(BUILD)/fs/path.o \
+	$(BUILD)/fs/file.o \
+	$(BUILD)/fs/fat/fat16.o \
+	$(BUILD)/fs/fat/vfat.o \
+	$(BUILD)/string/string.o \
+	$(BUILD)/klog/klog.o \
+	$(BUILD)/klog/protocol.o \
+	$(BUILD)/klog/errname.o \
+	$(BUILD)/time/rtc/rtc.o \
+	$(BUILD)/boot/args.o \
+	$(BUILD)/boot/bootmem.o \
+	$(BUILD)/boot/cmdline.o
+FILES = $(filter $(KBUILD_OBJECTS),$(KBUILD_I686_LINK_ORDER)) $(filter-out $(KBUILD_I686_LINK_ORDER),$(KBUILD_OBJECTS))
+INCLUDES = -I./kernel -I./kernel/arch/i686 -I./kernel/arch/i686/task -I./kernel/arch/x86 -I./include -I$(BUILD)/config
 # The kernel and the programs share these two lists (scripts/Makefile.prog). docs/build.md#warnings
 # says why -Wno-unused-parameter stays.
 OPT_LEVEL := $(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE)),2,$(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_SIZE)),s,0))
@@ -409,11 +475,11 @@ iso: all $(BIN)/rorthox.iso
 iso_tools:
 	@./scripts/check-iso-tools.sh
 
-$(BIN)/rorthox.iso: $(BIN)/kernel.bin ./kernel/boot/grub.cfg.in config.mk Makefile | iso_tools
+$(BIN)/rorthox.iso: $(BIN)/kernel.bin ./kernel/arch/x86/boot/grub.cfg.in config.mk Makefile | iso_tools
 	rm -rf $(BUILD)/iso
 	mkdir -p $(BUILD)/iso/boot/grub
 	cp $(BIN)/kernel.bin $(BUILD)/iso/boot/kernel.bin
-	sed 's/@RORTHOX_NAME@/$(RORTHOX_NAME)/g' ./kernel/boot/grub.cfg.in > $(BUILD)/iso/boot/grub/grub.cfg
+	sed 's/@RORTHOX_NAME@/$(RORTHOX_NAME)/g' ./kernel/arch/x86/boot/grub.cfg.in > $(BUILD)/iso/boot/grub/grub.cfg
 	grub-file --is-x86-multiboot $(BIN)/kernel.bin
 	rm -f $@.tmp
 	@if ! grub-mkrescue -d /usr/lib/grub/i386-pc -o $@.tmp $(BUILD)/iso; then rm -f $@.tmp; exit 1; fi
@@ -464,9 +530,9 @@ quiet_cmd_as = AS      $(patsubst $(BUILD)/%,%,$@)
 $(BUILD)/%.asm.o: $(srctree)/kernel/%.asm FORCE
 	@mkdir -p $(dir $@)
 	$(call if_changed_dep,as)
-cmd_elf = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/linker.ld -o $@ -ffreestanding -nostdlib $(BUILD)/kernelfull.o; python3 scripts/check-kernel-sections.py $@ || { rm -f $@; exit 1; }
+cmd_elf = set -e; python3 scripts/check-kernel-fpu.py $(FILES); $(CROSS_COMPILE)ld -g -relocatable $(FILES) -o $(BUILD)/kernelfull.o; $(CROSS_COMPILE)gcc $(KBUILD_CFLAGS) -Wl,-Map,$(BUILD)/kernel.map -Wl,-L,$(GEN_CONFIG_DIR) -T ./kernel/arch/i686/linker.ld -o $@ -ffreestanding -nostdlib $(BUILD)/kernelfull.o; python3 scripts/check-kernel-sections.py $@ || { rm -f $@; exit 1; }
 quiet_cmd_elf = LD      $@
-$(BUILD)/kernel.elf: $(FILES) ./kernel/linker.ld $(GEN_CONFIG_LD) config.mk scripts/check-kernel-fpu.py scripts/check-kernel-sections.py FORCE
+$(BUILD)/kernel.elf: $(FILES) ./kernel/arch/i686/linker.ld $(GEN_CONFIG_LD) config.mk scripts/check-kernel-fpu.py scripts/check-kernel-sections.py FORCE
 	$(call if_changed,elf)
 cmd_kernel = set -e; $(CROSS_COMPILE)objcopy -O binary $< $@.tmp; size=$$(wc -c < $@.tmp); max=$$(($(KERNEL_SECTORS) * $(SECTOR_SIZE))); if [ $$size -gt $$max ]; then echo "error: kernel.bin is $$size bytes but the bootloader loads only $$max ($(KERNEL_SECTORS) sectors)"; rm -f $@.tmp $@; exit 1; fi; mv $@.tmp $@; echo "kernel.bin: $$size of $$max bytes"
 quiet_cmd_kernel = OBJCOPY $@
@@ -476,9 +542,9 @@ cmd_debug = $(CROSS_COMPILE)objcopy --only-keep-debug $< $@
 quiet_cmd_debug = OBJCOPY $@
 $(BIN)/kernel.debug: $(BUILD)/kernel.elf FORCE
 	$(call if_changed,debug)
-cmd_boot = nasm -f bin -I$(BUILD)/config/ ./kernel/boot/boot.asm -o $@
+cmd_boot = nasm -f bin -I$(BUILD)/config/ ./kernel/arch/x86/boot/boot.asm -o $@
 quiet_cmd_boot = AS      $@
-$(BIN)/boot.bin: ./kernel/boot/boot.asm $(GEN_CONFIG_INC) FORCE | $(BIN)
+$(BIN)/boot.bin: ./kernel/arch/x86/boot/boot.asm $(GEN_CONFIG_INC) FORCE | $(BIN)
 	$(call if_changed,boot)
 $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-commands.py FORCE
 	@python3 scripts/gen-compile-commands.py $@.tmp $(filter-out %.asm.o,$(FILES)) $(PROG_C_OBJECTS)

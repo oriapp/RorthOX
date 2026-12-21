@@ -45,7 +45,7 @@ kernel_link_symbols() {
         command -v "$tool" > /dev/null ||
             { echo "  ERROR: $tool not found in PATH: the kernel symbols need the cross toolchain" >&2; return 2; }
     done
-    i686-elf-ld -L build/config -T kernel/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$elf" ||
+    i686-elf-ld -L build/config -T kernel/arch/i686/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$elf" ||
         { echo "  ERROR: i686-elf-ld could not link build/kernelfull.o for the kernel symbols" >&2; return 2; }
     i686-elf-nm "$elf" > "$out/kernel-nm.txt"
     sym() { awk -v n="$1" '$3 == n { print $1; exit }' "$out/kernel-nm.txt"; }
@@ -136,7 +136,7 @@ char max_processes[RORTHOX_MAX_PROCESSES + 1];
 char consoles[RORTHOX_CONSOLES + 1];
 char task_wait_key[TASK_WAIT_KEY + 1];
 EOF
-    if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I include -I include -I build/config -c "$fix.c" -o "$fix.o" \
+    if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include -I include -I build/config -c "$fix.c" -o "$fix.o" \
             > "$fix.log" 2>&1; then
         off() { printf '%x' $((0x$(i686-elf-nm -S "$fix.o" | awk -v n="$1" '$4 == n { print $2 }') - 1)); }
         TASK_REGISTERS_OFFSET=$(off task_registers_offset)

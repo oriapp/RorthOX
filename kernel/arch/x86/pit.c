@@ -14,14 +14,14 @@
 #define PIT_DIVISOR ((INPUT_CLOCK_FREQUENCY + PIT_FREQUENCY_HZ - 1) / PIT_FREQUENCY_HZ)
 // Mode 3 can't count 1, and 0 would mean 65536.
 _Static_assert(PIT_DIVISOR >= 2 && PIT_DIVISOR <= 0xFFFF, "PIT divisor must fit the 16-bit count");
-_Static_assert((uint32_t)PIT_DIVISOR * PIT_FREQUENCY_HZ >= INPUT_CLOCK_FREQUENCY, "PIT tick must not be shorter than nominal");
+_Static_assert(((uint32_t)PIT_DIVISOR) * PIT_FREQUENCY_HZ >= INPUT_CLOCK_FREQUENCY, "PIT tick must not be shorter than nominal");
 
 // Ticks for a sleep of ms > 0: ceil(ms * PIT_FREQUENCY_HZ / 1000), split so it can't overflow,
 // plus 2. One tick may already be waiting in the PIC when the sleep starts, and the next one
 // ends a period that started before it, so only the ticks after those two are whole periods.
 #define PIT_SLEEP_GUARD_TICKS 2
 #define PIT_MS_TO_TICKS(ms) (((ms) / 1000) * PIT_FREQUENCY_HZ + \
-    (((ms) % 1000) * PIT_FREQUENCY_HZ + 999) / 1000 + PIT_SLEEP_GUARD_TICKS)
+                             (((ms) % 1000) * PIT_FREQUENCY_HZ + 999) / 1000 + PIT_SLEEP_GUARD_TICKS)
 // task_wake_sleepers needs every deadline to be less than 2^31 ticks ahead.
 _Static_assert(PIT_MS_TO_TICKS(0x7FFFFFFFULL) < 0x80000000ULL, "longest sleep must stay below 2^31 ticks");
 

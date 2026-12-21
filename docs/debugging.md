@@ -46,7 +46,7 @@ so only the ring holds kernel lines alone.
 A kernel started by a Multiboot loader reads `loglevel=` from its command line and uses it for
 the consoles instead of the build's level: `err`, `warn`, `info`, `debug` or `0` to `3` (most
 severe first). With GRUB, add it to the `multiboot` line (press `e` on the menu entry, or edit
-`kernel/boot/grub.cfg.in`):
+`kernel/arch/x86/boot/grub.cfg.in`):
 
 ```
 multiboot /boot/kernel.bin loglevel=debug

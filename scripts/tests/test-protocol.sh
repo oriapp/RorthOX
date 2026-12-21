@@ -36,7 +36,7 @@ mcopy -i "$OUT/disk.bin" "$PROGRAM" ::
 lines() { grep -aE -- "$2" "$1" || true; }
 
 echo "test-protocol: host check of the kernel's protocol lines and the rule of syscall 26"
-PROTOCOL_SOURCES=(scripts/tests/host/protocol.c kernel/klog/protocol.c kernel/arch/i686/console.c kernel/string/string.c)
+PROTOCOL_SOURCES=(scripts/tests/host/protocol.c kernel/klog/protocol.c kernel/arch/x86/console.c kernel/string/string.c)
 host_build protocol $HOST_UBSAN -- "${PROTOCOL_SOURCES[@]}" || true
 host_run protocol kinds
 check "host kinds: every kernel line kind is one printable line that syscall 26 refuses" "$OUT/host-protocol-status.txt" "exit=0" line

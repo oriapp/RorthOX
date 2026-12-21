@@ -17,13 +17,13 @@
 #define UART_LSR 5
 
 #define UART_LCR_DLAB 0x80
-#define UART_LCR_8N1 0x03         // 8 data bits, no parity, 1 stop bit
+#define UART_LCR_8N1 0x03          // 8 data bits, no parity, 1 stop bit
 #define UART_FCR_ENABLE_CLEAR 0xC7 // FIFOs on, clear RX and TX, RX trigger at 14 bytes
-#define UART_IIR_FIFOS 0xC0       // both set: the FIFOs are on (16550A); 16450 and 8250 have none
-#define UART_MCR_LOOPBACK 0x1E    // LOOP | OUT2 | OUT1 | RTS: TX is fed back to RX, the line stays idle
-#define UART_MCR_NORMAL 0x03      // DTR | RTS, loopback off; OUT2 stays off (no IRQ4, output is polled)
-#define UART_LSR_DR 0x01          // a received byte is waiting
-#define UART_LSR_THRE 0x20        // THR empty; with the FIFOs on: the whole TX FIFO is empty
+#define UART_IIR_FIFOS 0xC0        // both set: the FIFOs are on (16550A); 16450 and 8250 have none
+#define UART_MCR_LOOPBACK 0x1E     // LOOP | OUT2 | OUT1 | RTS: TX is fed back to RX, the line stays idle
+#define UART_MCR_NORMAL 0x03       // DTR | RTS, loopback off; OUT2 stays off (no IRQ4, output is polled)
+#define UART_LSR_DR 0x01           // a received byte is waiting
+#define UART_LSR_THRE 0x20         // THR empty; with the FIFOs on: the whole TX FIFO is empty
 
 // Divisor 1: 1.8432 MHz / (16 * 1) = 115200 baud.
 #define UART_DIVISOR 1

@@ -1,6 +1,6 @@
 /*
- * Host check for scripts/tests/descriptor-tables.sh: the real kernel/gdt/gdt.c encoder, built with
- * the host C compiler, and the GDT/TSS structures of kernel/gdt/gdt.h and kernel/task/tss.h.
+ * Host check for scripts/tests/descriptor-tables.sh: the real kernel/arch/i686/gdt/gdt.c encoder, built with
+ * the host C compiler, and the GDT/TSS structures of kernel/arch/i686/gdt/gdt.h and kernel/arch/i686/task/tss.h.
  *
  *   flat     the kernel's code and data descriptors (base 0, limit 0xffffffff, access 0x9A, 0x92,
  *            0xF8, 0xF2) and the null descriptor encode to the same bytes as before:

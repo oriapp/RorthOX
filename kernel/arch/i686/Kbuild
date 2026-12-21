@@ -1,11 +1,11 @@
+obj-y += gdt/
+obj-y += task/
+obj-y += memory/paging/
+obj-y += idt/
 obj-y += sys.o
 obj-y += panic.o
-obj-y += pit.o
 obj-y += sys.asm.o
 obj-y += fpu.o
 obj-y += fpu.asm.o
 obj-y += syscall.o
-obj-y += tty.o
-obj-y += console.o
-obj-y += serial.o
 obj-y += stack_protector.o

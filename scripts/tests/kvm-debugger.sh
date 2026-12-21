@@ -33,7 +33,7 @@ mkdir -p "$OUT"
 command -v python3 > /dev/null || { echo "FAIL kvm-debugger: python3 not found" >&2; exit 1; }
 [ -f programs/libtest/build/libtest.elf ] || { echo "FAIL kvm-debugger: run 'make all' first" >&2; exit 1; }
 # The kernel's instructions, for the step checks: the same link as bin/kernel.bin, as an ELF file.
-i686-elf-ld -L build/config -T kernel/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
+i686-elf-ld -L build/config -T kernel/arch/i686/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
 i686-elf-objdump -D -j .text -j .asm "$OUT/kernel.elf" > "$OUT/kernel.dis"
 cp bin/os.bin "$OUT/os.bin"
 # The shell waits for keys without a syscall: the stops in ring 3 come from a program that polls.

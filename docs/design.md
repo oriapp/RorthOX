@@ -83,7 +83,7 @@ descriptor only hold `const struct filesystem *`, so nothing changes the table a
 `file_unlink`, `file_mkdir` and `file_rmdir` share one helper in `kernel/fs/file.c` that
 parses the path, finds the disk and runs the operation. Array lengths come from
 `ARRAY_SIZE` (`kernel/kernel.h`), the 8259 end-of-interrupt from named ports in
-`kernel/idt/pic.c`. This is Linux's `static const struct file_operations` and its
+`kernel/arch/x86/idt/pic.c`. This is Linux's `static const struct file_operations` and its
 `ARRAY_SIZE` (`include/linux/array_size.h`).
 
 ## Syscall ABI
@@ -208,7 +208,7 @@ waits for it and moves the LED update on, and IRQ 14 reads the drive's
 status and wakes the task waiting for the disk (from ring 3 it also switches
 to it).
 
-The consoles and kills follow the same rule. The four consoles' text pages (`kernel/arch/i686/tty.c`)
+The consoles and kills follow the same rule. The four consoles' text pages (`kernel/arch/x86/tty.c`)
 change only with interrupts off and nothing there blocks, so there is no lock on them: Alt+F1 to Alt+F4 switch
 the console on the screen inside the keyboard's IRQ callback, and a key goes to the keyboard owner of that console
 (`process_give_keyboard` and the hand-back in `kernel/task/process.c`). Ctrl+C and `kill` (syscall 42) don't end

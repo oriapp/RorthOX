@@ -1,7 +1,7 @@
 /*
  * Host check for scripts/tests/test-protocol.sh: the real kernel/klog/protocol.c (the kernel's test
  * protocol lines and the rule syscall 26 applies to a program's lines), built with the real
- * kernel/arch/i686/console.c, so the bytes checked are the bytes that reach port 0xE9 (outb stub).
+ * kernel/arch/x86/console.c, so the bytes checked are the bytes that reach port 0xE9 (outb stub).
  *
  * Cases:
  *   kinds    for every protocol_kind, the line protocol_line writes (with a value and a path) is

@@ -7,10 +7,10 @@
 #include "include/kernel/errname.h"
 #include "include/kernel/sys.h"
 
-// kernel/linker.ld checks the table holds whole entries of this size.
-_Static_assert(sizeof(struct initcall) == 8, "an initcall entry must be 8 bytes, as kernel/linker.ld says");
+// kernel/arch/i686/linker.ld checks the table holds whole entries of this size.
+_Static_assert(sizeof(struct initcall) == 8, "an initcall entry must be 8 bytes, as kernel/arch/i686/linker.ld says");
 
-// kernel/linker.ld: the table, level 1 first
+// kernel/arch/i686/linker.ld: the table, level 1 first
 extern const struct initcall __initcall_start[];
 extern const struct initcall __initcall_end[];
 
@@ -64,7 +64,7 @@ void do_initcalls(void)
     KASSERT(irqs_disabled());
     KASSERT(!initcalls_done);
     initcalls_done = 1;
-    // __initcall_start and __initcall_end bound one table that kernel/linker.ld lays out.
+    // __initcall_start and __initcall_end bound one table that kernel/arch/i686/linker.ld lays out.
     // cppcheck-suppress comparePointers
     for (call = __initcall_start; call < __initcall_end; call++)
     {

@@ -54,7 +54,7 @@ struct paging_4gb_chunk *paging_new_4gb(uint8_t flags)
 out:
     for (int i = 0; i < total_tables; i++)
     {
-        uint32_t *table = (uint32_t*)(directory[i] & 0xfffff000);
+        uint32_t *table = (uint32_t *)(directory[i] & 0xfffff000);
         kfree(table);
     }
     kfree(directory);
@@ -142,7 +142,7 @@ void *paging_align_address(void *ptr)
 {
     if ((uint32_t)ptr % PAGING_PAGE_SIZE)
     {
-        return (void*)((uint32_t)ptr + PAGING_PAGE_SIZE - ((uint32_t)ptr % PAGING_PAGE_SIZE));
+        return (void *)((uint32_t)ptr + PAGING_PAGE_SIZE - ((uint32_t)ptr % PAGING_PAGE_SIZE));
     }
 
     return ptr;
@@ -352,9 +352,9 @@ int paging_set(uint32_t *directory, void *virt, uint32_t val)
 // Unchecked translation: not a user-pointer validation or copy path.
 void *paging_get_physical_address(uint32_t *directory, void *virt)
 {
-    void *virt_addr_new = (void*) paging_align_to_lower_page(virt);
-    void *difference = (void*)((uint32_t) virt - (uint32_t) virt_addr_new);
-    return (void*)((paging_get(directory, virt_addr_new) & 0xFFFFF000) + (uint32_t)difference);
+    void *virt_addr_new = (void *)paging_align_to_lower_page(virt);
+    void *difference = (void *)((uint32_t)virt - (uint32_t)virt_addr_new);
+    return (void *)((paging_get(directory, virt_addr_new) & 0xFFFFF000) + (uint32_t)difference);
 }
 
 int paging_user_translate(uint32_t *directory, uint32_t address, int write, void **physical)
@@ -376,14 +376,14 @@ int paging_user_translate(uint32_t *directory, uint32_t address, int write, void
         return -EINVARG;
     }
 
-    uint32_t *table = (uint32_t*)(entry & 0xFFFFF000);
+    uint32_t *table = (uint32_t *)(entry & 0xFFFFF000);
     entry = table[(address >> 12) & 0x3FF];
     if ((entry & required) != required)
     {
         return -EINVARG;
     }
 
-    *physical = (void*)((entry & 0xFFFFF000) | (address & (PAGING_PAGE_SIZE - 1)));
+    *physical = (void *)((entry & 0xFFFFF000) | (address & (PAGING_PAGE_SIZE - 1)));
     return 0;
 }
 

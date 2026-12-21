@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The interrupt counters and the spurious IRQ 7 / IRQ 15 rule, on the real interrupt dispatcher
-# (kernel/idt/idt.c) and the real PIC code (kernel/idt/pic.c) over a model of the two 8259As
+# (kernel/idt/idt.c) and the real PIC code (kernel/arch/x86/idt/pic.c) over a model of the two 8259As
 # (scripts/tests/host/irq-spurious.c, AddressSanitizer and UBSan). The model records every port
 # access, so the check is the port protocol:
 #   - IRQ 7 or 15 whose IR7 is not in service is spurious: the in-service register is read (OCW3 0x0B,

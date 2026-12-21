@@ -9,12 +9,12 @@
 // descriptor and segment loads set accessed bits in it, and the debug tests find it by name.
 struct gdt gdt_real[RORTHOX_TOTAL_GDT_SEGMENTS];
 struct gdt_structured gdt_structured[RORTHOX_TOTAL_GDT_SEGMENTS] = {
-    {.base = 0x00, .limit = 0x00, .type = 0x00},                    // NULL Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0x9A},              // Kernel Code Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0x92},              // Kernel Data Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0xF8},              // User Code Segment
-    {.base = 0x00, .limit = 0xffffffff, .type = 0xF2},              // User Data Segment
-    {.base = 0x00, .limit = sizeof(tss) - 1, .type = 0x89},         // TSS Segment (DPL 0: only the CPU uses it), base set by gdt_init
+    {.base = 0x00, .limit = 0x00, .type = 0x00},            // NULL Segment
+    {.base = 0x00, .limit = 0xffffffff, .type = 0x9A},      // Kernel Code Segment
+    {.base = 0x00, .limit = 0xffffffff, .type = 0x92},      // Kernel Data Segment
+    {.base = 0x00, .limit = 0xffffffff, .type = 0xF8},      // User Code Segment
+    {.base = 0x00, .limit = 0xffffffff, .type = 0xF2},      // User Data Segment
+    {.base = 0x00, .limit = sizeof(tss) - 1, .type = 0x89}, // TSS Segment (DPL 0: only the CPU uses it), base set by gdt_init
 };
 
 _Static_assert(KERNEL_CODE_SELECTOR == 1 * 8, "kernel code selector must match GDT slot 1");
@@ -36,7 +36,7 @@ void encodeGdtEntry(uint8_t *targer, struct gdt_structured source)
         source.limit = source.limit >> 12;
         targer[6] = 0xC0;
     }
-    
+
     // Encodes the limit
     targer[0] = source.limit & 0xFF;
     targer[1] = (source.limit >> 8) & 0xFF;
@@ -56,7 +56,6 @@ void encodeGdtEntry(uint8_t *targer, struct gdt_structured source)
     {
         targer[6] &= ~0x40;
     }
-
 }
 
 // Converts gdt structured into gdt real
@@ -64,7 +63,7 @@ void gdt_structured_to_gdt(struct gdt *gdt, struct gdt_structured *structured_gd
 {
     for (int i = 0; i < total_entires; i++)
     {
-        encodeGdtEntry((uint8_t*) &gdt[i], structured_gdt[i]);
+        encodeGdtEntry((uint8_t *)&gdt[i], structured_gdt[i]);
     }
 }
 

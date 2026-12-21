@@ -80,7 +80,7 @@ int kheap_holds(const void *ptr, size_t size)
 
 int current_syscall = -1;
 struct syscall_snapshot current_syscall_args = {.nr = -1};
-/* The interrupt counters (kernel/idt/pic.c) for the report's irqs: line. */
+/* The interrupt counters (kernel/arch/x86/idt/pic.c) for the report's irqs: line. */
 uint32_t irq_count[RORTHOX_IRQ_LINES];
 uint32_t spurious_irq7, spurious_irq15;
 /* The tasks: line reads the task list, the filesystem lock and the two wait queues. */

@@ -1,6 +1,6 @@
 /*
  * Host check for scripts/tests/formatting.sh: the real kernel/string/string.c and
- * kernel/arch/i686/tty.c, built with the host C compiler.
+ * kernel/arch/x86/tty.c, built with the host C compiler.
  *
  * string.c is built with its formatting names prefixed (kernel_snprintf, kernel_vsnprintf,
  * kernel_itoa_hex), so no call can end up in the C library's formatter. The expected text comes from the C library's snprintf, reached by its symbol name.
@@ -35,7 +35,7 @@
 // tty.c has its own printf and vprintf: rename them so the check can use the host printf.
 #define printf kernel_printf
 #define vprintf kernel_vprintf
-#include "arch/i686/tty.c"
+#include "arch/x86/tty.c"
 #undef printf
 #undef vprintf
 

@@ -1,7 +1,7 @@
 # Devices
 
 How the drivers behave as seen from a program. The code is in `kernel/keyboard`, `kernel/time/rtc`,
-`kernel/idt/pic.c` and `kernel/disk`.
+`kernel/arch/x86/idt/pic.c` and `kernel/disk`.
 
 ## Keyboard
 
@@ -96,9 +96,9 @@ The filesystem reads it too, once for each file or directory it creates, truncat
 
 ## Interrupt lines
 
-The two 8259A PICs are set up at boot (`kernel_boot_init` in `kernel/kernel.asm`) for vectors 0x20-0x27
+The two 8259A PICs are set up at boot (`kernel_boot_init` in `kernel/arch/i686/kernel.asm`) for vectors 0x20-0x27
 (master, IRQ 0-7) and 0x28-0x2F (slave, IRQ 8-15, on the master's IR2), edge triggered, with normal EOIs;
-`kernel/idt/pic.c` sends the EOIs and keeps the counters. A line stays masked until it has a driver: the masks
+`kernel/arch/x86/idt/pic.c` sends the EOIs and keeps the counters. A line stays masked until it has a driver: the masks
 set there unmask IRQ 0 (the timer), IRQ 1 (the keyboard) and IRQ 2 (the slave); the disk driver opens IRQ 14
 right before the first program runs.
 

@@ -1,14 +1,12 @@
-head-y := kernel.asm.o
+head-y := arch/i686/kernel.asm.o
 obj-y += kernel.o
 obj-y += init.o
 obj-y += arch/i686/
+obj-y += arch/x86/
 obj-y += idt/
 obj-y += memory/
-obj-y += io/
 obj-y += loader/
-obj-y += gdt/
 obj-y += memory/heap/
-obj-y += memory/paging/
 obj-y += isr80h/
 obj-y += keyboard/
 obj-y += disk/

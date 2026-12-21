@@ -31,7 +31,7 @@ lookup() {
     local tag="$1"
     shift
     "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -fsanitize=address -fno-omit-frame-pointer \
-        -I kernel -I "$CFG/build/config" -I scripts/tests/host \
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I "$CFG/build/config" -I scripts/tests/host \
         scripts/tests/host/program-lookup.c scripts/tests/host/kalloc.c kernel/isr80h/process.c \
         kernel/string/string.c kernel/memory/memory.c -o "$OUT/host-$tag" > "$OUT/host-$tag-build.log" 2>&1 &&
         ASAN_OPTIONS=detect_leaks=0 "$OUT/host-$tag" "$@" > "$OUT/host-$tag.log" 2>&1 &&

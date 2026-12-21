@@ -1,6 +1,6 @@
 /*
  * Host check for scripts/tests/tty-backspace.sh and scripts/tests/tty-scroll.sh: the real
- * kernel/arch/i686/tty.c, built with the host C compiler, writing to a VGA text page mapped at
+ * kernel/arch/x86/tty.c, built with the host C compiler, writing to a VGA text page mapped at
  * its real address 0xB8000 (one 4 KiB page; the pages below and above are not mapped, so a store
  * outside the page stops the case with SIGSEGV). The 96 bytes after the 80 x 25 screen
  * (0xB8FA0-0xB8FFF) are filled with a pattern that must stay. outb() is a stub that keeps the
@@ -50,7 +50,7 @@
 // tty.c has its own printf and vprintf: rename them so the check can use the host printf.
 #define printf kernel_printf
 #define vprintf kernel_vprintf
-#include "arch/i686/tty.c"
+#include "arch/x86/tty.c"
 #undef printf
 #undef vprintf
 

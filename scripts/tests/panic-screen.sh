@@ -37,14 +37,14 @@ host_begin panic-screen
 CFLAGS=(-std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address -fno-omit-frame-pointer
         -Dsnprintf=kernel_snprintf -Dsprintf=kernel_sprintf -Dvsnprintf=kernel_vsnprintf
         -Dvsprintf=kernel_vsprintf -Ditoa_hex=kernel_itoa_hex
-        -I kernel -I build/config -I scripts/tests/host)
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host)
 
 # Several objects with their own defines, so it can't go through host_check.
 build() {
     "$HOST_CC" "${CFLAGS[@]}" -Ditoa=panic_itoa -Dstrcat=panic_strcat -c kernel/arch/i686/sys.c -o "$OUT/sys.o" &&
     # tty.c has its own printf and vprintf: renamed, so the check keeps the C library's printf.
-    "$HOST_CC" "${CFLAGS[@]}" -Dprintf=kernel_printf -Dvprintf=kernel_vprintf -c kernel/arch/i686/tty.c -o "$OUT/tty.o" &&
-    "$HOST_CC" "${CFLAGS[@]}" -c kernel/arch/i686/console.c -o "$OUT/console.o" &&
+    "$HOST_CC" "${CFLAGS[@]}" -Dprintf=kernel_printf -Dvprintf=kernel_vprintf -c kernel/arch/x86/tty.c -o "$OUT/tty.o" &&
+    "$HOST_CC" "${CFLAGS[@]}" -c kernel/arch/x86/console.c -o "$OUT/console.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c kernel/string/string.c -o "$OUT/string.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c kernel/memory/memory.c -o "$OUT/memory.o" &&
     "$HOST_CC" "${CFLAGS[@]}" -c scripts/tests/host/panic-screen.c -o "$OUT/panic-screen.o" &&

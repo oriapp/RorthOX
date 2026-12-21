@@ -5,7 +5,7 @@
 # spaces, and output goes on there. Nothing is written past the 80 x 25 page (K7: rows grew
 # without limit and output went on below the screen, through the rest of video memory).
 #
-# 1. Host check (scripts/tests/host/tty-screen.c, group "scroll"): the real kernel/arch/i686/tty.c
+# 1. Host check (scripts/tests/host/tty-screen.c, group "scroll"): the real kernel/arch/x86/tty.c
 #    built with the host C compiler on a VGA page mapped at 0xB8000 with unmapped pages around it:
 #    print, printc, terminal_writechar and kernel printf (literal text, newlines, %i, an unknown
 #    format character) through many scrolls, colours moving with the text, terminal_putchar off

@@ -819,7 +819,7 @@ static int keys_case(int variant, int unused)
     return 0;
 }
 
-// The console on the screen (kernel/arch/i686/tty.c): set by the consoles case
+// The console on the screen (kernel/arch/x86/tty.c): set by the consoles case
 static int visible_console;
 int vt_visible_console(void)
 {

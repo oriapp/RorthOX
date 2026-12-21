@@ -5,7 +5,7 @@
 # 65535 and the next character went far past the screen).
 #
 # 1. Host check (scripts/tests/host/tty-screen.c, group "backspace"): the real
-#    kernel/arch/i686/tty.c built with the host C compiler, writing to a VGA page mapped at
+#    kernel/arch/x86/tty.c built with the host C compiler, writing to a VGA page mapped at
 #    0xB8000 with unmapped pages around it: backspace at (0,0), in a row, at column 0 of a later
 #    row, many times across rows, on the last row, and the character after it. Every cell, the
 #    row, the column and the VGA cursor are compared with a model.

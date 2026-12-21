@@ -87,7 +87,7 @@ fi
 # Directly link the same fixture without the prelink FPU section scanner, to
 # exercise the final ELF guard rather than relying on an earlier refusal.
 if (cd "$G" && i686-elf-ld -g -relocatable $files ./build/orphan.o -o build/orphan-full.o &&
-    i686-elf-gcc -Wl,-L,build/config -T kernel/linker.ld -ffreestanding -nostdlib \
+    i686-elf-gcc -Wl,-L,build/config -T kernel/arch/i686/linker.ld -ffreestanding -nostdlib \
         build/orphan-full.o -o build/orphan.elf) > "$OUT/orphan-elf.log" 2>&1 &&
     ! python3 scripts/check-kernel-sections.py "$G/build/orphan.elf" > "$OUT/orphan-check.log" 2>&1; then
     record 'orphan ELF refused'

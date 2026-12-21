@@ -6,7 +6,7 @@
 # buffer formatter: sprintf and vsprintf are not in build/kernel.map (snprintf and vsnprintf are).
 #
 # Host check only (no QEMU): scripts/tests/host/formatting.c builds the real
-# kernel/string/string.c and kernel/arch/i686/tty.c with the host C compiler. The formatting
+# kernel/string/string.c and kernel/arch/x86/tty.c with the host C compiler. The formatting
 # functions of string.c get a kernel_ prefix, so the check can't call the C library's by mistake.
 # Every destination, format string and %s argument ends at an unmapped page, every case runs in
 # its own process with a time limit, and signed overflow stops the case (-fsanitize).

@@ -33,7 +33,7 @@ iso_check() {
         echo "FAIL $name: could not read kernel.bin and grub.cfg back from bin/rorthox.iso" >&2
         return 1
     fi
-    sed "s/@RORTHOX_NAME@/$RORTHOX_NAME/g" kernel/boot/grub.cfg.in > "$dir/iso/grub.cfg.expected"
+    sed "s/@RORTHOX_NAME@/$RORTHOX_NAME/g" kernel/arch/x86/boot/grub.cfg.in > "$dir/iso/grub.cfg.expected"
     if ! cmp -s bin/kernel.bin "$dir/iso/kernel.bin" || ! cmp -s "$dir/iso/grub.cfg.expected" "$dir/iso/grub.cfg"; then
         echo "FAIL $name: bin/rorthox.iso is out of date (kernel.bin or grub.cfg differs), run 'make iso' first" >&2
         return 1

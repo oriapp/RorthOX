@@ -23,7 +23,7 @@ on:
       - 'scripts/Makefile.prog'
       - 'scripts/kconfig.py'
       - 'scripts/check-kernel-sections.py'
-      - 'kernel/linker.ld'
+      - 'kernel/arch/i686/linker.ld'
       - 'kernel/Kconfig'
       - 'kernel/kernel.c'
       - 'configs/release_defconfig'

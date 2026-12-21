@@ -40,7 +40,7 @@ FIELDS="link:0:4 esp0:4:4 ss0:8:4 esp1:12:4 ss1:16:4 esp2:20:4 ss2:24:4 cr3:28:4
 : > "$OUT/layout.txt"
 layout_check() {   # layout_check <name> <C condition>
     printf '#include <stddef.h>\n#include "task/tss.h"\n_Static_assert(%s, "%s");\n' "$2" "$1" > "$OUT/layout.c"
-    if "$HOST_CC" -std=gnu99 -fsyntax-only -I kernel "$OUT/layout.c" > "$OUT/layout-$1.log" 2>&1; then
+    if "$HOST_CC" -std=gnu99 -fsyntax-only -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 "$OUT/layout.c" > "$OUT/layout-$1.log" 2>&1; then
         echo "PASS $1" >> "$OUT/layout.txt"
     else
         echo "FAIL $1" >> "$OUT/layout.txt"
@@ -55,8 +55,8 @@ done
 
 echo "descriptor-tables: host check of encodeGdtEntry"
 host_status="not built"
-if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -w -I kernel -I build/config -I scripts/tests/host \
-        scripts/tests/host/descriptor-tables.c kernel/gdt/gdt.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
+if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -w -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host \
+        scripts/tests/host/descriptor-tables.c kernel/arch/i686/gdt/gdt.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
     sed 's/^/  /' "$OUT/host-check.log"
 else

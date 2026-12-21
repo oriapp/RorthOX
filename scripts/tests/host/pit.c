@@ -1,5 +1,5 @@
 /*
- * Host check of the PIT driver (kernel/arch/i686/pit.c) and its IRQ0 tick through the real
+ * Host check of the PIT driver (kernel/arch/x86/pit.c) and its IRQ0 tick through the real
  * interrupt dispatcher (interrupt_handler in kernel/idt/idt.c), for scripts/tests/pit.sh. Both
  * files are included here; the linker drops what the checks don't use.
  *
@@ -22,7 +22,7 @@
 #include <setjmp.h>
 #include "idt/idt.c"
 #include "idt/pic.c"
-#include "arch/i686/pit.c"
+#include "arch/x86/pit.c"
 #include "host.h"
 
 void *mmap(void *addr, unsigned long length, int prot, int flags, int fd, long offset);
@@ -75,7 +75,7 @@ void outb(unsigned short port, unsigned char value)
     else if (port == 0xA0 && value == 0x20)
         event('e');
     else if ((port == 0x20 || port == 0xA0) && (value == 0x0B || value == 0x0A))
-        return; // OCW3 around the ISR read for IRQ7/IRQ15 (kernel/idt/pic.c), not an EOI
+        return; // OCW3 around the ISR read for IRQ7/IRQ15 (kernel/arch/x86/idt/pic.c), not an EOI
     else
         event('?');
 }

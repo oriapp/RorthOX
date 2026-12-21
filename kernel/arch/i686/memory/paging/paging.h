@@ -5,7 +5,8 @@
 #include <stdbool.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 #define PAGING_PAGE_SIZE_FLAG 0b10000000  // PS - Large page in a directory entry

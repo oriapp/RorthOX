@@ -54,7 +54,7 @@ hash_before=$(sha256sum bin/os.bin | cut -d' ' -f1)
 echo "program-lookup: host check of the lookup (AddressSanitizer)"
 host_status="not built"
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -fsanitize=address -fno-omit-frame-pointer \
-        -I kernel -I build/config -I scripts/tests/host \
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host \
         scripts/tests/host/program-lookup.c scripts/tests/host/kalloc.c kernel/isr80h/process.c \
         kernel/string/string.c kernel/memory/memory.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" $paths > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi

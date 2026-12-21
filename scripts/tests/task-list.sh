@@ -38,7 +38,7 @@ echo "task-list: host check of kernel/task/task.c"
 rm -f "$OUT/host-check" "$OUT/host-build.log" "$OUT/host-check.log" "$OUT/host-status.txt"
 host_status="not built"
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=undefined -fno-sanitize-recover=all \
-    -I kernel -I include -I build/config -I scripts/tests/host \
+    -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include -I build/config -I scripts/tests/host \
     scripts/tests/host/task-list.c scripts/tests/host/kalloc.c kernel/task/task.c kernel/memory/memory.c \
     -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi

@@ -52,7 +52,7 @@ pressure_profile_checks() {
         # What the kernel's own headers give. budget_profile_build always builds the profile from clean,
         # so its kernel is built from these headers (no file-time comparison: WSL's clock can step back).
         if printf '#include "config.h"\n_Static_assert(PROCESS_HEAP_LIMIT_BYTES == %s, "budget");\n' \
-                "$PRESSURE_PROFILE_LIMIT" | i686-elf-gcc -std=gnu99 -ffreestanding -I kernel -I build/config \
+                "$PRESSURE_PROFILE_LIMIT" | i686-elf-gcc -std=gnu99 -ffreestanding -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config \
                 -x c -c - -o /dev/null && [ -f build/kernelfull.o ]; then
             echo "kernel=$PRESSURE_PROFILE_LIMIT"
         fi

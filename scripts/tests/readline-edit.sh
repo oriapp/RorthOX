@@ -57,7 +57,7 @@ host_status="not built"
 # wrapping around.
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w \
         -fsanitize=signed-integer-overflow -fno-sanitize-recover=all \
-        -I kernel -I build/config -I scripts/tests/host \
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host \
         scripts/tests/host/tty-screen.c kernel/string/string.c kernel/memory/memory.c \
         -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if "$OUT/host-check" cursor > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi

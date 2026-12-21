@@ -1,5 +1,5 @@
 // The firmware's memory map on the i686 boot paths: the Multiboot 1 mmap (GRUB, QEMU -kernel) or
-// the E820 entries the boot sector read (kernel/boot/boot.asm).
+// the E820 entries the boot sector read (kernel/arch/x86/boot/boot.asm).
 #include <stdint.h>
 #include "boot/args.h"
 #include "boot/bootmem.h"

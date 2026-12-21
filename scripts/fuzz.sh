@@ -31,7 +31,7 @@ TARGETS="fat elf path ps2 rtc resolve environment argv memmap"
 FUZZ_CLANG="${FUZZ_CLANG:-clang-18}"
 HOST_CC="${HOST_CC:-cc}"
 OUT="${FUZZ_OUT:-build/fuzz}"
-COMMON=(-std=gnu99 -g -include scripts/fuzz/rename.h -fno-builtin -no-pie -fno-pie -w -ffunction-sections -fdata-sections -Wl,--gc-sections -I kernel -I include -I build/config -I scripts/tests/host)
+COMMON=(-std=gnu99 -g -include scripts/fuzz/rename.h -fno-builtin -no-pie -fno-pie -w -ffunction-sections -fdata-sections -Wl,--gc-sections -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include -I build/config -I scripts/tests/host)
 KERNEL_BASE="scripts/tests/host/kalloc.c kernel/string/string.c kernel/memory/memory.c"
 
 sources() {

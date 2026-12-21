@@ -5,7 +5,7 @@
 # on fixed and random maps against an independent model, under ASan and UBSan). Then one boot per
 # path, each until the kernel logs its usable total ("mem: usable <n> KiB"), which must lie within
 # 1 MiB under the RAM QEMU was given (the BIOS keeps the hole under 1 MiB and a little at the top):
-#   boot sector   the E820 entries kernel/boot/boot.asm read, -m QEMU_RAM_MIB (rorthox-config.env)
+#   boot sector   the E820 entries kernel/arch/x86/boot/boot.asm read, -m QEMU_RAM_MIB (rorthox-config.env)
 #   -kernel       the mmap of QEMU's Multiboot loader, with -m 1024
 #
 # Env: BOOT_TIMEOUT=60 (seconds to wait for the line)   HOST_CC=cc

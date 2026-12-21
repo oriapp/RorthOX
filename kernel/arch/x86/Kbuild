@@ -1,0 +1,6 @@
+obj-y += io/
+obj-y += pit.o
+obj-y += tty.o
+obj-y += console.o
+obj-y += serial.o
+obj-y += idt/

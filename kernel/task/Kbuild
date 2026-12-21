@@ -1,9 +1,6 @@
 ccflags-y += -I ./kernel/task
 obj-y += process.o
 obj-y += task.o
-obj-y += task.asm.o
 obj-y += kstack.o
-obj-y += tss.o
-obj-y += tss.asm.o
 obj-y += environment.o
 obj-y += args.o

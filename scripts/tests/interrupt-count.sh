@@ -4,7 +4,7 @@
 # 512-entry IDT and 512 callback slots). Host and build checks only, no QEMU; the loaded IDTR limit
 # (0x7ff) is checked by idt-load.sh, and exception-frames.sh enters every stub.
 #
-# 1. Objects (scripts/tests/lib/interrupt_count.py): build/idt/idt.asm.o defines exactly int0 to
+# 1. Objects (scripts/tests/lib/interrupt_count.py): build/arch/i686/idt/idt.asm.o defines exactly int0 to
 #    int255 and a pointer table of 256 entries; in build/idt/idt.o idt_descriptors is 2048 bytes and
 #    interrupt_callbacks 1024 bytes; in the kernel linked as ELF, table entry i is the address of
 #    int<i>.
@@ -27,12 +27,12 @@ OUT=${RORTHOX_TEST_ROOT:-build/tests}/interrupt-count
 rm -rf "$OUT"
 mkdir -p "$OUT"
 command -v python3 > /dev/null || { echo "interrupt-count: python3 not found" >&2; exit 1; }
-[ -f build/idt/idt.asm.o ] && [ -f build/idt/idt.o ] && [ -f build/kernelfull.o ] ||
+[ -f build/arch/i686/idt/idt.asm.o ] && [ -f build/idt/idt.o ] && [ -f build/kernelfull.o ] ||
     { echo "interrupt-count: run 'make all' first" >&2; exit 1; }
 
 echo "interrupt-count: stubs, pointer table and IDT arrays"
-i686-elf-ld -L build/config -T kernel/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
-if python3 -B scripts/tests/lib/interrupt_count.py build/idt/idt.asm.o build/idt/idt.o "$OUT/kernel.elf" \
+i686-elf-ld -L build/config -T kernel/arch/i686/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
+if python3 -B scripts/tests/lib/interrupt_count.py build/arch/i686/idt/idt.asm.o build/idt/idt.o "$OUT/kernel.elf" \
     "$OUT/objects.txt" > "$OUT/objects.log" 2>&1; then status=0; else status=$?; fi
 sed 's/^/  /' "$OUT/objects.log"
 echo "exit=$status" > "$OUT/objects-status.txt"
@@ -41,7 +41,7 @@ echo "interrupt-count: host check of idt_register_interrupt_callback (AddressSan
 host_status="not built"
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address -fno-omit-frame-pointer \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all \
-        -I kernel -I include -I build/config -I scripts/tests/host \
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include -I build/config -I scripts/tests/host \
         scripts/tests/host/interrupt-count.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
     sed 's/^/  /' "$OUT/host-check.log" | head -n 40

@@ -1,6 +1,6 @@
 """boot-segments.sh, debugger side: the machine state the boot sector reads the kernel with.
 
-QEMU waits at reset. The addresses come from the NASM listing of kernel/boot/boot.asm (load32, the
+QEMU waits at reset. The addresses come from the NASM listing of kernel/arch/x86/boot/boot.asm (load32, the
 first "call ata_lba_read" after it, the first "rep insw" in ata_lba_read). At most two breakpoints
 are set at once, and nothing single-steps after the debugger moved eip.
 

@@ -4,7 +4,8 @@
 #include <stddef.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /*
@@ -20,7 +21,7 @@ struct tss
 {
     uint32_t link;
     uint32_t esp0; // Kernel stack pointer
-    uint32_t ss0; // Kernel stack segment
+    uint32_t ss0;  // Kernel stack segment
     uint32_t esp1;
     uint32_t ss1;
     uint32_t esp2;
@@ -43,7 +44,7 @@ struct tss
     uint32_t fs;
     uint32_t gs;
     uint32_t ldtr;
-    uint16_t trap; // Bit 0: debug trap on task switch
+    uint16_t trap;       // Bit 0: debug trap on task switch
     uint16_t iomap_base; // Offset of the I/O permission bitmap from the start of the TSS
 } __attribute__((packed));
 
@@ -59,7 +60,7 @@ _Static_assert(offsetof(struct tss, ldtr) == 96, "TSS ldtr at offset 96");
 _Static_assert(offsetof(struct tss, trap) == 100, "TSS trap at offset 100");
 _Static_assert(offsetof(struct tss, iomap_base) == 102, "TSS I/O map base at offset 102");
 
-// The one TSS, in kernel/task/tss.c. The GDT's TSS descriptor points at it.
+// The one TSS, in kernel/arch/i686/task/tss.c. The GDT's TSS descriptor points at it.
 extern struct tss tss;
 
 void tss_load(int tss_segment);

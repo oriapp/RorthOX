@@ -62,8 +62,8 @@ mkdir -p "$OUT"
 # --- host part -----------------------------------------------------------------------------------
 host_failed=0
 if "${HOST_CC:-cc}" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=kzalloc \
-    -I kernel -I build/config -I scripts/tests/host scripts/tests/host/page-tables.c scripts/tests/host/kalloc.c \
-    kernel/memory/paging/paging.c kernel/task/process.c kernel/string/string.c kernel/memory/memory.c \
+    -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host scripts/tests/host/page-tables.c scripts/tests/host/kalloc.c \
+    kernel/arch/i686/memory/paging/paging.c kernel/task/process.c kernel/string/string.c kernel/memory/memory.c \
     -o "$OUT/page-tables" > "$OUT/page-tables-build.log" 2>&1; then
     "$OUT/page-tables" > "$OUT/page-tables.log" 2>&1 || host_failed=1
     cat "$OUT/page-tables.log"
@@ -82,7 +82,7 @@ fi
 # --- QEMU part -----------------------------------------------------------------------------------
 command -v python3 > /dev/null || { echo "isolation: python3 not found" >&2; exit 1; }
 [ -f "$PROGRAM" ] || { echo "isolation: $PROGRAM not found, run 'make all' first" >&2; exit 1; }
-i686-elf-ld -L build/config -T kernel/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
+i686-elf-ld -L build/config -T kernel/arch/i686/linker.ld --oformat elf32-i386 build/kernelfull.o -o "$OUT/kernel.elf"
 i686-elf-objcopy -O binary "$OUT/kernel.elf" "$OUT/kernel-relinked.bin"
 cmp -s "$OUT/kernel-relinked.bin" bin/kernel.bin && echo same > "$OUT/relink.txt" || echo differs > "$OUT/relink.txt"
 check "relinked kernel ELF is bin/kernel.bin byte for byte" "$OUT/relink.txt" "same" line
@@ -99,7 +99,7 @@ char off_process_filename[offsetof(struct process, filename) + 1];
 char off_allocation_size[sizeof(struct process_allocation) + 1];
 char off_max_allocations[RORTHOX_MAX_PROGRAM_ALLOCATIONS + 1];
 EOF
-i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I build/config -c "$OUT/offsets.c" -o "$OUT/offsets.o"
+i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -c "$OUT/offsets.c" -o "$OUT/offsets.o"
 i686-elf-nm -S "$OUT/offsets.o" | while read -r _ size _ name; do echo "${name#off_} $((0x$size - 1))"; done > "$OUT/offsets.txt"
 [ "$(wc -l < "$OUT/offsets.txt")" -eq 7 ] || { echo "isolation: struct offsets missing" >&2; cat "$OUT/offsets.txt"; exit 1; }
 

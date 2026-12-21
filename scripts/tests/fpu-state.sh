@@ -89,7 +89,7 @@ FPU_OWNER=$(awk '$3 == "fpu_owner" { print $1 }' "$OUT/kernel-nm.txt")
 # Where a task keeps its saved state.
 printf '#include "task/task.h"\nchar task_fpu_offset[offsetof(struct task, fpu) + 1];\n' > "$OUT/fpu-offset.c"
 TASK_FPU_OFFSET=
-if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I build/config -c "$OUT/fpu-offset.c" \
+if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -c "$OUT/fpu-offset.c" \
         -o "$OUT/fpu-offset.o" > "$OUT/fpu-offset.log" 2>&1; then
     TASK_FPU_OFFSET=$(printf '%x' $((0x$(i686-elf-nm -S "$OUT/fpu-offset.o" | awk '$4 == "task_fpu_offset" { print $2 }') - 1)))
 fi
