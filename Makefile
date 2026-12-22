@@ -72,6 +72,7 @@ KBUILD_I686_LINK_ORDER := $(BUILD)/arch/i686/kernel.asm.o \
 	$(BUILD)/kernel.o \
 	$(BUILD)/init.o \
 	$(BUILD)/arch/i686/sys.o \
+	$(BUILD)/panic.o \
 	$(BUILD)/arch/i686/panic.o \
 	$(BUILD)/arch/x86/pit.o \
 	$(BUILD)/arch/i686/sys.asm.o \
@@ -83,7 +84,8 @@ KBUILD_I686_LINK_ORDER := $(BUILD)/arch/i686/kernel.asm.o \
 	$(BUILD)/arch/x86/serial.o \
 	$(BUILD)/arch/i686/stack_protector.o \
 	$(BUILD)/arch/i686/idt/idt.asm.o \
-	$(BUILD)/idt/idt.o \
+	$(BUILD)/interrupt/interrupt.o \
+	$(BUILD)/arch/i686/idt/idt.o \
 	$(BUILD)/arch/x86/idt/pic.o \
 	$(BUILD)/memory/memmap.o \
 	$(BUILD)/memory/memory.o \
@@ -133,7 +135,7 @@ KBUILD_I686_LINK_ORDER := $(BUILD)/arch/i686/kernel.asm.o \
 	$(BUILD)/boot/bootmem.o \
 	$(BUILD)/boot/cmdline.o
 FILES = $(filter $(KBUILD_OBJECTS),$(KBUILD_I686_LINK_ORDER)) $(filter-out $(KBUILD_I686_LINK_ORDER),$(KBUILD_OBJECTS))
-INCLUDES = -I./kernel -I./kernel/arch/i686 -I./kernel/arch/i686/task -I./kernel/arch/x86 -I./include -I$(BUILD)/config
+INCLUDES = -I./kernel -I./kernel/arch/i686 -I./kernel/arch/i686/task -I./kernel/arch/x86 -I./kernel/arch/$(ARCH)/include -I./include -I$(BUILD)/config
 # The kernel and the programs share these two lists (scripts/Makefile.prog). docs/build.md#warnings
 # says why -Wno-unused-parameter stays.
 OPT_LEVEL := $(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE)),2,$(if $(filter y,$(CONFIG_CC_OPTIMIZE_FOR_SIZE)),s,0))

@@ -1,10 +1,11 @@
 """interrupt-count.sh, object side: count the interrupt stubs, the pointer table and the IDT arrays.
 
-Usage: interrupt_count.py <idt.asm.o> <idt.o> <kernel elf> <results file>
+Usage: interrupt_count.py <idt.asm.o> <C objects> <kernel elf> <results file>
 
 idt.asm.o   the int<N> labels defined (local or global) must be exactly int0 ... int255, and the
             pointer table (the last thing in .data) must hold 256 four-byte entries.
-idt.o       idt_descriptors must be 2048 bytes (256 gates of 8 bytes) and interrupt_callbacks
+C objects   (arch/i686/idt/idt.o and interrupt/interrupt.o, linked with ld -r)
+            idt_descriptors must be 2048 bytes (256 gates of 8 bytes) and interrupt_callbacks
             1024 bytes (256 pointers of 4 bytes).
 kernel elf  the kernel linked as ELF: entry i of interrupt_pointer_table is the address of int<i>,
             for every i.

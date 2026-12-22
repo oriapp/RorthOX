@@ -190,7 +190,7 @@ printf '%s  probe_six  all stdio - int (int a, int b, unsigned int c, uint32_t d
 python3 scripts/gen-syscalls.py --arch i686 --table "$OUT/probe.tbl" --no-lock --out "$OUT/kernel" --options "$OPTIONS" --enabled "$OPTIONS" > "$OUT/kernel.log" 2>&1
 handler_compiles() {
     printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/handler.c"
-    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/kernel" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 \
+    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/kernel" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include \
         -c "$OUT/handler.c" -o "$OUT/handler.o" > "$OUT/handler.log" 2>&1
 }
 handler_refused() { ! handler_compiles "$1"; }
@@ -405,7 +405,7 @@ check_that 'the types header has no handler for a profile option that is off' ty
 # The string limits in the kernel header: a cut string needs room for its NUL.
 string_limits() {
     printf '#include "isr80h/syscall.h"\n_Static_assert(SYSCALL_STRMAX_probe_str_s == 24 && SYSCALL_STRMAX_probe_str_t == 10, "limits");\n' > "$OUT/limits.c"
-    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -fsyntax-only -I "$OUT/types" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 \
+    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -fsyntax-only -I "$OUT/types" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include \
         "$OUT/limits.c" > "$OUT/limits.log" 2>&1
 }
 check_that 'the kernel header has the string limits (a cut string one more, for its NUL)' string_limits
@@ -419,7 +419,7 @@ handlers_compile() {   # <headers>: every kernel/isr80h/*.c compiles against the
     local file
     for file in kernel/isr80h/*.c; do
         i686-elf-gcc -std=gnu99 -ffreestanding -fno-builtin -mgeneral-regs-only -Wall -Werror -fsyntax-only \
-            -I "$1" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include "$file" >> "$OUT/handlers.log" 2>&1 || return 1
+            -I "$1" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I include "$file" >> "$OUT/handlers.log" 2>&1 || return 1
     done
 }
 mapfile -t string_limits < <(grep '^#define SYSCALL_STRMAX_' "$OUT/limits-real/rorthox-syscall-kernel.h")
@@ -487,7 +487,7 @@ check_that 'an unknown architecture is refused' arch_refused --arch pdp11
 check_that 'a run without an architecture is refused' arch_refused
 wide_handler() {
     printf '#include "isr80h/syscall.h"\n%s\n' "$1" > "$OUT/wide/handler.c"
-    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/wide" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 \
+    i686-elf-gcc -std=gnu99 -ffreestanding -Wall -Werror -I "$OUT/wide" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include \
         -c "$OUT/wide/handler.c" -o "$OUT/wide/handler.o" > "$OUT/wide/handler.log" 2>&1
 }
 wide_handler_refused() { ! wide_handler "$1"; }
@@ -496,7 +496,7 @@ check_that 'a handler that takes a 64-bit argument as int is refused' wide_handl
     'SYSCALL_DEFINE2(seek64, int, off, int, fd) { return 0; }'
 host_check syscall-wide $HOST_UBSAN -I "$OUT/wide" -- scripts/tests/host/syscall-wide.c --
 host_cross_compiles() {
-    i686-elf-gcc -std=gnu99 -ffreestanding -fno-builtin -Wall -Werror -I "$OUT/wide" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 \
+    i686-elf-gcc -std=gnu99 -ffreestanding -fno-builtin -Wall -Werror -I "$OUT/wide" -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include \
         -I include -I scripts/tests/host -c scripts/tests/host/syscall-wide.c -o "$OUT/wide/syscall-wide.o" \
         > "$OUT/wide/cross.log" 2>&1
 }
@@ -506,7 +506,7 @@ check_that 'the 64-bit argument host check compiles with i686-elf-gcc' host_cros
 tracer_refused() {
     rm -rf "$OUT/wide-config" && cp -r build/config "$OUT/wide-config" && cp "$OUT"/wide/*.h "$OUT/wide-config/" &&
         ! i686-elf-gcc -std=gnu99 -ffreestanding -fno-builtin -mgeneral-regs-only -Wall -Werror -fsyntax-only \
-            -I "$OUT/wide-config" -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include kernel/isr80h/trace.c > "$OUT/wide/trace.log" 2>&1
+            -I "$OUT/wide-config" -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I include kernel/isr80h/trace.c > "$OUT/wide/trace.log" 2>&1
 }
 check_that 'the tracer does not build while a row has a 64-bit argument' tracer_refused
 tap_end syscall-table

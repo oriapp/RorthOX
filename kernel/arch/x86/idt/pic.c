@@ -1,5 +1,5 @@
 #include <stdint.h>
-#include "idt.h"
+#include "interrupt/interrupt.h"
 #include "config.h"
 #include "io/io.h"
 #include "rorthox/irq.h"

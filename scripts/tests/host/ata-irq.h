@@ -37,7 +37,7 @@
 #define HOST_ATA_IRQ_H
 
 #include <stdint.h>
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/time/pit.h"
 #include "task/task.h"

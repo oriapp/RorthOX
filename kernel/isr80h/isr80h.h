@@ -18,7 +18,7 @@ extern const uint8_t syscall_nargs[SYSCALL_COUNT];
 
 // The syscall the kernel is running, for the panic report: a number below SYSCALL_COUNT, or -1.
 // isr80h_handler sets and clears it; a syscall that leaves through task_return leaves it set
-// until the next syscall or interrupt from ring 3 replaces or clears it (idt.c).
+// until the next syscall or interrupt from ring 3 replaces or clears it (interrupt.c).
 extern int current_syscall;
 
 // Clears current_syscall and its argument copy, for a syscall that ends its process (exit, a pledge

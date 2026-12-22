@@ -1,6 +1,6 @@
 /*
  * Host check of the interrupt counters and the spurious IRQ 7/15 rule, for scripts/tests/irq-spurious.sh: the
- * real interrupt_handler (kernel/idt/idt.c) and the real kernel/arch/x86/idt/pic.c on a model of the two 8259As.
+ * real interrupt_handler (kernel/interrupt/interrupt.c) and the real kernel/arch/x86/idt/pic.c on a model of the two 8259As.
  * The model sees every port access (writes to 0x20/0xA0, reads from them) and answers a read of the
  * command port with the in-service register only while OCW3 0x0B is selected (0x0A selects the request
  * register again, which answers 0xFF here, so a read without OCW3 never looks like "IR7 not in service").
@@ -24,7 +24,7 @@
  * "irq-spurious host check: <failed> of <cases> cases failed".
  */
 #include <setjmp.h>
-#include "idt/idt.c"
+#include "interrupt/interrupt.c"
 #include "idt/pic.c"
 #include "host.h"
 

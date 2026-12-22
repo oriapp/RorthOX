@@ -62,7 +62,7 @@ mkdir -p "$OUT"
 # --- host part -----------------------------------------------------------------------------------
 host_failed=0
 if "${HOST_CC:-cc}" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -rdynamic -w -Wl,--wrap=kzalloc \
-    -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host scripts/tests/host/page-tables.c scripts/tests/host/kalloc.c \
+    -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I build/config -I scripts/tests/host scripts/tests/host/page-tables.c scripts/tests/host/kalloc.c \
     kernel/arch/i686/memory/paging/paging.c kernel/task/process.c kernel/string/string.c kernel/memory/memory.c \
     -o "$OUT/page-tables" > "$OUT/page-tables-build.log" 2>&1; then
     "$OUT/page-tables" > "$OUT/page-tables.log" 2>&1 || host_failed=1
@@ -99,7 +99,7 @@ char off_process_filename[offsetof(struct process, filename) + 1];
 char off_allocation_size[sizeof(struct process_allocation) + 1];
 char off_max_allocations[RORTHOX_MAX_PROGRAM_ALLOCATIONS + 1];
 EOF
-i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -c "$OUT/offsets.c" -o "$OUT/offsets.o"
+i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I build/config -c "$OUT/offsets.c" -o "$OUT/offsets.o"
 i686-elf-nm -S "$OUT/offsets.o" | while read -r _ size _ name; do echo "${name#off_} $((0x$size - 1))"; done > "$OUT/offsets.txt"
 [ "$(wc -l < "$OUT/offsets.txt")" -eq 7 ] || { echo "isolation: struct offsets missing" >&2; cat "$OUT/offsets.txt"; exit 1; }
 

@@ -1,5 +1,6 @@
 #include "include/kernel/kconfig.h"
-#include "idt.h"
+#include "interrupt.h"
+#include "arch/arch.h"
 #include "config.h"
 #include "kernel.h"
 #include "memory/memory.h"
@@ -15,19 +16,9 @@
 #include "isr80h/isr80h.h"
 #include "isr80h/syscall.h"
 
-struct idt_desc idt_descriptors[RORTHOX_TOTAL_INTERRUPTS];
-struct idtr_desc idtr_descriptor;
-
-_Static_assert(RORTHOX_TOTAL_INTERRUPTS == 256, "x86 has 256 interrupt vectors");
-
-extern void *interrupt_pointer_table[RORTHOX_TOTAL_INTERRUPTS];
-
 static INTERRUPT_CALLBACK_FUNCTION interrupt_callbacks[RORTHOX_TOTAL_INTERRUPTS];
 // IRQ callbacks in progress (irq_callback_running).
 static int irq_callbacks_in_service;
-
-extern void idt_load(struct idtr_desc *ptr);
-extern void isr80h_wrapper(void);
 
 // Set once a fatal exception is being reported. Anything that comes in after that halts (a
 // ring 0 NMI only once PANIC has halted).
@@ -36,7 +27,7 @@ static volatile int exception_fatal = 0;
 static volatile int exception_nested = 0;
 
 int current_syscall = -1;
-struct syscall_snapshot current_syscall_args = { .nr = -1 };
+struct syscall_snapshot current_syscall_args = {.nr = -1};
 
 void syscall_record_end(void)
 {
@@ -71,8 +62,8 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
 {
     // The interrupted code may have had user segments loaded. Don't touch CR3 here: the
     // IDT is live before the kernel page directory exists.
-    kernel_registers();
-    int from_user = (frame->cs & 3) == 3;
+    arch_kernel_segments();
+    int from_user = arch_frame_from_user(frame);
     if (from_user)
     {
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
@@ -159,7 +150,7 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
     // kernel_page() loads the kernel data segments first: ring 3 may have left any selector in
     // DS, even a null one, and the frame is read through DS.
     kernel_page();
-    int from_user = (frame->cs & 3) == 3;
+    int from_user = arch_frame_from_user(frame);
     if (from_user)
     {
         // Ring 3 was running, so no syscall is: one that left through task_return is over.
@@ -196,38 +187,6 @@ void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr
     }
     // ack interrupt
     pic_send_eoi(interrupt);
-}
-
-static void idt_set(int interrupt_no, void *address)
-{
-    struct idt_desc *desc = &idt_descriptors[interrupt_no];
-    desc->offset_1 = (uint32_t) address & 0x0000ffff;
-    desc->selector = KERNEL_CODE_SELECTOR;
-    desc->zero = 0x00;
-    // 32-bit interrupt gates. Only the syscall and the debugging traps #BP (int3) and #OF (into)
-    // are DPL 3 (0xEE); every other gate is DPL 0 (0x8E), so a software "int n" from ring 3
-    // gets #GP instead of faking an IRQ or an exception. The interrupts-off asserts in the
-    // handlers rely on every gate, 0x80 included, being an interrupt gate (IF cleared on entry).
-    int user_gate = interrupt_no == RORTHOX_SYSCALL_VECTOR || interrupt_no == 3 || interrupt_no == 4;
-    desc->type_attr = user_gate ? 0xEE : 0x8E;
-    desc->offset_2 = (uint32_t) address >> 16;
-}
-
-void idt_init(void)
-{
-    memset(idt_descriptors, 0, sizeof(idt_descriptors));
-    idtr_descriptor.limit = sizeof(idt_descriptors) - 1;
-    idtr_descriptor.base = (uint32_t) idt_descriptors;
-
-    for(int i = 0; i <RORTHOX_TOTAL_INTERRUPTS; i++)
-    {
-        idt_set(i, interrupt_pointer_table[i]);
-    }
-
-    idt_set(RORTHOX_SYSCALL_VECTOR, isr80h_wrapper);
-
-    // Load the interrupt descriptor table
-    idt_load(&idtr_descriptor);
 }
 
 int idt_register_interrupt_callback(int interrupt, INTERRUPT_CALLBACK_FUNCTION interrupt_callback)
@@ -288,7 +247,7 @@ void *isr80h_handler(int command, struct interrupt_frame *frame)
     {
         process_kill_exit();
     }
-    res = (void*)isr80h_dispatch(command, frame);
+    res = (void *)isr80h_dispatch(command, frame);
     current_syscall = -1;
     current_syscall_args.nr = -1;
     // A handler that returns ends on the task that entered; the ones that switch tasks leave

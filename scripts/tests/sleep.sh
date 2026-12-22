@@ -50,7 +50,7 @@ host_status="not built"
 if "$HOST_CC" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address,undefined \
         -fno-sanitize-recover=all -fno-omit-frame-pointer \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--unresolved-symbols=ignore-all \
-        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include -I build/config -I scripts/tests/host \
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I include -I build/config -I scripts/tests/host \
         scripts/tests/host/sleep.c -o "$OUT/host-check" > "$OUT/host-build.log" 2>&1; then
     if ASAN_OPTIONS=detect_leaks=0 "$OUT/host-check" > "$OUT/host-check.log" 2>&1; then host_status=0; else host_status=$?; fi
     sed 's/^/  /' "$OUT/host-check.log" | head -n 20

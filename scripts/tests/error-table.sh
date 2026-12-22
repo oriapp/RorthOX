@@ -146,7 +146,7 @@ mkdir -p "$OUT/host"
 cp -r "$OUT/gen/config/." "$OUT/host/"
 host_build_ok() {
     "${HOST_CC:-cc}" -std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address,undefined \
-        -fno-sanitize-recover=all -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I "$OUT/host" \
+        -fno-sanitize-recover=all -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I "$OUT/host" \
         scripts/tests/host/error-names.c kernel/klog/errname.c -o "$OUT/host/error-names" > "$OUT/host-build.log" 2>&1
 }
 host_run_ok() {
@@ -157,7 +157,7 @@ check_that 'the host check of errname and errmsg exits with status 0' host_run_o
 host_cases "errname" checks names messages outside
 # A status.h that differs from the table stops the kernel build (a static assert in errname.c).
 stale_status_stops_build() {
-    local cc=("${HOST_CC:-cc}" -std=gnu99 -fsyntax-only -w -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I "$OUT/host")
+    local cc=("${HOST_CC:-cc}" -std=gnu99 -fsyntax-only -w -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I "$OUT/host")
     mkdir -p "$OUT/stale"
     awk '$2 == "ENOENT" { sub(/ 10/, " 11") } { print }' "$STATUS" > "$OUT/stale/status.h"
     ! cmp -s "$STATUS" "$OUT/stale/status.h" &&

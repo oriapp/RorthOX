@@ -1,7 +1,7 @@
 /*
  * Host check for scripts/tests/interrupt-count.sh: idt_register_interrupt_callback from the real
- * kernel/idt/idt.c (included here, so its static callback array can be read), built with the host
- * C compiler and AddressSanitizer. Everything else in idt.c is left out by the linker
+ * kernel/interrupt/interrupt.c (included here, so its static callback array can be read), built with
+ * the host C compiler and AddressSanitizer. Everything else in interrupt.c is left out by the linker
  * (-ffunction-sections, --gc-sections).
  *
  *   count    the callback array has 256 entries
@@ -12,7 +12,7 @@
  * "interrupt-count host check: <failed> of <cases> cases failed".
  */
 #include <limits.h>
-#include "idt/idt.c"
+#include "interrupt/interrupt.c"
 #include "host.h"
 
 int host_memcmp(const void *a, const void *b, unsigned long n) __asm__("memcmp");

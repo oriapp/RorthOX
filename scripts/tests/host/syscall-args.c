@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "host.h"
-#include "idt/idt.h"
+#include <asm/frame.h>
 #include "isr80h/syscall.h"
 
 void *malloc(unsigned long size);

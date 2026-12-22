@@ -1,9 +1,9 @@
 /*
  * Host check for scripts/tests/panic-syscall.sh: the "syscall:" line of the panic report
- * (panic_report in kernel/arch/i686/panic.c). The real panic.c is included, so the check calls only
+ * (panic_report in kernel/panic.c). The real panic.c files are included, so the check calls only
  * its public panic_report(); what it takes from the rest of the kernel is stubbed: the consoles
  * (the check reads what the report writes), the task, the kernel log, the screen, and the three
- * things idt.c and isr80h.c own (current_syscall, current_syscall_args and the name and argument
+ * things interrupt.c and isr80h.c own (current_syscall, current_syscall_args and the name and argument
  * count tables). The tables are the check's own, so the cases don't follow the syscall table.
  *
  * The report reads control registers, which a host program can't: the inline asm is compiled to
@@ -40,7 +40,7 @@
 #include "include/kernel/klog.h"
 #include "include/kernel/tty.h"
 #include "config.h"
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
 #include "isr80h/isr80h.h"
 #include "isr80h/syscall.h"
 #include "task/process.h"
@@ -52,6 +52,7 @@
 #define __bss_start host_bss_start
 #define __bss_end host_bss_end
 char host_bss_start[1], host_bss_end[1];
+#include "panic.c"
 #include "arch/i686/panic.c"
 #undef asm
 #undef volatile

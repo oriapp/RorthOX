@@ -117,7 +117,7 @@ kernel_symbols() {
     cat > "$fix.c" << 'EOF'
 #include "task/task.h"
 #include "task/process.h"
-#include "idt/idt.h"
+#include <asm/frame.h>
 char task_registers_offset[offsetof(struct task, registers) + 1];
 char task_state_offset[offsetof(struct task, state) + 1];
 char task_wake_offset[offsetof(struct task, wake_tick) + 1];
@@ -136,7 +136,7 @@ char max_processes[RORTHOX_MAX_PROCESSES + 1];
 char consoles[RORTHOX_CONSOLES + 1];
 char task_wait_key[TASK_WAIT_KEY + 1];
 EOF
-    if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I include -I include -I build/config -c "$fix.c" -o "$fix.o" \
+    if i686-elf-gcc -std=gnu99 -ffreestanding -fno-common -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I include -I include -I build/config -c "$fix.c" -o "$fix.o" \
             > "$fix.log" 2>&1; then
         off() { printf '%x' $((0x$(i686-elf-nm -S "$fix.o" | awk -v n="$1" '$4 == n { print $2 }') - 1)); }
         TASK_REGISTERS_OFFSET=$(off task_registers_offset)

@@ -9,7 +9,8 @@
 #include "include/kernel/kconfig.h"
 #include "include/kernel/assert.h"
 #include "include/kernel/time/pit.h"
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
+#include "arch/arch.h"
 #include "task/task.h"
 #include "boot/args.h"
 
@@ -812,7 +813,7 @@ static void ata_interrupt(struct interrupt_frame *frame)
         ata_test_counts.wakes++;
     }
 #endif
-    if (woken && (frame->cs & 3) == 3)
+    if (woken && arch_frame_from_user(frame))
     {
 #if IS_ENABLED(CONFIG_TEST_HOOKS)
         ata_test_counts.direct++;

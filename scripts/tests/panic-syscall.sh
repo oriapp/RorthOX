@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The panic report names the syscall the kernel was running and the words the program passed
-# (panic_report in kernel/arch/i686/panic.c): "syscall: 13 file_open(0x00401000, 0x00000001)", one
+# (panic_report in kernel/panic.c): "syscall: 13 file_open(0x00401000, 0x00000001)", one
 # word per argument of the call. The words come from the copy of the call that the dispatcher keeps
 # (current_syscall_args); a copy marked "no call" or belonging to another call is never shown, a
 # pointer argument is printed as a number and not read, and a call without a name or no call at all

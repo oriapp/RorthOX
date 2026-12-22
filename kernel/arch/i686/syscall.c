@@ -1,5 +1,5 @@
 #include "isr80h/syscall.h"
-#include "idt/idt.h"
+#include <asm/frame.h>
 
 // gen-syscalls.py --arch sets the word size of the table's layout; here it must be an i686 register,
 // 4 bytes (not sizeof(uintptr_t): the host checks build this file on a 64-bit host).

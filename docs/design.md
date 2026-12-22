@@ -119,7 +119,7 @@ failure value per syscall for an argument it couldn't read; registers can't fail
 ## Syscall results
 
 A handler that returns gives its value to the caller through the saved frame:
-`isr80h_handler` (`kernel/idt/idt.c`) stores it with `arch_syscall_set_return()` (the frame's
+`isr80h_handler` (`kernel/interrupt/interrupt.c`) stores it with `arch_syscall_set_return()` (the frame's
 `eax` on i686) before switching back to the
 program's page directory, and `isr80h_wrapper` restores eax from the frame on the way
 out. No global holds the result in between. A handler that doesn't return (`exit`, a
@@ -214,7 +214,7 @@ the console on the screen inside the keyboard's IRQ callback, and a key goes to 
 (`process_give_keyboard` and the hand-back in `kernel/task/process.c`). Ctrl+C and `kill` (syscall 42) don't end
 anything where they run: `process_kill` only sets `kill_pending` on the process and wakes it if it sleeps or waits
 for a key or a child. The process then ends as itself, on its own kernel stack, the next time it enters or leaves
-the kernel (`kernel/idt/idt.c`, `kernel/task/task.c`), so a task is still freed only from its own context. A task
+the kernel (`kernel/interrupt/interrupt.c`, `kernel/task/task.c`), so a task is still freed only from its own context. A task
 inside a disk wait or holding `fs_lock` finishes that call first; the lock is never held when it ends.
 
 Code that blocks takes the one lock the kernel has, the filesystem lock

@@ -83,12 +83,12 @@ c_build() {
     local src="$1"
     shift
     config_set "$@" && make -s -C "$CFG" build/config/rorthox-config.h > "$CFG/emit.log" 2>&1 || return 99
-    printf '%s\n' "$src" | i686-elf-gcc -std=gnu99 -ffreestanding -I "$CFG/build/config" -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -x c -c - \
+    printf '%s\n' "$src" | i686-elf-gcc -std=gnu99 -ffreestanding -I "$CFG/build/config" -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -x c -c - \
         -o "$CFG/c.o" > "$CFG/c.log" 2>&1
 }
 compiles() { c_build "$@"; }
 # The limits come from the kernel's own headers, read through the preprocessor.
-define() { printf '#include "isr80h/isr80h.h"\n' | i686-elf-gcc -E -dM -std=gnu99 -ffreestanding -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -x c - |
+define() { printf '#include "isr80h/isr80h.h"\n' | i686-elf-gcc -E -dM -std=gnu99 -ffreestanding -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -x c - |
     awk -v n="$1" '$2 == n { $1 = $2 = ""; print }'; }
 block=$(( $(define RORTHOX_HEAP_BLOCK_SIZE) ))
 for key in ELF_FILE_LIMIT_BYTES PROCESS_HEAP_LIMIT_BYTES; do

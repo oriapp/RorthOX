@@ -40,7 +40,7 @@ deep_name() {
     echo "${name}blank.elf"
 }
 max_path=$(printf '#include "config.h"\nRORTHOX_MAX_PATH\n' |
-    i686-elf-gcc -E -P -std=gnu99 -ffreestanding -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -x c - | tail -n 1)
+    i686-elf-gcc -E -P -std=gnu99 -ffreestanding -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -x c - | tail -n 1)
 fits_expected=$((max_path - 4))
 deep=$(deep_name "$fits_expected")
 

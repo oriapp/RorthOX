@@ -37,7 +37,7 @@ host_begin panic-screen
 CFLAGS=(-std=gnu99 -g -O0 -fno-builtin -no-pie -fno-pie -w -fsanitize=address -fno-omit-frame-pointer
         -Dsnprintf=kernel_snprintf -Dsprintf=kernel_sprintf -Dvsnprintf=kernel_vsnprintf
         -Dvsprintf=kernel_vsprintf -Ditoa_hex=kernel_itoa_hex
-        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I build/config -I scripts/tests/host)
+        -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I build/config -I scripts/tests/host)
 
 # Several objects with their own defines, so it can't go through host_check.
 build() {

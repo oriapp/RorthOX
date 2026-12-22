@@ -241,7 +241,7 @@ wait_screen() {
 kernel_config() {
     local text
     text=$(printf '#include "config.h"\n%s\n' "$1" |
-        i686-elf-gcc -E -P -std=gnu99 -ffreestanding -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -x c - 2> /dev/null | tail -n 1) || return 1
+        i686-elf-gcc -E -P -std=gnu99 -ffreestanding -I build/config -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -x c - 2> /dev/null | tail -n 1) || return 1
     [[ "$text" =~ ^[0-9\(\)\ +*-]+$ ]] || { echo "  kernel_config: $1 is not an integer in the kernel headers" >&2; return 1; }
     echo $((text))
 }
@@ -659,7 +659,7 @@ host_build() {
     while [ $# -gt 0 ] && [ "$1" != -- ]; do flags+=("$1"); shift; done
     shift
     if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w ${flags[@]+"${flags[@]}"} \
-            -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/idt -I include -I build/config -I scripts/tests/host "$@" -o "$OUT/host-$name" > "$OUT/host-$name-build.log" 2>&1; then
+            -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I include -I build/config -I scripts/tests/host "$@" -o "$OUT/host-$name" > "$OUT/host-$name-build.log" 2>&1; then
         return 0
     fi
     echo "  host build of $name failed, see $OUT/host-$name-build.log"

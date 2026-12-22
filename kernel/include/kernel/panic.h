@@ -1,6 +1,7 @@
 #ifndef _KERNEL_PANIC_H
 #define _KERNEL_PANIC_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -25,6 +26,23 @@ void panic_report(uintptr_t panic_ebp);
 // "exception during the panic report: vector=0x........ error=0x........ eip=0x........", to the
 // consoles. The caller halts after it.
 void panic_nested_exception(int vector, const struct interrupt_frame *frame);
+
+// One line of the report, built before it goes to the consoles in one write. text[len] is always
+// 0. kernel/panic.c writes the lines; the architecture's part of the report uses these too.
+struct panic_line
+{
+    char text[128];
+    size_t len;
+};
+// Appends str, cut to fit the line.
+void panic_line_str(struct panic_line *line, const char *str);
+// Appends value in decimal.
+void panic_line_dec(struct panic_line *line, uint32_t value);
+// Appends " name=0x........", or " 0x........" with name NULL (no space at the start of a line
+// or after one).
+void panic_line_hex(struct panic_line *line, const char *name, uint32_t value);
+// Writes the line and a newline to the consoles and empties it.
+void panic_line_end(struct panic_line *line);
 
 // Set by PANIC (sys.c) right before it halts: the report is complete.
 extern volatile int panic_halted;

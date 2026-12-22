@@ -29,7 +29,7 @@
 # (No user pointer can make a kernel #PF any more: every syscall reads user memory through a
 # checked copy, see user-pointers.sh. That's why kpf needs the debugger to make one.)
 #
-# The panic report on debugcon (see panic_report in kernel/arch/i686/panic.c) is read too: its backtrace, named through
+# The panic report on debugcon (see panic_report in kernel/panic.c) is read too: its backtrace, named through
 # scripts/symbolize.sh, must lead with the function the debugger broke (early: and then the address idt_init returns to),
 # the #PF line must decode the error code (kpf writes to a page that is not present), and the
 # kernel log lines it ends with must be the live log's last lines. build/kernel.map and bin/kernel.debug must

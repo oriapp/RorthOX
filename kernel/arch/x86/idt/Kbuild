@@ -1,2 +1,1 @@
-ccflags-y += -I ./kernel/idt
 obj-y += pic.o

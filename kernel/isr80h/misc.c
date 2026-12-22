@@ -1,5 +1,5 @@
 #include "syscall.h"
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
 #include "task/task.h"
 #include "task/process.h"
 #include "kernel.h"

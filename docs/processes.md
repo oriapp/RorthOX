@@ -8,7 +8,8 @@ Programs, task switching, sleeping, the keyboard, the console and the syscall in
 |---|---|
 | `kernel/arch/x86/boot` | boot sector, GRUB menu template |
 | `kernel/arch/i686/kernel.asm`, `kernel/kernel.c` | entry points (`_start` and `multiboot_entry`), PIC setup, `kernel_main`, panic |
-| `kernel/arch/i686/gdt`, `kernel/arch/i686/idt`, `kernel/idt`, `kernel/arch/i686/task/tss.*` | descriptor tables, 256 interrupt stubs, TSS |
+| `kernel/arch/arch.h` | what the portable kernel needs from the CPU; `kernel/arch/i686` implements it |
+| `kernel/arch/i686/gdt`, `kernel/arch/i686/idt`, `kernel/interrupt`, `kernel/arch/i686/task/tss.*` | descriptor tables, 256 interrupt stubs, interrupt and syscall dispatch, TSS |
 | `kernel/arch/x86` | VGA terminal and `printf`, debug port, serial console, PIC and PIT driver (tick counter, milliseconds to ticks) |
 | `kernel/arch/i686` | panic screen, paging, FPU setup and the FXSAVE/FXRSTOR routines (`fpu.c`, `fpu.asm`, the only kernel code with x87 or SSE instructions) |
 | `kernel/memory` | heap allocator (`heap/`); i686 paging is under `kernel/arch/i686/memory/paging` |

@@ -11,7 +11,7 @@
 #include "include/kernel/init.h"
 #include "include/kernel/assert.h"
 #include "task/task.h"
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
 
 // Filesystem functionality
 

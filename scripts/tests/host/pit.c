@@ -1,6 +1,6 @@
 /*
  * Host check of the PIT driver (kernel/arch/x86/pit.c) and its IRQ0 tick through the real
- * interrupt dispatcher (interrupt_handler in kernel/idt/idt.c), for scripts/tests/pit.sh. Both
+ * interrupt dispatcher (interrupt_handler in kernel/interrupt/interrupt.c), for scripts/tests/pit.sh. Both
  * files are included here; the linker drops what the checks don't use.
  *
  *   init      the port writes are exactly 0x43 <- 0x36, 0x40 <- 0x9c, 0x40 <- 0x2e: channel 0,
@@ -20,7 +20,7 @@
  * Prints "PASS <case>" or "FAIL <case>" per case and "pit host check: <failed> of <cases> cases failed".
  */
 #include <setjmp.h>
-#include "idt/idt.c"
+#include "interrupt/interrupt.c"
 #include "idt/pic.c"
 #include "arch/x86/pit.c"
 #include "host.h"

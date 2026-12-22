@@ -53,7 +53,7 @@ struct syscall_args
 };
 _Static_assert(SYSCALL_MAX_ARGS == 6, "struct syscall_args holds six argument words");
 
-// A copy of the syscall the kernel is running, for the panic report: isr80h_dispatch (idt.c) fills
+// A copy of the syscall the kernel is running, for the panic report: isr80h_dispatch (interrupt.c) fills
 // it, and nr is -1 wherever current_syscall is cleared. The report prints the words only while nr
 // equals current_syscall, so it never shows another call's words. They are the words the program
 // passed; the report never reads user memory through them.

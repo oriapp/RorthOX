@@ -1,6 +1,7 @@
 #include "include/kernel/time/pit.h"
 #include "io/io.h"
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
+#include "arch/arch.h"
 #include "task/task.h"
 #include "config.h"
 #include "include/kernel/init.h"
@@ -29,7 +30,7 @@ static volatile uint32_t jiffies = 0;
 
 static void pit_tick(struct interrupt_frame *frame)
 {
-    if ((frame->cs & 3) != 3)
+    if (!arch_frame_from_user(frame))
     {
         // The idle loop in task_next, or a disk wait that halts (with no task to block): count,
         // wake whoever is due and go back to it. Neither switches tasks here (the idle loop picks

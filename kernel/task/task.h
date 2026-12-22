@@ -5,39 +5,13 @@
 #include "config.h"
 #include "memory/paging/paging.h"
 #include "include/kernel/fpu.h"
+#include <asm/frame.h> // struct registers
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 struct interrupt_frame;
-
-// This will hold the CPU registers
-// Because if we decide making it multi-tasking we will need to be able to flik between them
-struct registers
-{
-    uint32_t edi;
-    uint32_t esi;
-    uint32_t ebp;
-    uint32_t ebx;
-    uint32_t edx;
-    uint32_t ecx;
-    uint32_t eax;
-
-    uint32_t ip; // command that was last executed
-    uint32_t cs;
-    uint32_t flags;
-    uint32_t esp;
-    uint32_t ss;
-};
-
-// task.asm (task_return, restore_general_purpose_registers) reads these by offset
-_Static_assert(offsetof(struct registers, ip) == 28, "task.asm reads ip at 28");
-_Static_assert(offsetof(struct registers, cs) == 32, "task.asm reads cs at 32");
-_Static_assert(offsetof(struct registers, flags) == 36, "task.asm reads flags at 36");
-_Static_assert(offsetof(struct registers, esp) == 40, "task.asm reads esp at 40");
-_Static_assert(offsetof(struct registers, ss) == 44, "task.asm reads ss at 44");
-_Static_assert(sizeof(struct registers) == 48, "struct registers must stay 48 bytes");
 
 struct process;
 
@@ -248,13 +222,6 @@ int wake_up_all(struct wait_queue *queue);
 // Makes a blocked task runnable (taken off its queue): its task_block returns WAIT_INTERRUPTED.
 // The caller decides which waits may end so (process_kill). IF=0, callable from IRQ callbacks.
 void task_interrupt(struct task *task);
-// task.asm: saves ebp, ebx, esi, edi and the ESP at *save, then calls task_schedule.
-void task_block_switch(uint32_t *save);
-// task.asm: loads esp, pops what task_block_switch pushed and returns from it.
-void task_kernel_resume(uint32_t esp) __attribute__((noreturn));
-// task.asm: loads ESP with stack_top and calls function there, which must not return. Whatever ran
-// on the old stack is dropped. IF=0, kernel CR3 and segments.
-void task_call_on_own_stack(uint32_t stack_top, void (*function)(void)) __attribute__((noreturn));
 // Marks the current task sleeping until the PIT counter reaches deadline, then task_next().
 // Does not return: the caller's kernel stack is dropped. Set the task's result first
 // (arch_task_set_return).
@@ -272,12 +239,6 @@ int task_page(void);
 int task_page_task(struct task *task);
 
 void task_run_first_ever_task(void);
-
-// Will drop us into user land
-void task_return(struct registers *regs) __attribute__((noreturn));
-
-void restore_general_purpose_registers(struct registers *regs);
-void user_registers(void);
 
 void task_current_save_state(struct interrupt_frame *frame);
 

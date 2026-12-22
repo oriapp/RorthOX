@@ -3,13 +3,13 @@
 #include "include/kernel/err.h"
 #include "status.h"
 #include "process.h"
-#include "tss.h"
 #include "memory/heap/kheap.h"
 #include "memory/memory.h"
 #include "string/string.h"
 #include "memory/paging/paging.h"
 #include "loader/formats/elfloader.h"
-#include "idt/idt.h"
+#include "interrupt/interrupt.h"
+#include "arch/arch.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
 #include "isr80h/syscall.h"
@@ -266,7 +266,7 @@ void task_resume(struct task *next)
     task_switch(next);
     next->kernel_esp = 0;
     kernel_page();
-    task_kernel_resume(esp);
+    arch_task_kernel_resume(esp);
 }
 
 // The current task, if it may block now. wait_queue_block checks before it links the task in.
@@ -301,7 +301,7 @@ int task_block(const uint32_t *deadline)
     }
     task->wait_result = WAIT_WOKEN;
     task->state = TASK_BLOCKED;
-    task_block_switch(&task->kernel_esp);
+    arch_task_block_switch(&task->kernel_esp);
 
     // task_resume brought it back: runnable, current, kernel CR3 and segments, IF=0.
     KASSERT(current_task == task && task->state == TASK_RUNNABLE && task->kernel_esp == 0);
@@ -319,7 +319,7 @@ void task_yield(void)
 
     struct syscall_record record;
     syscall_record_save(&record);
-    task_block_switch(&task->kernel_esp);
+    arch_task_block_switch(&task->kernel_esp);
 
     KASSERT(current_task == task && task->state == TASK_RUNNABLE && task->kernel_esp == 0);
     syscall_record_restore(&record);
@@ -476,17 +476,16 @@ int task_switch(struct task *task)
     {
         if (fpu_owner)
         {
-            fpu_save(fpu_owner->fpu);
+            arch_fpu_save(fpu_owner);
         }
-        fpu_restore(task->fpu);
+        arch_fpu_restore(task);
         fpu_owner = task;
     }
 
     current_task = task;
-    // An interrupt or syscall from ring 3 loads SS0:ESP0 from the TSS (Intel SDM Vol. 3A 6.12.1),
-    // so the task's next entry starts at the top of its own slot. Whatever runs now, on the
-    // caller's stack, leaves through iret or returns before that.
-    tss.esp0 = task_kernel_stack_top(task);
+    // The task's next entry from ring 3 starts at the top of its own slot. Whatever runs now, on
+    // the caller's stack, leaves through iret or returns before that.
+    arch_set_kernel_stack(task_kernel_stack_top(task));
     paging_switch(task->page_directory);
     return 0;
 }
@@ -511,26 +510,10 @@ void task_enter_user(struct task *task)
         // resumes in ring 3), so the move drops only what runs here.
         task_switch(task);
         kernel_page();
-        task_call_on_own_stack(task_kernel_stack_top(task), process_kill_exit);
+        arch_call_on_stack(task_kernel_stack_top(task), process_kill_exit);
     }
     task_switch(task);
-    task_return(&task->registers);
-}
-
-static void task_save_state(struct task *task, struct interrupt_frame *frame)
-{
-    task->registers.ip = frame->ip;
-    task->registers.cs = frame->cs;
-    task->registers.flags = frame->flags;
-    task->registers.esp = frame->esp;
-    task->registers.ss = frame->ss;
-    task->registers.eax = frame->eax;
-    task->registers.ebp = frame->ebp;
-    task->registers.ebx = frame->ebx;
-    task->registers.ecx = frame->ecx;
-    task->registers.edi = frame->edi;
-    task->registers.edx = frame->edx;
-    task->registers.esi = frame->esi;
+    arch_task_return(task);
 }
 
 static int task_user_fragment(struct task *task, uint32_t address, uint32_t remaining,
@@ -771,7 +754,7 @@ void task_current_save_state(struct interrupt_frame *frame)
     }
 
     struct task *task = task_current();
-    task_save_state(task, frame);
+    arch_task_save(task, frame);
 }
 
 /*
@@ -783,14 +766,14 @@ int task_page(void)
     // Only on a way back to ring 3, so a task is current.
     struct task *task = current_task;
     task_check_user(task);
-    user_registers();
+    arch_user_segments();
     task_switch(task);
     return 0;
 }
 
 int task_page_task(struct task *task)
 {
-    user_registers();
+    arch_user_segments();
     paging_switch(task->page_directory);
     return 0;
 }
@@ -825,7 +808,7 @@ int task_init(struct task *task, struct process *process)
 
     memset(task, 0, sizeof(struct task));
     // A new task starts with the clean state, never with what the CPU holds now.
-    fpu_task_init(task->fpu);
+    arch_fpu_task_init(task);
     // Keep kernel storage supervisor-writable, including entry and return stacks: the kernel's
     // tables are shared. Only owned user pages are overlaid, in private copies of the tables they
     // fall in, under kernel CR3 before task CR3 reload.
@@ -835,15 +818,12 @@ int task_init(struct task *task, struct process *process)
         return -EIO;
     }
 
-    task->registers.ip = RORTHOX_PROGRAM_VIRTUAL_ADDRESS;
+    uintptr_t entry = RORTHOX_PROGRAM_VIRTUAL_ADDRESS;
     if (process->filetype == PROCESS_FILETYPE_ELF)
     {
-        task->registers.ip = elf_header(process->elf_file)->e_entry;
+        entry = elf_header(process->elf_file)->e_entry;
     }
-
-    task->registers.ss = USER_DATA_SEGMENT;
-    task->registers.cs = USER_CODE_SEGMENT;
-    task->registers.esp = RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START;
+    arch_task_init_user(task, entry, RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_START);
 
     task->process = process;
     task->state = TASK_RUNNABLE;
