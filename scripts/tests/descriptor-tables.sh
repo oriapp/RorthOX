@@ -38,7 +38,7 @@ command -v python3 > /dev/null || { echo "descriptor-tables: python3 not found" 
 # leaves every LDT reference #GP. QEMU then shows limit 0 under TCG, not present under KVM.
 ldtr_null() {
     local sel base limit flags rest
-    read -r sel base limit flags rest < <(grep -a '^LDT=' "$1" | tail -n 1 | cut -c 5-) || return 1
+    read -r sel base limit flags rest < <(grep -a '^LDT=' "$1" | tail -n 1 | tr -d '\r' | cut -c 5-) || return 1
     [ -n "$flags" ] && (((16#$sel & 0xfffc) == 0 && (16#$limit == 0 || (16#$flags & 0x8000) == 0)))
 }
 
