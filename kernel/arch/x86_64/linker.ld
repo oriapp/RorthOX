@@ -72,9 +72,19 @@ SECTIONS
 multiboot_info_addr_phys = multiboot_info_addr - KERNEL_VIRTUAL_BASE;
 
 /* The kernel's code (.text and .asm), for the panic report's check of return addresses
-   (panic.c). Absolute symbols, so no tool names a function after them. */
+   (panic.c), and where the kernel's page tables change permissions (paging.c): code up to
+   __rodata_start, read-only data up to __data_start, then .data and .bss writable. Absolute
+   symbols, so no tool names a function after them. */
 __text_start = ABSOLUTE(ADDR(.text));
 __text_end = ABSOLUTE(ADDR(.asm) + SIZEOF(.asm));
+__rodata_start = ABSOLUTE(ADDR(.rodata));
+__data_start = ABSOLUTE(ADDR(.data));
+
+/* paging.c maps these ranges page by page, so each must start on a page, and nothing may lie
+   between .data and .bss that it would leave out (check-kernel-sections.py allows no other
+   loaded section). */
+ASSERT(ADDR(.text) % 4096 == 0 && ADDR(.rodata) % 4096 == 0 && ADDR(.data) % 4096 == 0, ".text, .rodata and .data must start on a page")
+ASSERT(ADDR(.bss) == ALIGN(ADDR(.data) + SIZEOF(.data), 4096), ".bss must start on the page after .data")
 
 ASSERT((__initcall_end - __initcall_start) % 16 == 0, "the initcall table must hold whole 16-byte entries")
 

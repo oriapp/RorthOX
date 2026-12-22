@@ -65,6 +65,7 @@ scripts/tests/isolation.sh x86_64 not ported yet
 scripts/tests/kbuild.sh x86_64 not ported yet
 scripts/tests/kernel-bss.sh x86_64 not ported yet
 scripts/tests/kernel-exceptions.sh x86_64 not ported yet
+scripts/tests/kernel-pages.sh i686 the kernel's page tables are the x86-64 kernel's
 scripts/tests/kernel-stacks.sh x86_64 not ported yet
 scripts/tests/key-wait.sh x86_64 not ported yet
 scripts/tests/keyboard-burst.sh x86_64 not ported yet

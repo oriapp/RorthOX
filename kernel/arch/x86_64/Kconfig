@@ -1,1 +1,9 @@
 source "kernel/arch/x86/Kconfig"
+
+config DEBUG_WX
+    bool "Check the kernel's page tables at boot"
+    default y if HEAP_CHECKS
+    help
+      Walk the kernel's page tables once they are on and panic when a
+      page is both writable and executable, code lies outside .text,
+      the lower half or a guard page is mapped, or CR0.WP is clear.

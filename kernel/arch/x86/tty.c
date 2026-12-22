@@ -22,8 +22,6 @@ _Static_assert(VGA_WIDTH == RORTHOX_CONSOLE_COLUMNS, "tty width differs from the
 _Static_assert(VGA_HEIGHT == RORTHOX_CONSOLE_ROWS, "tty height differs from the console programs see");
 
 #define VGA_CELLS (VGA_WIDTH * VGA_HEIGHT)
-// The physical address of the VGA text page (colour text modes).
-#define VGA_TEXT_PHYS 0xB8000
 
 /*
  * A console: its own copy of the 80 x 25 text page (cells, character and colour like the VGA

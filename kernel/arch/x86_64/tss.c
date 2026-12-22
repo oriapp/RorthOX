@@ -9,9 +9,9 @@
 // uses them, and the debug tests find it by name.
 struct tss64 tss;
 
-// One IST stack and the page under it. The page is never used, so paging can leave it out (10I1
-// maps the kernel window that way): an overflow of the stack then faults there instead of running
-// into the stack below. Page-aligned, so the gap is a whole page and nothing else shares it.
+// One IST stack and the page under it. The page is never used and paging.c never maps it: an
+// overflow of the stack then faults there instead of running into the stack below. Page-aligned,
+// so the gap is a whole page and nothing else shares it.
 struct ist_stack
 {
     uint8_t guard[4096];
@@ -52,4 +52,9 @@ int ist_stack_of(uintptr_t addr, size_t len)
         }
     }
     return 0;
+}
+
+uintptr_t ist_guard(int i)
+{
+    return (uintptr_t)ist_stacks[i].guard;
 }

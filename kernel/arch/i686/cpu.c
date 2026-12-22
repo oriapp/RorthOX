@@ -19,6 +19,12 @@ int arch_boot_continue(void)
     return 1;
 }
 
+void arch_mm_init(const struct memmap *map)
+{
+    // The kernel's page tables come later, from kernel_main's paging_new_4gb.
+    (void)map;
+}
+
 #if IS_ENABLED(CONFIG_TEST_HOOKS)
 void arch_test_fault(int kind)
 {
@@ -31,6 +37,11 @@ void arch_test_fault(int kind)
         // No page under the boot stack faults here, and the #DF gate has no stack of its own:
         // the pushes would run over .bss and the kernel image.
         klog_warn("boot", "fault=df: not on i686");
+    }
+    if (kind == BOOT_FAULT_TEXT)
+    {
+        // Paging is still off on i686 when kernel_main raises it, so the write wouldn't fault.
+        klog_warn("boot", "fault=text: not on i686");
     }
 }
 #endif

@@ -30,6 +30,7 @@
 
 struct task;
 struct interrupt_frame;
+struct memmap;
 
 // Boot, once from kernel_main before anything can fault: the segment and interrupt descriptor
 // tables (all gates, exceptions report through the panic screen from here on) and the
@@ -39,6 +40,10 @@ void arch_cpu_init(void);
 // of the boot, 0 when it stops there (an architecture still being brought up; it logs what it
 // reached). kernel_main then halts for good.
 int arch_boot_continue(void);
+// Boot, once from kernel_main after kheap_init: the kernel's own page tables, on an architecture
+// that builds them that early (x86-64: kernel window, direct map of map's usable RAM, W^X, guard
+// pages, then SMEP/SMAP/UMIP where the CPU has them). i686 builds them later, with paging_new_4gb.
+void arch_mm_init(const struct memmap *map);
 // Boot, once from kernel_main after paging is on and before the first task: checks the CPU for
 // the floating point and SIMD state the kernel switches, panics without it, turns it on and
 // loads the clean state.
@@ -95,7 +100,7 @@ void arch_panic_registers(const struct interrupt_frame *frame, uintptr_t cr2, ui
 // The backtrace: the faulting address (or PANIC's), then the kernel stack's frame chain.
 void arch_backtrace(const struct interrupt_frame *frame, uintptr_t panic_ebp, uintptr_t panic_return);
 
-// Test builds (CONFIG_TEST_HOOKS) only, from kernel_main once the memory map is read: raises, in
+// Test builds (CONFIG_TEST_HOOKS) only, from kernel_main after arch_mm_init: raises, in
 // ring 0, the CPU fault a fault= boot argument names (BOOT_FAULT_*, boot/args.h). Returns when
 // the architecture can't raise that one.
 void arch_test_fault(int kind);

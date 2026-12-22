@@ -68,10 +68,11 @@ void kernel_main(void)
     klog_info("kernel", "%s %s, %s build (-O%s)", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE, RORTHOX_OPT_LEVEL);
     boot_memmap_init();       // before kheap_init too, which builds the heap from it; panics with no usable memory
     kheap_init(&boot_memmap); // before anything that allocates; its table lies under the boot-time map
+    arch_mm_init(&boot_memmap); // x86-64: the kernel's own page tables, from the heap
 #if IS_ENABLED(CONFIG_TEST_HOOKS)
     if (boot_test_fault)
     {
-        arch_test_fault(boot_test_fault); // fault=: the exception path before anything allocates
+        arch_test_fault(boot_test_fault); // fault=: the exception path on the kernel's own page tables (x86-64)
     }
 #endif
     if (!arch_boot_continue())

@@ -53,5 +53,29 @@ void tss_init(void);
 void idt_init(void);
 // The IST slot (1 to IST_STACKS) whose stack holds [addr, addr + len), or 0.
 int ist_stack_of(uintptr_t addr, size_t len);
+// The page under IST stack i + 1 (i = 0 .. IST_STACKS - 1), which paging.c never maps.
+uintptr_t ist_guard(int i);
+
+struct memmap;
+
+// The kernel's own page tables (paging.c), built once from arch_mm_init and loaded into CR3 in
+// place of the bootstrap tables of boot32.asm. Panics when a page the kernel runs on would be
+// missing from them.
+void paging_init(const struct memmap *map);
+// 1 when page table entries use the NX bit (EFER.NXE is set), else 0.
+int paging_nx_in_use(void);
+// Turns on SMEP, SMAP and UMIP where CPUID reports them. After paging_init.
+void cpu_protections_init(void);
+
+// cpu_features_in_use: the protections the kernel turned on.
+#define CPU_FEATURE_NX 0x1
+#define CPU_FEATURE_SMEP 0x2
+#define CPU_FEATURE_SMAP 0x4
+#define CPU_FEATURE_UMIP 0x8
+uint32_t cpu_features_in_use(void);
+
+// Walks the live page tables and panics when a kernel page breaks W^X or another rule of
+// paging.c (CONFIG_DEBUG_WX, wx_check.c). After cpu_protections_init.
+void wx_check(void);
 
 #endif // !ARCH_X86_64_CPU_H

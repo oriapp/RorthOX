@@ -168,7 +168,7 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
             }
             continue;
         }
-        // fault=<ud|df>: the last valid one wins.
+        // fault=<ud|df|text>: the last valid one wins.
         if (len >= fault_key_len && boot_args_word_is(word, fault_key_len, fault_key))
         {
             if (boot_args_word_is(word + fault_key_len, len - fault_key_len, "ud"))
@@ -178,6 +178,10 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
             else if (boot_args_word_is(word + fault_key_len, len - fault_key_len, "df"))
             {
                 args->fault = BOOT_FAULT_DF;
+            }
+            else if (boot_args_word_is(word + fault_key_len, len - fault_key_len, "text"))
+            {
+                args->fault = BOOT_FAULT_TEXT;
             }
             else
             {

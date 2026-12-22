@@ -15,13 +15,16 @@ kernel_start64:
     ; The boot stack through the kernel window. Its top is 16-byte aligned, as the SysV ABI wants
     ; RSP before a call.
     mov rsp, KERNEL_VIRTUAL_BASE + KERNEL_BOOT_STACK_TOP
+    ; RFLAGS = 2 (bit 1 is always set): Multiboot leaves every flag but VM and IF undefined (3.2).
+    ; AC=1 would let the kernel touch user pages under SMAP, DF=1 would run rep stosb backwards.
+    push 2
+    popfq
     xor ebp, ebp                ; the end of the frame chain
     ; Clear .bss before any C code runs: kernel.bin has no bytes for it.
     mov rdi, __bss_start
     mov rcx, __bss_end
     sub rcx, rdi
     xor eax, eax
-    cld
     rep stosb
     ; No C frame may be live while the guard changes (include/kernel/stack_protector.h).
     call stack_guard_init

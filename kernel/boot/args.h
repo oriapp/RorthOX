@@ -19,6 +19,7 @@ extern "C" {
 // fault= values (a test-build word): the CPU fault arch_test_fault raises in ring 0 at boot.
 #define BOOT_FAULT_UD 1 // fault=ud: ud2, an invalid opcode (#UD)
 #define BOOT_FAULT_DF 2 // fault=df: a kernel stack overflow, a double fault (#DF) on x86-64
+#define BOOT_FAULT_TEXT 3 // fault=text: a write to the kernel's code, a page fault on x86-64
 
 // Multiboot 1 information (spec 0.6.96, 3.3): flags at offset 0, cmdline at offset 16.
 // Flags bit 2 says cmdline holds the physical address of a NUL-terminated string.
@@ -37,7 +38,7 @@ struct boot_args
     uint32_t ata_slow; // 1 .. BOOT_ARGS_ATA_SLOW_MAX from the last valid ata_slow= word, or 0: none
     int bad_ata_slow;  // ata_slow= words whose value is empty, not decimal digits, 0 or too large
     int fault;         // BOOT_FAULT_* from the last valid fault= word, or 0: none
-    int bad_fault;     // fault= words whose value is neither ud nor df
+    int bad_fault;     // fault= words whose value is none of ud, df and text
 };
 
 // The program the syscall tracer traces wherever it starts (kernel/isr80h/trace.c), "" for none:
@@ -70,7 +71,7 @@ int boot_args_copy(char *dst, size_t size, const char *src);
 // Reads the words of cmdline (NUL-terminated, split on spaces, quotes are ordinary characters).
 // Every word counts, the first one too: QEMU's -kernel puts the kernel path there, GRUB 2 doesn't.
 // Only loglevel=<err|warn|info|debug|0..3>, initcall_debug, strace=<program>, ata_slow=<n> and
-// fault=<ud|df> do something; other words are ignored.
+// fault=<ud|df|text> do something; other words are ignored.
 void boot_args_parse(const char *cmdline, struct boot_args *args);
 
 // Reads the Multiboot command line, if the kernel was started through multiboot_entry and the

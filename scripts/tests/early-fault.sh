@@ -27,20 +27,22 @@ command -v python3 > /dev/null || { echo "early-fault: python3 not found" >&2; e
 cp bin/os.bin "$OUT/os.bin"
 
 # x86-64 (no debugger port of this test yet): the fault comes from the test-build boot argument
-# fault=, which kernel_main raises right after the memory map and the frame table (arch_test_fault), through QEMU's
-# Multiboot loader. Each boot waits for the panic and reads the halted CPU from the monitor:
+# fault=, which kernel_main raises right after the memory map, the frame table and the kernel's own page tables
+# (arch_test_fault), through QEMU's Multiboot loader. Each boot waits for the panic and reads the halted CPU from the monitor:
 #   ud  ud2: the exception line for #UD, the panic line, the reason on the panic screen, a halt
 #       with interrupts off and no reset, and backtrace frame #0 named arch_test_fault by both
 #       symbolize.sh and nm, and the RBP chain walked down to kernel_start64, where it starts
 #       (at -O2 the frameless hook leaves kernel_main out, as an RBP chain does for any leaf).
-#   df  pushes until the page under the boot stack, which the bootstrap map leaves out: the #PF
+#   df  pushes until the page under the boot stack, which the final tables leave out: the #PF
 #       can't push its frame there either, so the CPU raises #DF. Its gate's IST1 stack takes it:
 #       the panic halts with RSP under the TSS's IST1 top (within 64 KiB of it, far from the boot
 #       stack) instead of a triple fault and a reset.
+#   text  writes to .text: the final tables map it read-only and CR0.WP is set, so the write is a
+#       #PF with error code P|W (3) at the address of arch_test_fault, reported on the debug log.
 if [ "$RORTHOX_ARCH" = x86_64 ]; then
     . ./scripts/tests/lib/backtrace.sh
     trap qemu_exit EXIT
-    for kind in ud df; do
+    for kind in ud df text; do
         echo "early-fault: fault=$kind"
         D="$OUT/$kind"
         Q_KERNEL=bin/kernel.bin Q_APPEND="fault=$kind" qemu_start "$OUT/os.bin" "$D"
@@ -69,6 +71,11 @@ if [ "$RORTHOX_ARCH" = x86_64 ]; then
         test "$f0" = arch_test_fault -a "$(function_at build/kernel.elf "$(frame_address "$OUT/ud/debugcon.log" 0)")" = arch_test_fault
     check_that "ud: the backtrace walks down to kernel_start64" grep -q '^#[1-9][0-9]* kernel_start64 ' "$OUT/ud/frames.txt"
     check "df: exception line for vector 8 on debugcon"            "$OUT/df/debugcon.log" "exception: vector=0x00000008"
+    # P|W (3): a write to a present page. cr2 is the address of arch_test_fault, which holds the write.
+    target=$(x86_64-elf-nm build/kernel.elf | awk '$3 == "arch_test_fault" { print $1 }')
+    check_that "text: nm finds arch_test_fault" test -n "$target"
+    check "text: exception line: page fault, error code P|W, cr2 = the write's target" "$OUT/text/debugcon.log" \
+        "exception: vector=0x0000000e error=0x00000003 cr2=0x$target"
     read -r rsp ist1 < "$OUT/df/stack.txt"
     check_that "df: the panic ran on the IST1 stack" \
         bash -c '(( 0x$2 - 0x$1 > 0 && 0x$2 - 0x$1 <= 0x10000 ))' _ "$rsp" "$ist1"

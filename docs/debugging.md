@@ -71,10 +71,11 @@ accesses also spin n thousand TSC cycles, n from 1 to 10000, the boot's reads to
 the slow side of a disk transfer, as on a host where port I/O is slow. The last valid word wins; any
 other value is ignored with a warning, and a release kernel warns `ata_slow: not in this build`.
 
-`fault=ud` or `fault=df` (debug and test builds, `CONFIG_TEST_HOOKS`) makes the kernel raise a CPU
-fault in ring 0 right after it reads the memory map, before anything allocates: `ud` an invalid
-opcode, `df` (x86-64 only) a kernel stack overflow into the page under the boot stack, which the
-CPU turns into a double fault on the #DF stack of its own (IST1). Both end in the panic report
+`fault=ud`, `fault=df` or `fault=text` (debug and test builds, `CONFIG_TEST_HOOKS`) makes the kernel
+raise a CPU fault in ring 0 right after the frame table and, on x86-64, the kernel's own page
+tables are built: `ud` an invalid opcode, `df` (x86-64 only) a kernel stack overflow into the page
+under the boot stack, which the CPU turns into a double fault on the #DF stack of its own (IST1),
+`text` (x86-64 only) a write to the kernel's read-only code, a page fault. All end in the panic report
 (`scripts/tests/early-fault.sh`). The last valid word wins; any other value is ignored with a
 warning, and a release kernel warns `fault: not in this build`.
 

@@ -93,7 +93,7 @@ void boot_args_init(void)
     }
     if (args.bad_fault)
     {
-        klog_warn("boot", "fault: value ignored (ud or df)");
+        klog_warn("boot", "fault: value ignored (ud, df or text)");
     }
     if (args.fault)
     {

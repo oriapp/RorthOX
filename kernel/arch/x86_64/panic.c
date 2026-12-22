@@ -4,6 +4,8 @@
 #include "include/kernel/panic.h"
 #include "config.h"
 #include "cpu.h"
+#include "pgtable.h"
+#include "task/task.h"
 
 /*
  * The x86-64 parts of the panic report (kernel/panic.c): the registers of the fatal exception or
@@ -13,7 +15,6 @@
  */
 
 #define PANIC_FRAMES_MAX 16
-#define IA32_EFER 0xc0000080
 
 // Linker script: the kernel's code, .text and .asm.
 extern char __text_start[];
@@ -80,9 +81,9 @@ enum panic_stack_id
     STACK_IST1, // then IST2 and IST3
 };
 
-// The stack that holds [addr, addr + len): the boot stack, the task kernel stacks (the TSS
-// stack region) or an IST stack, all in the kernel window, which maps them in every address
-// space. STACK_NONE when it is in none of them.
+// The stack that holds [addr, addr + len): the boot stack, one task kernel stack slot above its
+// guard page or an IST stack, all in the kernel window, which maps them in every address space.
+// STACK_NONE when it is in none of them, or runs into a guard page (paging.c doesn't map them).
 static int panic_stack(uintptr_t addr, size_t len)
 {
     uintptr_t boot_top = KERNEL_STACK_VA(RORTHOX_KERNEL_BOOT_STACK_TOP);
@@ -91,9 +92,12 @@ static int panic_stack(uintptr_t addr, size_t len)
     {
         return STACK_BOOT;
     }
-    if (addr >= tasks_top - RORTHOX_KERNEL_TSS_STACK_SIZE && addr <= tasks_top - len)
+    if (addr < tasks_top && addr >= tasks_top - (uintptr_t)RORTHOX_MAX_PROCESSES * TASK_KERNEL_STACK_SIZE)
     {
-        return STACK_TASKS;
+        uintptr_t slot = (tasks_top - 1 - addr) / TASK_KERNEL_STACK_SIZE;
+        uintptr_t slot_top = tasks_top - slot * TASK_KERNEL_STACK_SIZE;
+        uintptr_t lowest = slot_top - TASK_KERNEL_STACK_SIZE + TASK_KERNEL_STACK_BAND;
+        return addr >= lowest && len <= slot_top - addr ? STACK_TASKS : STACK_NONE;
     }
     int ist = ist_stack_of(addr, len);
     return ist ? STACK_IST1 + ist - 1 : STACK_NONE;

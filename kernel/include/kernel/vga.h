@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+// The physical address of the VGA text page (colour text modes).
+#define VGA_TEXT_PHYS 0xB8000
+
 typedef enum {
     VGA_COLOR_BLACK,
     VGA_COLOR_BLUE,
