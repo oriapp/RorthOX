@@ -19,10 +19,21 @@ if ! command -v cppcheck > /dev/null 2>&1 || [ -z "$tidy" ]; then
     echo 'static-analysis: cppcheck or clang-tidy missing, skipped' >&2
     exit 77
 fi
-if [ ! -f build/compile_commands.json ]; then
-    echo 'static-analysis: build/compile_commands.json is missing (make all writes it)' >&2
+if [ ! -f build/compile_commands.json ] || [ ! -f build/config/rorthox-config.env ]; then
+    echo 'static-analysis: build/compile_commands.json or build/config/rorthox-config.env is missing (make all writes them)' >&2
     exit 1
 fi
+# cppcheck takes the type sizes from its platform, so it reads the build's own: on x86-64 a pointer,
+# long and uintptr_t are 64 bits, and a shift of 39 in a page-table index is fine there.
+. build/config/rorthox-config.env
+case ${RORTHOX_ARCH:-} in
+    i686) platform=unix32 ;;
+    x86_64) platform=unix64 ;;
+    *)
+        echo "static-analysis: unknown architecture '${RORTHOX_ARCH:-}' in build/config/rorthox-config.env" >&2
+        exit 1
+        ;;
+esac
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -72,7 +83,7 @@ check() {
 # uses it, so it reads an equivalent instead: kconfig.h is left out, the config header comes
 # first and IS_ENABLED(CONFIG_X) is CONFIG_X (1 when enabled, an unknown name otherwise).
 run_cppcheck() {
-    cppcheck --project="$OUT/$1/compile_commands.json" --platform=unix32 \
+    cppcheck --project="$OUT/$1/compile_commands.json" --platform="$platform" \
         --enable=warning,portability,performance --inline-suppr --error-exitcode=1 --quiet -j "$jobs" \
         --suppressions-list=scripts/analysis-suppressions.txt \
         -USEEK_SET -USEEK_CUR -USEEK_END -DRORTHOX_KCONFIG_H '-DIS_ENABLED(option)=option' \
