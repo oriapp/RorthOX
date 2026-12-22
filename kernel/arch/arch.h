@@ -35,6 +35,10 @@ struct interrupt_frame;
 // tables (all gates, exceptions report through the panic screen from here on) and the
 // structure the CPU takes the kernel stack from on an entry from ring 3.
 void arch_cpu_init(void);
+// Boot, once from kernel_main after the memory map is read: 1 when this architecture runs the rest
+// of the boot, 0 when it stops there (an architecture still being brought up; it logs what it
+// reached). kernel_main then halts for good.
+int arch_boot_continue(void);
 // Boot, once from kernel_main after paging is on and before the first task: checks the CPU for
 // the floating point and SIMD state the kernel switches, panics without it, turns it on and
 // loads the clean state.

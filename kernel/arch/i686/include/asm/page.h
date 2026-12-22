@@ -16,6 +16,8 @@
 // The physical memory the heap can describe: the top of the 32-bit address space, minus the last
 // page so that the end still fits in 32 bits. Usable memory above it is left out.
 #define ARCH_PHYS_LIMIT 0xFFFFF000ULL
+// The last physical byte the boot code can read through phys_to_virt before the kernel builds its own tables.
+#define ARCH_EARLY_PHYS_MAX 0xFFFFFFFFU
 
 // The kernel maps all of memory at its own address, so a kernel pointer is the physical address.
 // Host checks may set ARCH_TEST_DIRECT_MAP_OFFSET to see physical address p at p + offset, the

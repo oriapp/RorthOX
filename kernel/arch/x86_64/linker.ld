@@ -8,6 +8,7 @@ SECTIONS
     .boot32 : ALIGN(4096)
     {
         *(.boot32)
+        *(.data.boot32)
     }
 
     /* The rest runs in the top 2 GiB (-mcmodel=kernel) and is loaded right after .boot32:
@@ -55,13 +56,26 @@ SECTIONS
         *(.bss .bss.*)
         __bss_end = .;
     }
+
+    /* The bootstrap page tables (boot32.asm): filled with paging off, so at their physical
+       address, right after .bss, which kernel.asm clears while they are in CR3. No bytes in
+       kernel.bin; boot32.asm zeroes them itself. */
+    . = ALIGN(4096) - KERNEL_VIRTUAL_BASE;
+    .boot32.bss (NOLOAD) : AT(ADDR(.boot32.bss)) ALIGN(4096)
+    {
+        *(.boot32.bss)
+    }
+    __boot32_bss_end = .;
 }
+
+/* boot32.asm stores the Multiboot information's address with paging off. */
+multiboot_info_addr_phys = multiboot_info_addr - KERNEL_VIRTUAL_BASE;
 
 ASSERT((__initcall_end - __initcall_start) % 16 == 0, "the initcall table must hold whole 16-byte entries")
 
 /* The boot sector jumps to KERNEL_LOAD_ADDRESS. A Multiboot header must be 32-bit aligned and
    lie entirely within the first 8192 bytes of the file. */
-ASSERT(__bss_end - KERNEL_VIRTUAL_BASE <= KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE, ".bss overlaps the boot stack")
+ASSERT(__boot32_bss_end <= KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE, ".bss or the bootstrap page tables overlap the boot stack")
 ASSERT(_start == KERNEL_LOAD_ADDRESS, "_start must be at KERNEL_LOAD_ADDRESS")
 ASSERT(DEFINED(multiboot_header) ? multiboot_header % 4 == 0 : 1, "Multiboot header must be 4-byte aligned")
 ASSERT(DEFINED(multiboot_header) ? multiboot_header >= KERNEL_LOAD_ADDRESS && multiboot_header + 32 <= KERNEL_LOAD_ADDRESS + 8192 : 1, "Multiboot header must be in the first 8192 bytes")

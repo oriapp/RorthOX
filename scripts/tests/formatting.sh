@@ -40,7 +40,9 @@ HOST_OPT=${HOST_OPT:--O2}
 . ./scripts/qemu-lib.sh
 
 host_begin formatting build/kernel.map
-host_check formatting -fsanitize=signed-integer-overflow -fno-sanitize-recover=all \
+# tty.c reaches the VGA page through phys_to_virt, and the fixture maps the page at its physical
+# address: a direct map at 0 on every architecture.
+host_check formatting -fsanitize=signed-integer-overflow -fno-sanitize-recover=all -DARCH_TEST_DIRECT_MAP_OFFSET=0UL \
     -Dsnprintf=kernel_snprintf -Dvsnprintf=kernel_vsnprintf -Ditoa_hex=kernel_itoa_hex -- \
     scripts/tests/host/formatting.c kernel/string/string.c kernel/memory/memory.c
 # The formatter under test is the kernel's: the three functions are in the host binary under their kernel_ names.

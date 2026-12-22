@@ -15,12 +15,15 @@
 
 #include "include/kernel/tty.h"
 #include "include/kernel/vga.h"
+#include <asm/page.h>
 #include "../../../../include/rorthox/console.h"
 
 _Static_assert(VGA_WIDTH == RORTHOX_CONSOLE_COLUMNS, "tty width differs from the console programs see");
 _Static_assert(VGA_HEIGHT == RORTHOX_CONSOLE_ROWS, "tty height differs from the console programs see");
 
 #define VGA_CELLS (VGA_WIDTH * VGA_HEIGHT)
+// The physical address of the VGA text page (colour text modes).
+#define VGA_TEXT_PHYS 0xB8000
 
 /*
  * A console: its own copy of the 80 x 25 text page (cells, character and colour like the VGA
@@ -306,7 +309,7 @@ static void vt_reset(struct vconsole *vt, vga_color_t bg_colour)
 void terminal_initialize(vga_color_t bg_colour)
 {
     // Clear the BIOS stuff
-    video_mem = (volatile uint16_t *)(0xB8000);
+    video_mem = phys_to_virt(VGA_TEXT_PHYS);
     if (vt_panic)
     {
         vt_reset(&vconsoles[vt_visible], bg_colour);

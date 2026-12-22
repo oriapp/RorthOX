@@ -9,8 +9,9 @@ import sys
 def main(path):
     with open(path, 'rb') as elf:
         header = elf.read(5)
-    # .boot32 is the x86-64 kernel's 32-bit entry; an i686 (ELF32) kernel has no such section.
-    allowed = {'.text', '.asm', '.rodata', '.data', '.bss'} | ({'.boot32'} if header[4:5] == b'\x02' else set())
+    # .boot32 is the x86-64 kernel's 32-bit entry and .boot32.bss its bootstrap page tables; an i686
+    # (ELF32) kernel has neither.
+    allowed = {'.text', '.asm', '.rodata', '.data', '.bss'} | ({'.boot32', '.boot32.bss'} if header[4:5] == b'\x02' else set())
     listing = subprocess.check_output([os.environ.get('OBJDUMP', 'i686-elf-objdump'), '-h', path], text=True)
     sections = re.findall(r'^\s*\d+\s+(\S+)\s+[^\n]*\n\s+([^\n]*)', listing, re.M)
     if not sections:

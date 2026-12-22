@@ -11,3 +11,8 @@ void arch_cpu_init(void)
     // until task_switch sets each task's. Nothing reads it before then.
     tss_init();
 }
+
+int arch_boot_continue(void)
+{
+    return 1;
+}

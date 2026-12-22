@@ -18,6 +18,7 @@ static const char *const protocol_words[] = {
     [PROTOCOL_DEBUG_EXIT] = "debug-exit",
     [PROTOCOL_PROFILE] = "profile",
     [PROTOCOL_PLEDGE] = "pledge",
+    [PROTOCOL_HALT] = "halt",
 };
 _Static_assert(ARRAY_SIZE(protocol_words) == PROTOCOL_KINDS, "one word for every protocol line kind");
 

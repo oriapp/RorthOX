@@ -1,6 +1,7 @@
 // Boot arguments from the Multiboot command line (GRUB's "multiboot /boot/kernel.bin <args>",
 // QEMU's -kernel ... -append "<args>"). The boot sector path has none.
 #include <stdint.h>
+#include <asm/page.h>
 #include "boot/args.h"
 #include "include/kernel/klog.h"
 #include "include/kernel/init.h"
@@ -31,22 +32,23 @@ void boot_args_init(void)
     size_t i;
     int cut;
 
-    // The addresses come from the boot loader and are only used if every byte read lies below
-    // 4 GiB. Paging is off, so they are physical addresses as they stand. The loader is trusted
-    // about where they point (not checked against RAM, so a bad one could read device memory);
-    // only how much is read is bounded.
-    if (info == 0 || info > UINT32_MAX - (BOOT_INFO_BYTES - 1))
+    // The addresses come from the boot loader and are only used if every byte read lies at or
+    // below ARCH_EARLY_PHYS_MAX (what the boot-time map covers). They are physical addresses, read
+    // through phys_to_virt. The loader is trusted about where they point (not checked against RAM,
+    // so a bad one could read device memory); only how much is read is bounded.
+    if (info == 0 || info > ARCH_EARLY_PHYS_MAX - (BOOT_INFO_BYTES - 1))
     {
         return;
     }
-    flags = ((const uint32_t *)(uintptr_t)info)[MULTIBOOT_INFO_FLAGS];
-    cmdline = ((const uint32_t *)(uintptr_t)info)[MULTIBOOT_INFO_CMDLINE_FIELD];
-    if (!(flags & MULTIBOOT_INFO_CMDLINE) || cmdline == 0 || cmdline > UINT32_MAX - (BOOT_ARGS_SIZE - 1))
+    const uint32_t *mbi = phys_to_virt(info);
+    flags = mbi[MULTIBOOT_INFO_FLAGS];
+    cmdline = mbi[MULTIBOOT_INFO_CMDLINE_FIELD];
+    if (!(flags & MULTIBOOT_INFO_CMDLINE) || cmdline == 0 || cmdline > ARCH_EARLY_PHYS_MAX - (BOOT_ARGS_SIZE - 1))
     {
         return;
     }
 
-    cut = boot_args_copy(line, sizeof(line), (const char *)(uintptr_t)cmdline);
+    cut = boot_args_copy(line, sizeof(line), phys_to_virt(cmdline));
     boot_args_parse(line, &args);
     // Nothing reads the line after the parse, so no copy of it stays on the stack.
     for (i = 0; i < sizeof(line); i++)

@@ -13,12 +13,13 @@ extern "C" {
  */
 enum protocol_kind
 {
-    PROTOCOL_END,           // "# end <path>": a process is gone (exit and fault alike)
-    PROTOCOL_FAULT,         // "# fault <vector> <path>": a ring-3 exception ended the process
-    PROTOCOL_EXIT,          // "# exit <status> <path>": syscall 9, before its "# end"
-    PROTOCOL_DEBUG_EXIT,    // "# debug-exit <code> <path>": syscall 27, before the exit device
-    PROTOCOL_PROFILE,       // "# profile <name>": the build profile, once at boot
-    PROTOCOL_PLEDGE,        // "# pledge <nr> <path>": a call outside its promises ended the process, before its "# end"
+    PROTOCOL_END,        // "# end <path>": a process is gone (exit and fault alike)
+    PROTOCOL_FAULT,      // "# fault <vector> <path>": a ring-3 exception ended the process
+    PROTOCOL_EXIT,       // "# exit <status> <path>": syscall 9, before its "# end"
+    PROTOCOL_DEBUG_EXIT, // "# debug-exit <code> <path>": syscall 27, before the exit device
+    PROTOCOL_PROFILE,    // "# profile <name>": the build profile, once at boot
+    PROTOCOL_PLEDGE,     // "# pledge <nr> <path>": a call outside its promises ended the process, before its "# end"
+    PROTOCOL_HALT,       // "# halt <reason>": the kernel stops for good, e.g. "early" (arch_boot_continue)
     PROTOCOL_KINDS,
 };
 

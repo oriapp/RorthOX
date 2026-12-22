@@ -1,2 +1,5 @@
+obj-y += boot32.asm.o
+obj-y += cpu.o
 obj-y += io.o
+obj-y += stack_protector.o
 obj-y += stub.o

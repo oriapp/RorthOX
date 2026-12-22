@@ -262,6 +262,7 @@ $(GEN_CONFIG_INC): config.mk kernel/arch/$(ARCH)/config.mk Makefile $(BUILD)/con
 		'%define KERNEL_SECTORS $(KERNEL_SECTORS)' \
 		'%define SECTOR_SIZE $(SECTOR_SIZE)' \
 		'%define KERNEL_LOAD_ADDRESS $(KERNEL_LOAD_ADDRESS)' \
+		'%define KERNEL_VIRTUAL_BASE $(KERNEL_VIRTUAL_BASE)' \
 		'%define KERNEL_BOOT_STACK_TOP $(KERNEL_BOOT_STACK_TOP)' \
 		'%define KERNEL_BOOT_STACK_SIZE $(KERNEL_BOOT_STACK_SIZE)' \
 		'%define BOOT_MEMORY_MAP_ADDRESS $(BOOT_MEMORY_MAP_ADDRESS)' \
@@ -270,6 +271,7 @@ $(GEN_CONFIG_INC): config.mk kernel/arch/$(ARCH)/config.mk Makefile $(BUILD)/con
 		'%define KERNEL_CODE_SELECTOR $(KERNEL_CODE_SELECTOR)' \
 		'%define KERNEL_DATA_SELECTOR $(KERNEL_DATA_SELECTOR)' \
 		'%define USER_DATA_SELECTOR $(USER_DATA_SELECTOR)' \
+		'%define USER_CODE_SELECTOR $(USER_CODE_SELECTOR)' \
 		'%define SYSCALL_VECTOR $(SYSCALL_VECTOR)' \
 		'%include "rorthox-syscalls.inc"' \
 		'%define PIC_MASTER_VECTOR_BASE $(PIC_MASTER_VECTOR_BASE)' \
@@ -637,9 +639,10 @@ replay:
 # Boot this profile's image under TCG and log every interrupt and exception and each CPU reset to
 # $(BUILD)/qemu.log; a triple fault ends QEMU instead of rebooting. Every interrupt and syscall adds a
 # register dump, and the shell makes thousands of syscalls a second while it waits for keys: the log
-# grows by about 100 MB a second, so stop QEMU soon after the fault.
+# grows by about 100 MB a second, so stop QEMU soon after the fault. The CPU model is the tests' default
+# (QEMU_CPU_DEFAULT), so ARCH=x86_64 boots the same long-mode CPU the tests do.
 debug-faults: all
-	$(QEMU_SYSTEM) -accel tcg -m $(QEMU_RAM_MIB) -no-reboot -d int,cpu_reset -D $(BUILD)/qemu.log \
+	$(QEMU_SYSTEM) -accel tcg -cpu $(QEMU_CPU_DEFAULT) -m $(QEMU_RAM_MIB) -no-reboot -d int,cpu_reset -D $(BUILD)/qemu.log \
 		-drive file=$(BIN)/os.bin,format=raw,index=0,media=disk -serial stdio \
 		-debugcon file:$(BUILD)/debugcon.log $(QEMU_FLAGS)
 

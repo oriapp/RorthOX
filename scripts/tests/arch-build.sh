@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
-# make ARCH=x86_64 builds an x86-64 kernel, its programs and a disk image. No QEMU: the x86-64
-# kernel doesn't boot yet. In a copy of the tracked files:
+# make ARCH=x86_64 builds an x86-64 kernel, its programs and a disk image. No QEMU (long-mode.sh
+# boots it). In a copy of the tracked files:
 #   kernel    a fresh tree's make ARCH=x86_64 all gives an ELF64 x86-64 kernel.elf whose entry and
 #             _start are at KERNEL_LOAD_ADDRESS (.boot32, linked at its physical address) and whose
-#             other allocated sections are all in the top 2 GiB
+#             other allocated sections are all in the top 2 GiB, but for the bootstrap page tables
+#             (.boot32.bss, also at their physical address)
 #   programs  every program in that os.bin is an ELF64 x86-64 executable
 #   tree      in that tree make ARCH=i686 all builds an ELF32 kernel and os.bin into out/i686/test/,
 #             and make without ARCH still builds the x86-64 kernel
@@ -32,7 +33,8 @@ record() { echo "$1" >> "$RESULTS"; }   # check() greps these lines
 mk() { (cd "$TREE" && env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u ARCH make "$@"); }
 
 # elf_is <file> <what>: the file's ELF header says ELF64 (class 2), little endian, x86-64 (62),
-# and, for what=kernel, every allocated section is .boot32 at KERNEL_LOAD_ADDRESS or in the top 2 GiB.
+# and, for what=kernel, every allocated section is .boot32 at KERNEL_LOAD_ADDRESS, .boot32.bss below 4 GiB
+# or in the top 2 GiB.
 elf_is() {
     python3 - "$@" <<'PY'
 import struct, sys
@@ -47,7 +49,12 @@ if ok and sys.argv[2] == 'kernel':
     load = int(sys.argv[3], 0)
     for s in sections:
         if s[2] & 2:   # SHF_ALLOC
-            ok &= s[3] == load if name(s) == '.boot32' else s[3] >= 0xFFFFFFFF80000000
+            if name(s) == '.boot32':
+                ok &= s[3] == load
+            elif name(s) == '.boot32.bss':
+                ok &= load < s[3] < 0x100000000
+            else:
+                ok &= s[3] >= 0xFFFFFFFF80000000
     ok &= struct.unpack_from('<Q', data, 24)[0] == load
 sys.exit(0 if ok else 1)
 PY

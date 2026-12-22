@@ -16,7 +16,15 @@
 
 // The heap's frame table covers the first 4 GiB for now, like on i686.
 #define ARCH_PHYS_LIMIT 0xFFFFF000ULL
+// The last physical byte the boot code can read through phys_to_virt before the kernel builds its own tables.
+#define ARCH_EARLY_PHYS_MAX 0x3FFFFFFFU
+// Host checks may set ARCH_TEST_DIRECT_MAP_OFFSET to put the direct map where they can map memory
+// (as on i686, asm/page.h there).
+#ifdef ARCH_TEST_DIRECT_MAP_OFFSET
+#define ARCH_DIRECT_MAP_OFFSET ARCH_TEST_DIRECT_MAP_OFFSET
+#else
 #define ARCH_DIRECT_MAP_OFFSET 0xFFFF800000000000UL
+#endif
 // The first address above the lower (user) half of a 48-bit address space.
 #define ARCH_USER_TOP 0x0000800000000000UL
 

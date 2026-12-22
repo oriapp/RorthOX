@@ -1,14 +1,12 @@
 #include <stdint.h>
 #include "arch/arch.h"
 #include "include/kernel/panic.h"
-#include "include/kernel/stack_protector.h"
 #include "isr80h/syscall.h"
 
-// The x86-64 kernel links the whole portable kernel, but long mode, the descriptor tables, paging,
-// tasks and the panic report come in later steps. Until then every arch call that needs them ends
-// here, in a halt. Nothing runs yet: _start (kernel.asm) halts before any C code.
+// The x86-64 kernel links the whole portable kernel, but the descriptor tables, paging, tasks and
+// the panic report come in later steps. Until then every arch call that needs them ends here, in a
+// halt. kernel_main stops before the first of them (arch_boot_continue, cpu.c).
 
-uintptr_t __stack_chk_guard = STACK_GUARD_DEFAULT;
 volatile int panic_halted;
 
 void arch_unimplemented(const char *what)
@@ -20,11 +18,6 @@ void arch_unimplemented(const char *what)
     }
 }
 
-void __stack_chk_fail(void)
-{
-    arch_unimplemented(STACK_SMASH_MESSAGE);
-}
-
 void PANIC(const char *msg, const char *file, int line)
 {
     panic_halted = 1;
@@ -33,7 +26,10 @@ void PANIC(const char *msg, const char *file, int line)
 
 void PAUSE(void)
 {
-    arch_unimplemented("PAUSE");
+    for (;;)
+    {
+        asm volatile("cli; hlt");
+    }
 }
 
 void IRQ_ON_AND_PAUSE(void)
@@ -51,11 +47,6 @@ int irqs_disabled(void)
 int arch_cycles(uint64_t *cycles)
 {
     return 0;
-}
-
-void arch_cpu_init(void)
-{
-    arch_unimplemented("arch_cpu_init");
 }
 
 void arch_panic_registers(const struct interrupt_frame *frame, uint32_t cr2, uintptr_t panic_ebp)

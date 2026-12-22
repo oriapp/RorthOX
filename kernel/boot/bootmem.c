@@ -1,6 +1,7 @@
 // The firmware's memory map on the i686 boot paths: the Multiboot 1 mmap (GRUB, QEMU -kernel) or
 // the E820 entries the boot sector read (kernel/arch/x86/boot/boot.asm).
 #include <stdint.h>
+#include <asm/page.h>
 #include "boot/args.h"
 #include "boot/bootmem.h"
 #include "config.h"
@@ -34,10 +35,10 @@ static int boot_memmap_under_kernel(uint32_t addr, uint32_t length)
 // sector didn't run, so whatever lies there is stale.
 static void boot_memmap_multiboot(uint32_t info)
 {
-    const uint32_t *mbi = (const uint32_t *)(uintptr_t)info;
+    const uint32_t *mbi = phys_to_virt(info);
     uint32_t length, addr;
 
-    if (info > UINT32_MAX - (MULTIBOOT_INFO_MMAP_BYTES - 1) || boot_memmap_under_kernel(info, MULTIBOOT_INFO_MMAP_BYTES))
+    if (info > ARCH_EARLY_PHYS_MAX - (MULTIBOOT_INFO_MMAP_BYTES - 1) || boot_memmap_under_kernel(info, MULTIBOOT_INFO_MMAP_BYTES))
     {
         klog_err("mem", "the Multiboot information at 0x%x passes 4 GiB or lies under the kernel", (unsigned int)info);
         return;
@@ -55,13 +56,13 @@ static void boot_memmap_multiboot(uint32_t info)
                   (unsigned int)MEMMAP_MULTIBOOT1_MAX_LENGTH);
         length = MEMMAP_MULTIBOOT1_MAX_LENGTH;
     }
-    if (addr == 0 || addr > UINT32_MAX - length || boot_memmap_under_kernel(addr, length))
+    if (addr == 0 || addr > ARCH_EARLY_PHYS_MAX - length || boot_memmap_under_kernel(addr, length))
     {
         klog_err("mem", "the Multiboot memory map at 0x%x (%u bytes) is at 0, passes 4 GiB or lies under the kernel",
                  (unsigned int)addr, (unsigned int)length);
         return;
     }
-    if (memmap_from_multiboot1(&boot_memmap, (const void *)(uintptr_t)addr, length) < 0)
+    if (memmap_from_multiboot1(&boot_memmap, phys_to_virt(addr), length) < 0)
     {
         klog_warn("mem", "the Multiboot memory map is malformed: read up to the first bad entry");
     }
@@ -69,7 +70,7 @@ static void boot_memmap_multiboot(uint32_t info)
 
 static void boot_memmap_e820(void)
 {
-    const uint32_t *block = (const uint32_t *)(uintptr_t)RORTHOX_BOOT_MEMORY_MAP_ADDRESS;
+    const uint32_t *block = phys_to_virt(RORTHOX_BOOT_MEMORY_MAP_ADDRESS);
     uint32_t count, skipped;
 
     if (block[0] != BOOT_MEMORY_MAP_SIGNATURE)
