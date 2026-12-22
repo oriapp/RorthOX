@@ -57,11 +57,16 @@ static int one(int n)
     struct process *out = (void *)0x1234;
     int rc = process_load("0:/case.bin", &out, RORTHOX_PLEDGE_ALL);
     int invalid = n < 11 && (lengths[n] == 0 || lengths[n] > WINDOW);
-    int want = invalid || n == 12 || n == 17 ? -EINVARG : n >= 13 && n <= 16 ? -EIO : n >= 18 ? -ENOMEM : 0;
+    int want = invalid || n == 17 ? -EINVARG : n == 12          ? -EINFORMAT
+                                           : n >= 13 && n <= 16 ? -EIO
+                                           : n >= 18            ? -ENOMEM
+                                                                : 0;
     int bad = rc != want;
     printf("raw case %d: size=%u result=%d expected=%d file allocations=%d read bytes=%u\n",
            n, n < 11 ? lengths[n] : 0, rc, want, requests, host_read_bytes);
-    if (invalid && (requests || host_read_bytes > 4)) bad = 1;
+    /* Refused by size: elf_load and the raw loader each read the ELF magic, nothing more. */
+    if (invalid && (requests || host_read_bytes > 2 * SELFMAG))
+        bad = 1;
     if (want < 0)
     {
         host_snapshot_take(&after, message, sizeof(message));
@@ -75,7 +80,7 @@ static int one(int n)
                       memcmp(out->ptr, content, lengths[n]))) bad = 1;
         if (n == 11 && (out->filetype != PROCESS_FILETYPE_ELF || out->elf_file->elf_memory ||
                         host_read_bytes != WINDOW + 1 ||
-                        memcmp(elf_header(out->elf_file), content, sizeof(struct elf_header))))
+                        memcmp(elf_header(out->elf_file), content, sizeof(struct elf32_ehdr))))
             bad = 1;
     }
     if (host_open_files || kalloc_bad_frees() || kalloc_poison_errors()) bad = 1;

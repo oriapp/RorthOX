@@ -351,7 +351,7 @@ int process_user_span(struct process *process, user_addr_t address, int write, u
         struct elf_file *file = process->elf_file;
         for (unsigned int i = 0; i < file->segment_count; i++)
         {
-            struct elf32_phdr *phdr = elf_program_header(file, i);
+            Elf_Phdr *phdr = elf_program_header(file, i);
             // Only exact bytes of an owned segment count, not page padding or gaps.
             if (phdr->p_type == PT_LOAD && file->segment_memory[i] && (!write || (phdr->p_flags & PF_W)) &&
                 process_region_span(address, phdr->p_vaddr, phdr->p_memsz, available) == 0)
@@ -824,6 +824,25 @@ static int process_load_binary(const char *filename, struct process *process)
         goto out;
     }
 
+    // A file with the ELF magic is never run as raw code: elf_load refused it (another class or
+    // machine), so it stays refused, whatever its size and before anything is allocated.
+    char magic[SELFMAG];
+    uint32_t magic_size = 0;
+    if (stat.filesize >= sizeof(magic))
+    {
+        if (fread(magic, sizeof(magic), 1, fd) != 1)
+        {
+            res = -EIO;
+            goto out;
+        }
+        if (memcmp(magic, ELFMAG, sizeof(magic)) == 0)
+        {
+            res = -EINFORMAT;
+            goto out;
+        }
+        magic_size = sizeof(magic);
+    }
+
     if (!stat.filesize || stat.filesize >
         (uint32_t)(RORTHOX_PROGRAM_VIRTUAL_ADDRESS_LIMIT - RORTHOX_PROGRAM_VIRTUAL_ADDRESS))
     {
@@ -838,7 +857,9 @@ static int process_load_binary(const char *filename, struct process *process)
         goto out;
     }
 
-    if (fread(program_data_ptr, stat.filesize, 1, fd) != 1)
+    memcpy(program_data_ptr, magic, magic_size);
+    if (stat.filesize > magic_size &&
+        fread((uint8_t *)program_data_ptr + magic_size, stat.filesize - magic_size, 1, fd) != 1)
     {
         res = -EIO;
         goto out;
@@ -877,7 +898,8 @@ static int process_load_data(const char *filename, struct process *process, int 
 {
     int res = 0;
     res = process_load_elf(filename, process);
-    // Only missing ELF magic permits fallback; malformed ELF must stay an error.
+    // -EINFORMAT: not an ELF program for this arch. The raw loader then runs only a file without
+    // the ELF magic; a malformed ELF file stays an error.
     if (res == -EINFORMAT && !elf_only)
     {
         res = process_load_binary(filename, process);
@@ -897,11 +919,11 @@ static int process_map_elf(struct process *process)
     int res = 0;
 
     struct elf_file *elf_file = process->elf_file;
-    struct elf_header *header = elf_header(elf_file);
-    struct elf32_phdr *phdrs = elf_program_headers(elf_file);
+    Elf_Ehdr *header = elf_header(elf_file);
+    Elf_Phdr *phdrs = elf_program_headers(elf_file);
     for (int i = 0; i < header->e_phnum; i++)
     {
-        struct elf32_phdr *phdr = &phdrs[i];
+        Elf_Phdr *phdr = &phdrs[i];
         if (phdr->p_type != PT_LOAD || !phdr->p_memsz)
         {
             continue;

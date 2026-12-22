@@ -27,7 +27,7 @@ count_inputs() {
     find "$FUZZ_OUT/seeds/$1" "scripts/fuzz/cases/$1" -type f ! -name '.*' | wc -l
 }
 
-for target in fat elf path ps2 rtc resolve environment argv memmap; do
+for target in fat elf elf64 path ps2 rtc resolve environment argv memmap; do
     echo "fuzz-cases: $target"
     inputs=$(count_inputs "$target")
     if bash scripts/fuzz.sh replay "$target" > "$OUT/replay-$target.log" 2>&1; then status=0; else status=$?; fi
@@ -40,6 +40,6 @@ for target in fat elf path ps2 rtc resolve environment argv memmap; do
 done
 
 # Every ELF case says what the loader has to do with it (the replay checks it: scripts/fuzz/elf.c).
-check_that "elf: every case is named accept-... or refuse-..." test -z "$(find scripts/fuzz/cases/elf -type f ! -name '.*' ! -name 'accept-*' ! -name 'refuse-*')"
+check_that "elf: every case is named accept-... or refuse-..." test -z "$(find scripts/fuzz/cases/elf scripts/fuzz/cases/elf64 -type f ! -name '.*' ! -name 'accept-*' ! -name 'refuse-*')"
 
 host_end

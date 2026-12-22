@@ -12,6 +12,7 @@
  * whole pages that holds the file's bytes at the page offset and zeroes everywhere else, and an entry point
  * inside an executable segment; elf_close() leaves nothing allocated and nothing double-freed.
  * In the replay, a file whose name starts with accept- has to be accepted and one with refuse- refused.
+ * Built as target elf64 (scripts/fuzz.sh), the same harness takes the x86-64 class rule and ELF64 files.
  */
 #include "host.h"
 #include "kalloc.h"
@@ -120,12 +121,12 @@ static int expected_result(void)
 // file's bytes at the page offset and zeroes everywhere else, and the entry point is in an executable one.
 static void check_accepted(struct elf_file *file)
 {
-    struct elf_header *header = elf_header(file);
+    Elf_Ehdr *header = elf_header(file);
     int loads = 0, entry_in_code = 0;
     uint32_t previous_end = LOW;
     for (int i = 0; i < header->e_phnum; i++)
     {
-        struct elf32_phdr *phdr = elf_program_header(file, i);
+        Elf_Phdr *phdr = elf_program_header(file, i);
         if (phdr->p_type != PT_LOAD || !phdr->p_memsz)
         {
             continue;

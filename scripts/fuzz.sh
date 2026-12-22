@@ -27,7 +27,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TARGETS="fat elf path ps2 rtc resolve environment argv memmap"
+TARGETS="fat elf elf64 path ps2 rtc resolve environment argv memmap"
 FUZZ_CLANG="${FUZZ_CLANG:-clang-18}"
 HOST_CC="${HOST_CC:-cc}"
 OUT="${FUZZ_OUT:-build/fuzz}"
@@ -37,7 +37,7 @@ KERNEL_BASE="scripts/tests/host/kalloc.c kernel/string/string.c kernel/memory/me
 sources() {
     case "$1" in
         fat) echo "scripts/fuzz/fat.c scripts/tests/host/fat-image.c $KERNEL_BASE kernel/fs/pparser.c kernel/fs/file.c kernel/disk/streamer.c kernel/fs/fat/fat16.c kernel/fs/fat/vfat.c" ;;
-        elf) echo "scripts/fuzz/elf.c $KERNEL_BASE kernel/loader/formats/elfloader.c" ;;
+        elf | elf64) echo "scripts/fuzz/elf.c $KERNEL_BASE kernel/loader/formats/elfloader.c" ;;
         path) echo "scripts/fuzz/path.c $KERNEL_BASE kernel/fs/pparser.c" ;;
         ps2) echo "scripts/fuzz/ps2.c" ;;
         rtc) echo "scripts/fuzz/rtc.c" ;;
@@ -51,7 +51,7 @@ sources() {
 # The longest input worth trying: the FAT image part that matters, an ELF file, a path.
 max_len() {
     case "$1" in
-        fat | elf) echo 262144 ;;
+        fat | elf | elf64) echo 262144 ;;
         path) echo 300 ;;
         ps2 | rtc) echo 4096 ;;
         resolve) echo 1202 ;;
@@ -68,7 +68,7 @@ die() {
 
 valid_target() {
     case " $TARGETS " in *" $1 "*) return 0 ;; esac
-    die "unknown target '$1' (fat, elf, path, ps2, rtc, resolve, environment, argv or memmap)"
+    die "unknown target '$1' (fat, elf, elf64, path, ps2, rtc, resolve, environment, argv or memmap)"
 }
 
 need_tree() {
@@ -82,6 +82,11 @@ targets_of() {
     echo "$*"
 }
 
+# elf64 fuzzes the loader for the x86-64 class rule: its <asm/elf.h> goes in front of every source.
+target_flags() {
+    case "$1" in elf64) echo "-D_GNU_SOURCE -include kernel/arch/x86_64/include/asm/elf.h" ;; esac
+}
+
 cmd_build() {
     local t
     need_tree
@@ -89,7 +94,7 @@ cmd_build() {
     mkdir -p "$OUT"
     for t in $(targets_of "$@"); do
         # shellcheck disable=SC2046
-        "$FUZZ_CLANG" "${COMMON[@]}" -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+        "$FUZZ_CLANG" "${COMMON[@]}" $(target_flags "$t") -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
             $(sources "$t") -o "$OUT/$t" 2> "$OUT/$t-build.log" || { cat "$OUT/$t-build.log" >&2; die "building $t failed"; }
         echo "fuzz: built $OUT/$t"
     done
@@ -99,7 +104,7 @@ cmd_seeds() {
     local seeds="$OUT/seeds" fx="$OUT/fixtures" f
     need_tree
     rm -rf "$seeds" "$fx"
-    mkdir -p "$seeds/fat" "$seeds/elf" "$seeds/path" "$seeds/ps2" "$seeds/rtc" "$seeds/resolve" "$seeds/environment" "$seeds/argv" "$seeds/memmap" "$fx"
+    mkdir -p "$seeds/fat" "$seeds/elf" "$seeds/elf64" "$seeds/path" "$seeds/ps2" "$seeds/rtc" "$seeds/resolve" "$seeds/environment" "$seeds/argv" "$seeds/memmap" "$fx"
     # FAT: the first 256 KiB of the disk image, and of the legacy and foreign-made (mtools, mkfs.fat) test volumes.
     # (PS/2, the clock, the resolver, the environment, argv and memmap have no seeds of their own: their committed cases start the corpus.)
     head -c 262144 bin/os.bin > "$seeds/fat/os-bin"
@@ -143,7 +148,7 @@ sanitizer_env() {
 
 cmd_run() {
     local t="${1:-}" seconds="${2:-}" status=0
-    [ -n "$t" ] && [ -n "$seconds" ] || die "usage: fuzz.sh run <fat|elf|path|ps2|rtc|resolve|environment|argv|memmap> <seconds>"
+    [ -n "$t" ] && [ -n "$seconds" ] || die "usage: fuzz.sh run <fat|elf|elf64|path|ps2|rtc|resolve|environment|argv|memmap> <seconds>"
     valid_target "$t"
     case "$seconds" in '' | *[!0-9]*) die "seconds must be a number" ;; esac
     cmd_build "$t"
@@ -171,7 +176,7 @@ cmd_replay() {
     for t in $(targets_of "$@"); do
         bin="$OUT/replay-$t"
         # shellcheck disable=SC2046
-        "$HOST_CC" "${COMMON[@]}" -O0 -fsanitize=address,undefined -fno-sanitize-recover=all \
+        "$HOST_CC" "${COMMON[@]}" $(target_flags "$t") -O0 -fsanitize=address,undefined -fno-sanitize-recover=all \
             scripts/fuzz/replay.c $(sources "$t") -o "$bin" 2> "$bin-build.log" || { cat "$bin-build.log" >&2; die "building the $t replay failed"; }
         shopt -s nullglob
         inputs=("$OUT/seeds/$t"/*)

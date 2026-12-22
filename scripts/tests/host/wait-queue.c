@@ -111,7 +111,7 @@ void task_kernel_stack_init(const struct task *task)
 void task_kernel_stack_check(const struct task *task)
 {
 }
-struct elf_header *elf_header(struct elf_file *file)
+struct elf32_ehdr *elf_header(struct elf_file *file)
 {
     return 0;
 }

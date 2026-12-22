@@ -44,11 +44,14 @@ extern "C" {
 #define ET_CORE 4
 
 #define EI_NIDENT 16
+#define ELFMAG "\177ELF" // the first four bytes of every ELF file
+#define SELFMAG 4
 #define EI_CLASS 4
 #define EI_DATA 5
 #define EI_VERSION 6
 #define EV_CURRENT 1
 #define EM_386 3
+#define EM_X86_64 62
 
 #define ELFCLASSNONE 0
 #define ELFCLASS32 1 // 32 BIT PROG
@@ -67,6 +70,11 @@ typedef int32_t elf32_sword;
 typedef uint32_t elf32_addr;
 typedef uint32_t elf32_off;
 
+typedef uint16_t elf64_half;
+typedef uint32_t elf64_word;
+typedef uint64_t elf64_xword;
+typedef uint64_t elf64_addr;
+typedef uint64_t elf64_off;
 
 struct elf32_phdr // Program header
 {
@@ -94,7 +102,7 @@ struct elf32_shdr // Section header
     elf32_word sh_entsize;
 } __attribute__((packed));
 
-struct elf_header
+struct elf32_ehdr // File header
 {
     unsigned char e_ident[EI_NIDENT]; // signature of the elf file
     elf32_half e_type;
@@ -112,8 +120,47 @@ struct elf_header
     elf32_half e_shstrndx;
 } __attribute__((packed));
 
-_Static_assert(sizeof(struct elf_header) == 52, "ELF32 header size");
+_Static_assert(sizeof(struct elf32_ehdr) == 52, "ELF32 header size");
 _Static_assert(sizeof(struct elf32_phdr) == 32, "ELF32 program header size");
+
+struct elf64_ehdr // File header
+{
+    unsigned char e_ident[EI_NIDENT];
+    elf64_half e_type;
+    elf64_half e_machine;
+    elf64_word e_version;
+    elf64_addr e_entry;
+    elf64_off e_phoff;
+    elf64_off e_shoff;
+    elf64_word e_flags;
+    elf64_half e_ehsize;
+    elf64_half e_phentsize;
+    elf64_half e_phnum;
+    elf64_half e_shentsize;
+    elf64_half e_shnum;
+    elf64_half e_shstrndx;
+} __attribute__((packed));
+
+struct elf64_phdr // Program header
+{
+    elf64_word p_type;
+    elf64_word p_flags;
+    elf64_off p_offset;
+    elf64_addr p_vaddr;
+    elf64_addr p_paddr;
+    elf64_xword p_filesz;
+    elf64_xword p_memsz;
+    elf64_xword p_align;
+} __attribute__((packed));
+
+_Static_assert(sizeof(struct elf64_ehdr) == 64, "ELF64 header size");
+_Static_assert(sizeof(struct elf64_phdr) == 56, "ELF64 program header size");
+
+// Both classes put e_ident, e_type and e_machine at the same offsets: the loader reads this much
+// to learn the class and machine before it reads the rest of the file.
+#define ELF_IDENT_PREFIX_SIZE 20
+_Static_assert(offsetof(struct elf32_ehdr, e_version) == ELF_IDENT_PREFIX_SIZE, "ELF32 prefix");
+_Static_assert(offsetof(struct elf64_ehdr, e_version) == ELF_IDENT_PREFIX_SIZE, "ELF64 prefix");
 
 struct elf32_dyn
 {
@@ -135,9 +182,6 @@ struct elf32_sym // Symbol
     unsigned char st_other;
     elf32_half st_shndx;
 } __attribute__((packed));
-
-void *elf_get_entry_ptr(struct elf_header *elf_header);
-uint32_t elf_get_entry(struct elf_header *elf_header);
 
 #ifdef __cplusplus
 }

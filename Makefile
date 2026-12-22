@@ -103,7 +103,6 @@ KBUILD_I686_LINK_ORDER := $(BUILD)/arch/i686/kernel.asm.o \
 	$(BUILD)/memory/memory.o \
 	$(BUILD)/arch/x86/io/io.asm.o \
 	$(BUILD)/loader/formats/elfloader.o \
-	$(BUILD)/loader/formats/elf.o \
 	$(BUILD)/arch/i686/gdt/gdt.o \
 	$(BUILD)/arch/i686/gdt/gdt.asm.o \
 	$(BUILD)/memory/heap/heap.o \
@@ -578,7 +577,7 @@ $(BUILD)/compile_commands.json: $(FILES) $(PROG_C_OBJECTS) scripts/gen-compile-c
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 .PHONY: help
 help:
-	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686|x86_64 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|path|ps2|rtc|resolve|environment|argv|memmap FUZZ_SECONDS=<seconds>'
+	@printf '%s\n' 'Targets: all iso test smoke analyze fuzz clean help menuconfig defconfig olddefconfig savedefconfig syscall-docs error-docs abi-lock debug run' 'Options: PROFILE=test|debug|release V=1 ARCH=i686|x86_64 KCFLAGS=<flags> TEST_JOBS=<jobs> FUZZ_TARGET=fat|elf|elf64|path|ps2|rtc|resolve|environment|argv|memmap FUZZ_SECONDS=<seconds>'
 
 user_programs: $(PROGRAM_TARGETS) $(GEN_CONFIG_ENV)
 user_programs_clean:

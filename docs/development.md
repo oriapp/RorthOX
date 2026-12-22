@@ -13,7 +13,7 @@ Three parsers read data that a program or a disk controls: the FAT16/VFAT driver
 Run one target for a while (needs `make all` first, and clang-18 with libFuzzer: `apt install clang-18 libclang-rt-18-dev`, or use `./ci/run.sh`):
 
 ```sh
-make fuzz FUZZ_TARGET=fat FUZZ_SECONDS=60      # fat, elf, path, ps2, rtc, resolve, environment, argv or memmap; the default is fat for 60 seconds
+make fuzz FUZZ_TARGET=fat FUZZ_SECONDS=60      # fat, elf, elf64, path, ps2, rtc, resolve, environment, argv or memmap; the default is fat for 60 seconds
 scripts/fuzz.sh run elf 600                    # the same without make
 ```
 

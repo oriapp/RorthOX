@@ -10,8 +10,8 @@
  * nothing allocated. A failed open gives back its own error (-ENOENT, -ENOTDIR, -EINVARG,
  * -ENOMEM, -EIO), which process_load_data() passes on. A file that is not an ELF file must be gone from the heap before
  * process_load_data() falls back to loading it as a flat binary (afterwards the flat binary's one
- * allocation is all that is live); a file with the ELF magic that is not a supported ELF file
- * (here a 64-bit one) is -EINVARG and is never tried as a flat binary (the file is opened once). With
+ * allocation is all that is live); an ELF file of another class (here a 64-bit one) is -EINFORMAT
+ * and is never loaded as a flat binary (that loader refuses the ELF magic: nothing is left). With
  * spawn's ELF-only flag the file that is not an ELF file is -EINFORMAT, opened once, nothing left. A good ELF file keeps
  * its object, a copy of its headers, the pointer array and one zeroed allocation per loaded segment
  * (and nothing else: the file buffer is freed) until elf_close(). A short fread (0 items, with
@@ -46,7 +46,7 @@ static struct elf_file *const untouched = (struct elf_file *)0x1234;
 // p_vaddr) holding p_filesz bytes of the file at p_vaddr % 4096 and zeroes everywhere else.
 static int owned_allocations(const char *what, struct elf_file *out)
 {
-    const struct elf_header *header = (const struct elf_header *)blank;
+    const struct elf32_ehdr *header = (const struct elf32_ehdr *)blank;
     const struct elf32_phdr *phdrs = (const struct elf32_phdr *)(blank + header->e_phoff);
     int loads = 0;
     char used[64] = {};
@@ -245,7 +245,7 @@ static int run_case(int which)
         return clean_failure(what, elf_load("0:/blank.elf", &out), -EINFORMAT, out);
     case BAD_CLASS:
         serve(class64, blank_size);
-        return clean_failure(what, elf_load("0:/blank.elf", &out), -EINVARG, out);
+        return clean_failure(what, elf_load("0:/blank.elf", &out), -EINFORMAT, out);
     case GOOD:
     {
         int res = elf_load("0:/blank.elf", &out);
@@ -254,9 +254,9 @@ static int run_case(int which)
             say("%s: elf_load returned %d\n", what, res);
             return 1;
         }
-        const struct elf_header *file_header = (const struct elf_header *)blank;
+        const struct elf32_ehdr *file_header = (const struct elf32_ehdr *)blank;
         if (host_open_files != 0 || !kalloc_is_live(out) || out->elf_memory ||
-            memcmp(elf_header(out), blank, sizeof(struct elf_header)) != 0 ||
+            memcmp(elf_header(out), blank, sizeof(struct elf32_ehdr)) != 0 ||
             memcmp(elf_program_headers(out), blank + file_header->e_phoff, file_header->e_phnum * 32) != 0)
         {
             say("%s: expected the file closed, the ELF object and its headers kept, the file buffer freed\n", what);
@@ -306,7 +306,13 @@ static int run_case(int which)
     {
         static struct process process;
         serve(class64, blank_size);
-        return refused_for_good(what, process_load_data("0:/blank.elf", &process, 0), -EINVARG);
+        int res = process_load_data("0:/blank.elf", &process, 0);
+        if (res != -EINFORMAT || process.ptr || process.elf_file)
+        {
+            say("%s: returned %d (expected %d), or a program was loaded\n", what, res, -EINFORMAT);
+            return 1;
+        }
+        return kalloc_live() == 0 && host_open_files == 0 ? 0 : (say("%s: %d allocations left\n", what, kalloc_live()), 1);
     }
     case NO_FALLBACK_SHORT:
     {
@@ -335,7 +341,7 @@ int main(int argc, char **argv)
     }
     int fd = open(argv[1], O_RDONLY);
     blank_size = fd < 0 ? -1 : read(fd, blank, sizeof(blank));
-    if (blank_size < (int)sizeof(struct elf_header) || blank_size == (int)sizeof(blank))
+    if (blank_size < (int)sizeof(struct elf32_ehdr) || blank_size == (int)sizeof(blank))
     {
         printf("elf-load: cannot read %s, or it is not 1 to %d bytes\n", argv[1], MAX_FILE - 1);
         return 2;

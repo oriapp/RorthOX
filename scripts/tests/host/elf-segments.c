@@ -17,7 +17,8 @@
  * A file with the ELF magic that is malformed
  * or unsupported (header fields, program header table, segment offsets and sizes, alignment,
  * the load window, overlapping or page-sharing segments, the entry point, PT_INTERP/PT_DYNAMIC,
- * any length from 4 to 51 bytes) must be refused with -EINVARG, must not be loaded as a flat
+ * any length from 4 to 51 bytes) must be refused with -EINVARG (another class or machine with
+ * -EINFORMAT, before the file is read), must not be loaded as a flat
  * binary, and must leave everything as it was. A file without the ELF magic still loads as a
  * flat binary. Every allocation and mapping of a good multi-segment load fails in turn and must
  * also leave everything as it was. Each case runs in its own process.
@@ -68,9 +69,9 @@ static int guard;
 
 static struct process *const untouched = (struct process *)0x1234;
 
-static struct elf_header *header(void)
+static struct elf32_ehdr *header(void)
 {
-    return (struct elf_header *)file;
+    return (struct elf32_ehdr *)file;
 }
 
 static struct elf32_phdr *phdr(int i)
@@ -110,7 +111,7 @@ static void make_good(void)
     {
         file[i] = (unsigned char)(i % 251 + 1);
     }
-    struct elf_header *h = header();
+    struct elf32_ehdr *h = header();
     memset(h, 0, 52 + 7 * 32);
     h->e_ident[0] = 0x7f;
     h->e_ident[1] = 'E';
@@ -239,7 +240,7 @@ static unsigned char *owner(const unsigned char *start, const unsigned char *end
 // The mappings of a loaded child, checked against the program headers of file[]. 0 = pass.
 static int check_segments(const char *what, struct process *child)
 {
-    struct elf_header *h = header();
+    struct elf32_ehdr *h = header();
     struct paging_4gb_chunk *dir = child->task->page_directory;
     struct elf_file *elf = child->elf_file;
     int used[HOST_MAX_MAP_LOG] = {};
@@ -387,7 +388,7 @@ static int good_case(const char *what)
     }
     // The file buffer is gone; the headers stay, read from wherever e_phoff put the table.
     struct elf_file *elf = out->elf_file;
-    if (elf->elf_memory || memcmp(elf_header(elf), file, sizeof(struct elf_header)) ||
+    if (elf->elf_memory || memcmp(elf_header(elf), file, sizeof(struct elf32_ehdr)) ||
         memcmp(elf_program_headers(elf), phdr(0), header()->e_phnum * sizeof(struct elf32_phdr)))
     {
         say("%s: the file buffer was kept, or the kept headers differ from the file's\n", what);
@@ -504,7 +505,7 @@ static int fault_case(int fault, int n)
 static const char *make_bad(int which)
 {
     make_good();
-    struct elf_header *h = header();
+    struct elf32_ehdr *h = header();
     switch (which)
     {
     case 0: h->e_ident[EI_CLASS] = ELFCLASSNONE; return "class 0";
@@ -634,9 +635,12 @@ static int run_bad(int which, int where)
 {
     char what[160];
     const char *name = make_bad(which);
-    guard = where;
-    host_snprintf(what, sizeof(what), "malformed: %s%s", name, guard_names[where]);
-    return bad_case(what, -EINVARG);
+    // Another class or machine is not a program here: refused with -EINFORMAT before the file
+    // buffer exists, so there is nothing for the guard pages to guard.
+    int other_arch = header()->e_ident[EI_CLASS] != ELFCLASS32 || header()->e_machine != EM_386;
+    guard = other_arch ? KALLOC_GUARD_NONE : where;
+    host_snprintf(what, sizeof(what), "malformed: %s%s", name, guard_names[guard]);
+    return bad_case(what, other_arch ? -EINFORMAT : -EINVARG);
 }
 
 static int run_short(int length, int where)

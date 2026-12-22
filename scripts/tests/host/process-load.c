@@ -315,7 +315,7 @@ int main(int argc, char **argv)
     }
     int fd = open(argv[1], O_RDONLY);
     blank_size = fd < 0 ? -1 : read(fd, blank, sizeof(blank));
-    if (blank_size < (int)sizeof(struct elf_header) || blank_size == (int)sizeof(blank))
+    if (blank_size < (int)sizeof(struct elf32_ehdr) || blank_size == (int)sizeof(blank))
     {
         printf("process-load: cannot read %s, or it is not 1 to %d bytes\n", argv[1], MAX_FILE - 1);
         return 2;

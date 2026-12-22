@@ -238,7 +238,10 @@ void IRQ_ON_AND_PAUSE(void)
         exit(5);
     task_wake_sleepers(++now);
 }
-struct elf_header *elf_header(struct elf_file *file) { return 0; }
+struct elf32_ehdr *elf_header(struct elf_file *file)
+{
+    return 0;
+}
 void print(const char *str) {}
 void PANIC(const char *msg, const char *file, int line)
 {

@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#include "elf.h"
+#include <asm/elf.h>
 #include "config.h"
 
 #ifdef __cplusplus
@@ -22,8 +22,8 @@ struct elf_file
     void *elf_memory;
 
     // Copies of the ELF header and its program header table (one allocation), kept until elf_close
-    struct elf_header *header;
-    struct elf32_phdr *phdrs;
+    Elf_Ehdr *header;
+    Elf_Phdr *phdrs;
 
     // The virtual base address of this binary
     void *virtual_base_address;
@@ -42,10 +42,10 @@ void *elf_virtual_base(struct elf_file *file);
 void *elf_virtual_end(struct elf_file *file);
 void *elf_phys_base(struct elf_file *file);
 void *elf_phys_end(struct elf_file *file);
-struct elf_header *elf_header(struct elf_file *file);
-struct elf32_phdr *elf_program_headers(struct elf_file *file);
-struct elf32_phdr *elf_program_header(struct elf_file *file, int index);
-void *elf_phdr_segment_address(struct elf_file *file, struct elf32_phdr *phdr);
+Elf_Ehdr *elf_header(struct elf_file *file);
+Elf_Phdr *elf_program_headers(struct elf_file *file);
+Elf_Phdr *elf_program_header(struct elf_file *file, int index);
+void *elf_phdr_segment_address(struct elf_file *file, Elf_Phdr *phdr);
 int elf_load(const char *filename, struct elf_file **file_out);
 void elf_close(struct elf_file *file);
 

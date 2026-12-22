@@ -1,7 +1,7 @@
 /*
  * Host check for scripts/tests/elf-limit.sh: an ELF file above ELF_FILE_LIMIT_BYTES (config.mk) is
- * refused with -ENOMEM before its buffer is allocated and before anything past the ELF magic is
- * read.
+ * refused with -ENOMEM before its buffer is allocated and before anything past its class and
+ * machine is read.
  *
  * Builds the real kernel/loader/formats/elfloader.c, kernel/task/process.c, kernel/task/task.c
  * and kernel/isr80h/process.c with the host C compiler, with the stand-ins of
@@ -14,8 +14,8 @@
  * Refused loads: elf_load() and process_load() return -ENOMEM, leave their output pointer alone,
  * close the file and free everything (process_load: the task list, slots and heap as before), the
  * first read is at most an ELF header, no allocation request is above EARLY_REQUEST_LIMIT (only the
- * loader's own objects come before the refusal), and after the first read nothing is allocated or
- * read. The file is
+ * loader's own objects come before the refusal), after the first read nothing is allocated, and
+ * nothing past the class and machine (ELF_IDENT_PREFIX_SIZE bytes) is read. The file is
  * opened once: a too-large ELF file is never tried as a flat binary. A file of exactly the limit
  * loads, its buffer is the limit, every byte is read, and the buffer is gone once the segments are
  * copied out. A file without the ELF magic above the
@@ -216,13 +216,14 @@ static void ledger_line(const char *what, uint32_t size, int res, int want)
 // What every refused ELF load must show in the ledger.
 static int refused_early(const char *what)
 {
-    if (first_read > sizeof(struct elf_header))
+    if (first_read > sizeof(struct elf32_ehdr))
         FAIL("the first read asked for %llu bytes, more than an ELF header", first_read);
     if (late_allocations)
         FAIL("%d allocation request(s) after the first read (last: %llu bytes)", late_allocations,
              late_allocation_size);
-    if (late_reads)
-        FAIL("%d read(s) after the first read, %llu bytes read in all", late_reads, read_bytes);
+    if (read_bytes > ELF_IDENT_PREFIX_SIZE)
+        FAIL("%llu bytes read, more than the class and machine (%d read(s) after the first)", read_bytes,
+             late_reads);
     if (file_sized_requests)
         FAIL("%llu allocation request(s) of the file size or more", file_sized_requests);
     if (largest_request > EARLY_REQUEST_LIMIT)
@@ -257,7 +258,7 @@ static int run_elf_load(int which, const char *what)
         if (largest_request != LIMIT || file_sized_requests != 1 || out->in_memory_size != LIMIT)
             FAIL("largest request %llu, %llu of the file size (in_memory_size %u), expected one buffer of %u",
                  largest_request, file_sized_requests, out->in_memory_size, LIMIT);
-        if (read_bytes != LIMIT || memcmp(elf_header(out), file_data, sizeof(struct elf_header)))
+        if (read_bytes != LIMIT || memcmp(elf_header(out), file_data, sizeof(struct elf32_ehdr)))
             FAIL("%llu bytes read, expected the whole file of %u bytes and its header kept", read_bytes, LIMIT);
         if (host_open_files)
             FAIL("the file was left open");
@@ -356,7 +357,7 @@ int main(int argc, char **argv)
 {
     int fd = argc == 2 ? open(argv[1], O_RDONLY) : -1;
     blank_size = fd < 0 ? -1 : read(fd, blank, sizeof(blank));
-    if (blank_size < (int)sizeof(struct elf_header) || blank_size == (int)sizeof(blank))
+    if (blank_size < (int)sizeof(struct elf32_ehdr) || blank_size == (int)sizeof(blank))
     {
         printf("usage: elf-limit <blank.elf> (1 to %d bytes)\n", (int)sizeof(blank) - 1);
         return 2;
