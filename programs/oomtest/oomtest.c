@@ -224,7 +224,7 @@ int main(int argc, char **argv)
             break;
         }
         plugs[plug_count] = malloc(length * BLOCK);
-        if (plugs[plug_count] != (void *)(start * BLOCK))
+        if (plugs[plug_count] != (void *)(uintptr_t)(start * BLOCK))
         {
             plug_count++;
             setup = 2;
@@ -246,7 +246,7 @@ int main(int argc, char **argv)
     if (!setup && length > want_free)
     {
         filler = malloc((length - want_free) * BLOCK);
-        if (filler != (void *)(start * BLOCK))
+        if (filler != (void *)(uintptr_t)(start * BLOCK))
         {
             setup = 4;
         }

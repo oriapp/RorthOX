@@ -95,6 +95,13 @@ jobs:
           read -r manifest < build/ci/production.sha256
           cp build/ci/production.tar.gz "$RUNNER_TEMP/production.tar.gz"
           echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+      # The x86-64 kernel, programs and image build into out/x86_64/; nothing tests them yet.
+      - name: Build x86-64
+        env:
+          RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
+        run: |
+          ./ci/run.sh make ARCH=x86_64 all
+          ./ci/run.sh make ARCH=x86_64 PROFILE=release all
       # actions/upload-artifact v6
       - name: Upload production build
         if: steps.package.outcome == 'success'

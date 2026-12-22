@@ -2,3 +2,5 @@ prog-y := libtest
 libtest-y := libtest.o
 image := test
 ccflags-y := -I$(srctree)/kernel
+# i686 assembly; ported to x86-64 later.
+arch := i686

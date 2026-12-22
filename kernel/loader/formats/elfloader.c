@@ -171,17 +171,17 @@ static int elf_process_phdr_pt_load(struct elf_file *elf_file, struct elf32_phdr
         memcpy((uint8_t *)memory + page_offset, (uint8_t *)elf_memory(elf_file) + phdr->p_offset, phdr->p_filesz);
     }
 
-    if (elf_file->virtual_base_address >= (void*) phdr->p_vaddr || elf_file->virtual_base_address == 0x00)
+    if (elf_file->virtual_base_address >= (void *)(uintptr_t)phdr->p_vaddr || elf_file->virtual_base_address == 0x00)
     {
-        elf_file->virtual_base_address = (void*) phdr->p_vaddr;
+        elf_file->virtual_base_address = (void *)(uintptr_t)phdr->p_vaddr;
 
         elf_file->physical_base_address = (uint8_t *)memory + page_offset;
     }
 
     unsigned int end_virtual_address = phdr->p_vaddr + phdr->p_memsz;
-    if (elf_file->virtual_end_address <= (void*)(end_virtual_address) || elf_file->virtual_end_address == 0x00)
+    if (elf_file->virtual_end_address <= (void *)(uintptr_t)end_virtual_address || elf_file->virtual_end_address == 0x00)
     {
-        elf_file->virtual_end_address = (void*) end_virtual_address;
+        elf_file->virtual_end_address = (void *)(uintptr_t)end_virtual_address;
         elf_file->physical_end_address = (uint8_t *)memory + page_offset + phdr->p_memsz;
     }
     return 0;

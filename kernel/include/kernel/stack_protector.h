@@ -11,6 +11,11 @@ extern "C"
 // The panic message of a stack protector hit. Defined only here.
 #define STACK_SMASH_MESSAGE "stack smashing detected"
 
+// A terminator canary: bytes 00 0D FF 0A in memory (NUL, CR, 0xFF, LF), so a string copy that
+// runs over a buffer stops at the first byte and can't write the canary back. It stays when the
+// CPU has no TSC.
+#define STACK_GUARD_DEFAULT 0x0aff0d00u
+
 // The guard the compiler's canary checks compare with (-mstack-protector-guard=global). Its low
 // byte is always 0 and it is never 0. Never log it or copy it to user space.
 extern uintptr_t __stack_chk_guard;

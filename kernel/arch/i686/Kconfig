@@ -1,14 +1,1 @@
-menu "Consoles"
-
-config DEBUGCON
-    bool "QEMU debug console"
-    help
-      Send kernel diagnostics to the QEMU debug console.
-
-config SERIAL
-    bool "Serial console"
-    default y
-    help
-      Send kernel diagnostics to the PC serial port.
-
-endmenu
+source "kernel/arch/x86/Kconfig"

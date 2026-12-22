@@ -23,7 +23,7 @@ build_tree_copy() {
     while IFS= read -r source; do
         mkdir -p "$dest/$(dirname "$source")"
         cp -p "$source" "$dest/$source"
-    done < <(find kernel programs \( -name Kbuild -o -name Kconfig -o -name Kconfig.debug -o -name linker.ld -o -path 'kernel/arch/i686/Makefile' \))
+    done < <(find kernel programs \( -name Kbuild -o -name Kconfig -o -name Kconfig.debug -o -name linker.ld -o -path 'kernel/arch/*/Makefile' -o -path 'kernel/arch/*/config.mk' \))
 }
 
 CFG="$OUT/config"

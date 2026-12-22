@@ -3,3 +3,5 @@ syscheck-y := syscheck.o rawcall.o
 image := test
 ccflags-y := -I$(srctree)/kernel
 rawcall.o-src := ../filetest/rawcall.asm
+# i686 assembly; ported to x86-64 later.
+arch := i686

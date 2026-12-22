@@ -3,11 +3,6 @@
 #include "include/kernel/fpu.h"
 #include "include/kernel/sys.h"
 
-// A terminator canary: bytes 00 0D FF 0A in memory (NUL, CR, 0xFF, LF), so a string copy that
-// runs over a buffer stops at the first byte and can't write the canary back. It stays when the
-// CPU has no TSC.
-#define STACK_GUARD_DEFAULT 0x0aff0d00u
-
 // Not static and not const: protected functions load these 4 bytes by symbol. Initialised data,
 // so both boot paths load it from kernel.bin and the .bss clear in kernel.asm doesn't touch it.
 uintptr_t __stack_chk_guard = STACK_GUARD_DEFAULT;

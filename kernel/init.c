@@ -7,10 +7,10 @@
 #include "include/kernel/errname.h"
 #include "include/kernel/sys.h"
 
-// kernel/arch/i686/linker.ld checks the table holds whole entries of this size.
-_Static_assert(sizeof(struct initcall) == 8, "an initcall entry must be 8 bytes, as kernel/arch/i686/linker.ld says");
+// The linker script (kernel/arch/<arch>/linker.ld) checks the table holds whole entries of this size.
+_Static_assert(sizeof(struct initcall) == 2 * sizeof(void *), "an initcall entry must be two pointers, as the linker script says");
 
-// kernel/arch/i686/linker.ld: the table, level 1 first
+// The linker script: the table, level 1 first
 extern const struct initcall __initcall_start[];
 extern const struct initcall __initcall_end[];
 

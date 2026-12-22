@@ -1,0 +1,67 @@
+ENTRY(_start)
+OUTPUT_FORMAT(elf64-x86-64)
+INCLUDE rorthox-config.ld
+SECTIONS
+{
+    /* The 32-bit entry code runs before paging, at its physical address. */
+    . = KERNEL_LOAD_ADDRESS;
+    .boot32 : ALIGN(4096)
+    {
+        *(.boot32)
+    }
+
+    /* The rest runs in the top 2 GiB (-mcmodel=kernel) and is loaded right after .boot32:
+       physical address p is at KERNEL_VIRTUAL_BASE + p. Each section starts on a page, so
+       paging can give each its own permissions. */
+    . = ALIGN(4096) + KERNEL_VIRTUAL_BASE;
+    .text : AT(ADDR(.text) - KERNEL_VIRTUAL_BASE) ALIGN(4096)
+    {
+        *(.text .text.*)
+    }
+
+    .asm : AT(ADDR(.asm) - KERNEL_VIRTUAL_BASE) ALIGN(4096)
+    {
+        *(.asm)
+    }
+
+    .rodata : AT(ADDR(.rodata) - KERNEL_VIRTUAL_BASE) ALIGN(4096)
+    {
+        *(.rodata .rodata.*)
+
+        /* The initcall table (kernel/include/kernel/init.h): 16-byte entries here, level 1 to
+           7, link order inside a level. */
+        . = ALIGN(8);
+        __initcall_start = .;
+        KEEP(*(.initcall1.init))
+        KEEP(*(.initcall2.init))
+        KEEP(*(.initcall3.init))
+        KEEP(*(.initcall4.init))
+        KEEP(*(.initcall5.init))
+        KEEP(*(.initcall6.init))
+        KEEP(*(.initcall7.init))
+        . = ALIGN(8);
+        __initcall_end = .;
+    }
+
+    .data : AT(ADDR(.data) - KERNEL_VIRTUAL_BASE) ALIGN(4096)
+    {
+        *(.data .data.*)
+    }
+
+    .bss : AT(ADDR(.bss) - KERNEL_VIRTUAL_BASE) ALIGN(4096)
+    {
+        __bss_start = .;
+        *(COMMON)
+        *(.bss .bss.*)
+        __bss_end = .;
+    }
+}
+
+ASSERT((__initcall_end - __initcall_start) % 16 == 0, "the initcall table must hold whole 16-byte entries")
+
+/* The boot sector jumps to KERNEL_LOAD_ADDRESS. A Multiboot header must be 32-bit aligned and
+   lie entirely within the first 8192 bytes of the file. */
+ASSERT(__bss_end - KERNEL_VIRTUAL_BASE <= KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE, ".bss overlaps the boot stack")
+ASSERT(_start == KERNEL_LOAD_ADDRESS, "_start must be at KERNEL_LOAD_ADDRESS")
+ASSERT(DEFINED(multiboot_header) ? multiboot_header % 4 == 0 : 1, "Multiboot header must be 4-byte aligned")
+ASSERT(DEFINED(multiboot_header) ? multiboot_header >= KERNEL_LOAD_ADDRESS && multiboot_header + 32 <= KERNEL_LOAD_ADDRESS + 8192 : 1, "Multiboot header must be in the first 8192 bytes")

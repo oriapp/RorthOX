@@ -38,13 +38,8 @@ PROGRAM_LOAD_LIMIT = 0x500000
 USER_STACK_TOP = 0x3FF000
 USER_STACK_SIZE = 16384
 
-# Selectors follow the GDT slot order in kernel/kernel.c.
-# GDT selectors and syscall interrupt vector
-KERNEL_CODE_SELECTOR = 0x08
-KERNEL_DATA_SELECTOR = 0x10
-USER_CODE_SELECTOR = 0x1b
-USER_DATA_SELECTOR = 0x23
-TSS_SELECTOR = 0x28
+# GDT selectors and the kernel's virtual base are per architecture: kernel/arch/<arch>/config.mk.
+# Syscall interrupt vector
 SYSCALL_VECTOR = 0x80
 PIC_MASTER_VECTOR_BASE = 0x20
 PIC_SLAVE_VECTOR_BASE = 0x28

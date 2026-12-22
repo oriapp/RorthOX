@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Reject floating-point and vector instructions outside the FPU context module."""
 
+import os
 import re
 import subprocess
 import sys
+
+# The objdump of the kernel's architecture (the Makefile passes $(CROSS_COMPILE)objdump).
+OBJDUMP = os.environ.get("OBJDUMP", "i686-elf-objdump")
+# The one object allowed to save and restore FPU state (the Makefile passes it; none if unset).
+FPU_OBJECT = os.environ.get("FPU_OBJECT")
 
 # Operand registers catch SSE/MMX instructions even when their mnemonics are
 # shared with integer instructions (for example movd). The second expression
@@ -22,7 +28,7 @@ data_section = re.compile(r"^(?:\.data(?:\..*)?|\.rodata(?:\..*)?|\.bss(?:\..*)?
 
 def disassembly(obj):
     header = subprocess.run(
-        ["i686-elf-objdump", "-h", obj], check=True, capture_output=True, text=True
+        [OBJDUMP, "-h", obj], check=True, capture_output=True, text=True
     ).stdout
     sections = set()
     for name, flag_text in section.findall(header):
@@ -37,7 +43,7 @@ def disassembly(obj):
         raise ValueError(f"{obj}: no executable or .asm section to inspect")
     for name in sorted(sections):
         output = subprocess.run(
-            ["i686-elf-objdump", "-D", "-M", "intel", "-j", name, obj],
+            [OBJDUMP, "-D", "-M", "intel", "-j", name, obj],
             check=True, capture_output=True, text=True
         ).stdout
         for line in output.splitlines():
@@ -56,9 +62,7 @@ def main(objects):
         raise ValueError("pass the complete kernel object list")
     violations = []
     for obj in objects:
-        normalized = obj.removeprefix("./")
-        in_fpu = (normalized in {"build/arch/fpu.asm.o", "build/arch/i686/fpu.asm.o"} or
-                  re.fullmatch(r"out/(?:debug|release)/build/arch/(?:i686/)?fpu\.asm\.o", normalized) is not None)
+        in_fpu = FPU_OBJECT is not None and os.path.normpath(obj) == os.path.normpath(FPU_OBJECT)
         for name, line, instruction in disassembly(obj):
             opcode = instruction.split()[0].lower()
             if fp_register.search(instruction) or fp_opcode.fullmatch(opcode):

@@ -15,9 +15,10 @@ OPTION = re.compile(r'[A-Z][A-Z0-9_]*')
 # The most argument words a syscall can take; the kernel header passes it on as SYSCALL_MAX_ARGS.
 MAX_ARGS = 6
 # The bytes of one argument word (one register) on each architecture the generator knows.
-WORD_BYTES = {'i686': 4}
+WORD_BYTES = {'i686': 4, 'x86_64': 8}
 # The scalars wider than a word on some architecture, with their bytes. On i686 each takes two
-# words, low then high (the order of Linux i386); every other argument takes one.
+# words, low then high (the order of Linux i386); every other argument takes one. On x86_64 every
+# argument is one word.
 WIDE = {'int64_t': 8, 'uint64_t': 8}
 
 # The values each scalar type can hold, for _In_range_.

@@ -4,10 +4,24 @@ The root Makefile reads `kernel/**/Kbuild` and `programs/*/Kbuild`. Run
 `make all` for the test profile, or `make PROFILE=debug all` and
 `make PROFILE=release all` for the other profiles. `make -j all` builds
 independent objects and programs in parallel. `make clean` removes all profiles.
-`make help` lists the available targets and overrides. `ARCH=i686` is the
-supported target. `KCFLAGS=-DNAME` adds one-off kernel flags, `V=1` shows
+`make help` lists the available targets and overrides. `KCFLAGS=-DNAME` adds
+one-off kernel flags, `V=1` shows
 commands instead of short build messages, and `TEST_JOBS=1` runs tests
 sequentially.
+
+## Architectures
+
+`ARCH=i686` (the default) and `ARCH=x86_64` pick the CPU. The x86-64 kernel
+builds (ELF64, a 32-bit entry at 0x100000 and the rest linked in the top 2 GiB)
+but doesn't boot yet: its `_start` halts. A tree's own build (`bin/`, `build/`,
+`programs/*/build` and `out/<profile>/`) is for one architecture, the one the
+first `make` after `make clean` used (kept in `build/config/arch`). `make
+ARCH=<other>` builds that architecture's kernel, programs and image into
+`out/<other>/<profile>/`; `make test`, `smoke`, `debug`, `run` and `replay`
+use only the tree's own. Each
+architecture has a `kernel/arch/<arch>/Makefile` (compiler and flags) and
+`config.mk` (GDT selectors, the kernel's virtual base). Programs with
+assembly for one CPU say `arch := i686` in their `Kbuild`.
 
 ## Kernel
 
@@ -23,7 +37,7 @@ Directory-local compiler options use `ccflags-y += -I ./kernel/disk`.
 Per-file options use `CFLAGS_probe.o := -DPROBE` in that object's directory
 `Kbuild`; the Makefile assigns fat16's `-Os` by its object path. The common
 flags are `KBUILD_CFLAGS`, and architecture options live in
-`kernel/arch/i686/Makefile`. The assembler config includes are explicit
+`kernel/arch/<arch>/Makefile`. The assembler config includes are explicit
 Makefile prerequisites because NASM `-MD` does not list `%include` files.
 
 `scripts/Kbuild.include` remembers each expanded build command beside the

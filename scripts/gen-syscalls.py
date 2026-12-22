@@ -13,12 +13,12 @@ def arg_word(row, index, word_bytes):
     """The C expression for argument index of row in struct syscall_args *args: one word as it
     is, a wider argument from its words, low word first. Each word goes through uint32_t, so a
     64-bit host build ignores bits above a word."""
-    # The uint32_t casts below take a word as 32 bits: a wider word needs them changed first.
-    assert word_bytes == 4, 'arg_word knows 4-byte words only'
     fact = row['types'][index]
     first, words = fact['word'], fact['bytes'] // word_bytes
     if words == 1:
         return f'((args)->arg[{first}])'
+    # The uint32_t casts below take a word as 32 bits: a wider word needs them changed first.
+    assert word_bytes == 4, 'arg_word knows 4-byte words only'
     shift = 8 * word_bytes
     return '(' + ' | '.join(f'(uint64_t)(uint32_t)(args)->arg[{first + i}]' + (f' << {shift * i}' if i else '')
                             for i in range(words)) + ')'
@@ -240,6 +240,21 @@ def user_asm(rows, profiles):
     return '\n'.join(lines)
 
 
+def user_asm_x86_64(rows, profiles):
+    """One stub per user function: the System V arguments are already in rdi, rsi, rdx, rcx, r8
+    and r9; syscall takes the fourth in r10, as it overwrites rcx (and r11) with the return
+    state. The callee-saved rbx, rbp and r12-r15 stay untouched."""
+    lines = ['; Written by scripts/gen-syscalls.py from include/rorthox/syscalls.tbl. Do not edit.',
+             '%include "rorthox-config.inc"', '[BITS 64]', '', 'section .asm', '']
+    for row in rows:
+        if row['profile'] not in profiles or row['function'] == '-':
+            continue
+        lines += [f"global {row['function']}:function", f"{row['function']}:"]
+        lines += ['    mov r10, rcx'] if row['nwords'] >= 4 else []
+        lines += [f"    mov eax, SYSCALL_{row['name'].upper()}", '    syscall', '    ret', '']
+    return '\n'.join(lines)
+
+
 def docs(rows):
     lines = ['# Syscalls', '',
              'A program calls `int 0x80` with the syscall number in `eax` and argument words 1-6 in `ebx`, `ecx`, `edx`, `esi`, `edi` and `ebp`, in declaration order.',
@@ -321,7 +336,8 @@ def main():
         write_if_changed(args.out / f'rorthox-syscalls.{ext}', '\n'.join(lines) + '\n')
     write_if_changed(args.out / 'rorthox-syscall-kernel.h', kernel_header(rows, profiles, args.arch))
     write_if_changed(args.out / 'rorthox-syscalls-user.h', user_header(rows, profiles))
-    write_if_changed(args.out / 'rorthox-syscalls.asm', user_asm(rows, profiles))
+    write_if_changed(args.out / 'rorthox-syscalls.asm',
+                     user_asm_x86_64(rows, profiles) if args.arch == 'x86_64' else user_asm(rows, profiles))
     write_if_changed(args.out / 'rorthox-syscall-types.h', types_header(rows, profiles))
     if args.docs:
         args.docs.parent.mkdir(parents=True, exist_ok=True)

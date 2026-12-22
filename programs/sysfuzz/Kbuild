@@ -2,3 +2,5 @@ prog-y := sysfuzz
 sysfuzz-y := sysfuzz.o rawcall.o
 image := test
 rawcall.o-src := ../filetest/rawcall.asm
+# i686 assembly; ported to x86-64 later.
+arch := i686

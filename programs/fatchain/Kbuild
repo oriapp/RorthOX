@@ -1,3 +1,5 @@
 prog-y := fatchain
 fatchain-y := fatchain.o pattern.asm.o
 image := test
+# i686 assembly; ported to x86-64 later.
+arch := i686

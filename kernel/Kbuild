@@ -1,7 +1,7 @@
-head-y := arch/i686/kernel.asm.o
+head-y := arch/$(ARCH)/kernel.asm.o
 obj-y += kernel.o
 obj-y += init.o
-obj-y += arch/i686/
+obj-y += arch/$(ARCH)/
 obj-y += arch/x86/
 obj-y += interrupt/
 obj-y += panic.o

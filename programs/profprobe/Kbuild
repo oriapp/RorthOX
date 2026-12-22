@@ -1,3 +1,5 @@
 prog-y := profprobe
 profprobe-y := profprobe.o
 image := test
+# i686 assembly; ported to x86-64 later.
+arch := i686
