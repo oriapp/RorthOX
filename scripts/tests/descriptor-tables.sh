@@ -82,7 +82,7 @@ if [ "$RORTHOX_ARCH" = x86_64 ]; then
     check "IDT: DPL 3 only for #BP and #OF"                      "$r" "PASS idt_dpl" line
     check "IDT: IST 1 #DF, 2 NMI, 3 #MC, 0 for the rest"         "$r" "PASS idt_ist" line
     check "no kernel panic (debugcon)"                           "$OUT/debugcon.log" "$Q_PANIC" absent
-    check_that "LDTR: no LDT (null selector)"                     ldtr_null "$OUT/monitor.log"
+    check_that "LDTR: no LDT (null selector) $(grep -a '^LDT=' "$OUT/monitor.log" | tail -n 1)" ldtr_null "$OUT/monitor.log"
     check_that "both 8259s mask every line" test "$(grep -aEc '^pic[01]: .* imr=ff ' "$OUT/monitor.log")" = 2
     finish descriptor-tables
     exit 0
@@ -182,7 +182,7 @@ check "TR selector is the TSS selector"                 "$r" "PASS tr_selector" 
 check "TR base is the tss object"                       "$r" "PASS tr_base" line
 check "TR limit is 104 - 1 = 0x67"                      "$r" "PASS tr_limit" line
 check "TSS descriptor busy in memory after LTR"         "$r" "PASS tss_descriptor_busy" line
-check_that "LDTR: no LDT (null selector)"               ldtr_null "$OUT/monitor.log"
+check_that "LDTR: no LDT (null selector) $(grep -a '^LDT=' "$OUT/monitor.log" | tail -n 1)" ldtr_null "$OUT/monitor.log"
 check "no kernel panic (debugcon)"                      "$OUT/debugcon.log" "$Q_PANIC" absent
 check_that "shell ready after the debugger left"        test "$ready" = 0
 check_that "blank.elf ran from the shell and exited with status 0" test "$blank" = 0
