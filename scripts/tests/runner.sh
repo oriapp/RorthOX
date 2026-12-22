@@ -37,6 +37,8 @@
 
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# Fixture runs check the legacy listing; individual cases below select x86_64 explicitly.
+export RORTHOX_TEST_ARCH=i686
 runner="$PWD/scripts/run-tests.sh"
 OUT=${RORTHOX_TEST_ROOT:-build/tests}/runner
 rm -rf "$OUT"
@@ -266,6 +268,23 @@ expect "--list prints the selection" \
 run list --list
 expect "--list with no tests: smoke and scripts/tests" \
     '[ "$status" -eq 0 ] && [ "$(head -n 1 "$OUT/list.log")" = scripts/smoke.sh ] && grep -Fxq scripts/tests/runner.sh "$OUT/list.log"'
+echo "runner: architecture skip entries"
+printf 'scripts/smoke.sh x86_64 not ported yet (10G)\n' > "$tmp/arch-skip.tbl"
+RORTHOX_ARCH_SKIP_TABLE="$tmp/arch-skip.tbl" RORTHOX_TEST_ARCH=x86_64 run arch-skip scripts/smoke.sh "$fx/pass.sh"
+expect "listed skip counts and reason" '[ "$status" -eq 0 ] && grep -Fxq "SKIPPED: scripts/smoke.sh (not ported yet (10G))" "$OUT/arch-skip.log" && grep -Fxq "=== 1 passed, 0 failed, 1 skipped" "$OUT/arch-skip.log"'
+expect "JSON and summary include the skip reason" 'python3 -B - "$roots/arch-skip/runs/run."* <<'"'"'PY'"'"'
+import json, pathlib, sys
+run = pathlib.Path(sys.argv[1])
+data = json.loads((run / "results.json").read_text())
+assert data["skipped"] == 1 and data["passed"] == 1
+assert data["tests"][0]["reason"] == "not ported yet (10G)"
+assert "not ported yet (10G)" in (run / "summary.md").read_text()
+PY'
+RORTHOX_ARCH_SKIP_TABLE="$tmp/arch-skip.tbl" RORTHOX_TEST_ARCH=x86_64 run arch-list --list scripts/smoke.sh "$fx/pass.sh"
+expect "--list names skip and architecture counts" '[ "$status" -eq 0 ] && grep -Fxq "scripts/smoke.sh [skipped: not ported yet (10G)]" "$OUT/arch-list.log" && grep -Fxq "# x86_64: 1 runnable, 1 skipped" "$OUT/arch-list.log"'
+printf 'scripts/tests/no-such-test.sh x86_64 not ported yet (10G)\n' >> "$tmp/arch-skip.tbl"
+RORTHOX_ARCH_SKIP_TABLE="$tmp/arch-skip.tbl" RORTHOX_TEST_ARCH=x86_64 run arch-invalid "$fx/pass.sh"
+expect "unknown table entry fails before any test starts" '[ "$status" -eq 2 ] && ! grep -q "^=== " "$OUT/arch-invalid.log"'
 echo "runner: 5. other ways out"
 # leave: passes, leaving a child that ignores TERM. chatty: waits for hang to start, then prints
 # more than a pipe holds.
@@ -372,6 +391,8 @@ echo "runner: 6. file names CI can't upload"
 mkdir -p "$tmp/top/scripts"
 cp "$runner" "$tmp/top/scripts/run-tests.sh"
 cp scripts/run-tests.py scripts/test-timings.json scripts/qemu-accel.sh "$tmp/top/scripts/"
+mkdir -p "$tmp/top/scripts/tests"
+: > "$tmp/top/scripts/tests/arch-skip.tbl"
 printf 'echo pass\n' > "$fx/bad:name.sh"
 cat > "$fx/odd-output.sh" <<'EOF'
 touch "$RORTHOX_TEST_ROOT/a?b" "$RORTHOX_TEST_ROOT/c"$'\r'"d"

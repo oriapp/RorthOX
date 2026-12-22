@@ -2,6 +2,7 @@
 """Compare complete TCG and KVM sharded runs (stdlib only)."""
 import json
 import math
+import os
 import pathlib
 import re
 import runpy
@@ -88,6 +89,12 @@ def main(args):
     if not valid:
         raise Invalid('usage: ci-parity.py TCG_ARTIFACTS KVM_ARTIFACTS EXPECTED_TESTS [SUMMARY] [--tests-dir DIR]')
     tests_dir = args[-1] if args[-2] == '--tests-dir' else 'scripts/tests'
+    arch_skips = runpy.run_path(str(pathlib.Path(__file__).with_name('run-tests.py')))['load_skips']
+    try:
+        allowed = arch_skips(str(pathlib.Path(tests_dir) / 'arch-skip.tbl'), str(pathlib.Path(tests_dir).parent.parent)) if (pathlib.Path(tests_dir) / 'arch-skip.tbl').exists() else {}
+    except Exception as error:
+        raise Invalid(f'invalid architecture skip table: {error}') from error
+    arch = os.environ.get('RORTHOX_ARCH', 'i686')
     callers = runpy.run_path(str(pathlib.Path(__file__).with_name('tcg_only.py')))['callers']
     found = set(callers(tests_dir))
     if found != TCG_ONLY:
@@ -109,6 +116,9 @@ def main(args):
         if (name in TCG_ONLY and expected is not None and actual is not None and
                 expected[0] == 'passed' and actual[0] == 'skipped'):
             tcg_only.add(name)
+            continue
+        if (name, arch) in allowed and expected is not None and actual is not None and \
+                expected[0] == actual[0] == 'skipped':
             continue
         if expected is None or actual is None or expected[0] != actual[0] or actual[0] != 'passed':
             differences.append(f'{name}: TCG {expected[0] if expected else "missing"}, '

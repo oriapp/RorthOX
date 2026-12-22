@@ -543,6 +543,23 @@ with tempfile.TemporaryDirectory() as temp:
     extra.unlink()
     subset = 'scripts/smoke.sh scripts/tests/pic.sh'
     selected('subset', 'one test plus smoke', subset, 'success', True)
+    x64 = results / 'results-x86-64/results.json'
+    x64.parent.mkdir()
+    env = dict(os.environ, X86_RESULT='success', SELECT_RESULT='success', SELECT_MODE='subset',
+               SELECT_REASON='one test plus smoke', SELECT_TESTS=subset)
+    def x64_check(passes):
+        output = subprocess.run(['python3', '-B', str(aggregate), str(results), 'success', 'success'],
+                                capture_output=True, text=True, env=env)
+        assert (output.returncode == 0) == passes, output.stdout + output.stderr
+    x64_check(False)  # A green job without a report is incomplete.
+    x64.write_text(json.dumps({'selected': 2, 'passed': 1, 'failed': 0, 'skipped': 1,
+        'accelerator': 'tcg', 'tests': [{'name': 'scripts/smoke.sh', 'result': 'skipped',
+        'reason': 'not ported yet (10G)'}, {'name': 'scripts/tests/pic.sh', 'result': 'passed'}]}))
+    x64_check(True)
+    x64.write_text(x64.read_text().replace('not ported yet (10G)', ''))
+    x64_check(False)
+    x64.unlink()
+
     selected('subset', 'one test plus smoke', subset + ' scripts/tests/heap.sh', 'success', False)
     selected('subset', 'one test plus smoke', subset, 'skipped', False)
     extra.write_text(json.dumps({'accelerator': 'tcg', 'accelerator_reason': 'forced',

@@ -113,6 +113,8 @@ def select(repo, event, ref, base, head):
                 name = path.decode('utf-8')
             except UnicodeDecodeError:
                 return full('unknown path encoding')
+            if name == 'scripts/tests/arch-skip.tbl':
+                return full('architecture skip table')
             if name in ('include/rorthox/syscalls.tbl', 'scripts/gen-syscalls.py'):
                 return full('syscall ABI table or generator')
             if name == 'README.md' or name.startswith('docs/'):

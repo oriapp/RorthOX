@@ -257,6 +257,64 @@ jobs:
             build/tests/runs/shard-${{ matrix.shard }}/tcg-only/failed/
           if-no-files-found: warn
 
+  test-x86-64:
+    needs: [image-prep, build, select]
+    if: ${{ !cancelled() && needs.image-prep.result == 'success' && needs.build.result == 'success' && needs.select.outputs.mode != 'none' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      # actions/download-artifact v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        if: needs.image-prep.outputs.mode == 'archive'
+        with:
+          name: candidate-image
+          path: ${{ runner.temp }}
+      - name: Verify the image for this revision
+        id: image-id
+        env:
+          IMAGE_MODE: ${{ needs.image-prep.outputs.mode }}
+          IMAGE_REF: ${{ needs.image-prep.outputs.ref }}
+          IMAGE_SHA256: ${{ needs.image-prep.outputs.checksum }}
+          IMAGE_ID: ${{ needs.image-prep.outputs.id }}
+        run: |
+          if [ "$IMAGE_MODE" = archive ]; then
+            bash ci/image-job.sh receive
+          elif [ "$IMAGE_MODE" = digest ]; then
+            bash ci/image-job.sh fetch
+          else
+            echo 'No validated image for this revision' >&2
+            exit 1
+          fi
+      - name: Build and test x86-64
+        env:
+          RORTHOX_IMAGE_ID: ${{ steps.image-id.outputs.id }}
+          RORTHOX_ACCEL: tcg
+          RORTHOX_REQUIRE_ISO: '1'
+          TEST_MODE: ${{ needs.select.outputs.mode }}
+          SELECTED_TESTS: ${{ needs.select.outputs.tests }}
+        run: |
+          ./ci/run.sh make ARCH=x86_64 all
+          if [ "$TEST_MODE" = subset ]; then
+            read -r -a selected <<< "$SELECTED_TESTS"
+            ./ci/run.sh ./scripts/run-tests.sh -j 2 --results build/tests/runs/x86-64 "${selected[@]}"
+          else
+            ./ci/run.sh ./scripts/run-tests.sh -j 2 --results build/tests/runs/x86-64
+          fi
+      - name: Upload x86-64 results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: results-x86-64
+          path: |
+            build/tests/runs/x86-64/
+          if-no-files-found: warn
+
   # The read-only producer runs on forks as well as trusted branches. All required jobs use its image.
   image-prep:
     runs-on: ubuntu-24.04
@@ -366,7 +424,7 @@ jobs:
           fi
 
   result:
-    needs: [select, build, test]
+    needs: [select, build, test, test-x86-64]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -388,6 +446,7 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          X86_RESULT: ${{ needs.test-x86-64.result }}
           SELECT_RESULT: ${{ needs.select.result }}
           SELECT_MODE: ${{ needs.select.outputs.mode }}
           SELECT_REASON: ${{ needs.select.outputs.reason }}

@@ -102,6 +102,7 @@ baseline = {
     'Makefile': 'all:\n', 'config.mk': 'A = 1\n', 'configure.sh': 'true\n', 'scripts/smoke.sh': 'true\n',
     'scripts/run-tests.sh': 'true\n', 'scripts/qemu-lib.sh': 'true\n', 'scripts/select-tests.py': '\n',
     'scripts/tests/lib/helper.sh': 'true\n', 'scripts/tests/host/check.c': 'int z;\n',
+    'scripts/tests/arch-skip.tbl': 'scripts/smoke.sh x86_64 not ported yet (10G)\n',
     '.github/workflows/build.yml': 'on: push\n', 'ci/run.sh': 'true\n', 'notes.txt': 'n\n',
     **{f'scripts/tests/{t}.sh': f'echo {t}\n' for t in TESTS},
 }
@@ -216,6 +217,7 @@ rows = [
      T('smoke', 'tss-io')),
     ('delegated test missing', PUSH, F, 'base', [('rm', 'scripts/tests/open-oom.sh')],
      [('w', 'scripts/tests/heap-oom.sh', '2\n')], 'full', r'delegat|missing', []),
+    ('architecture skip table', PUSH, F, 'base', [], [('w', 'scripts/tests/arch-skip.tbl', 'scripts/smoke.sh x86_64 still not ported (10G)\n')], 'full', r'architecture skip table', []),
     ('lib helper', PUSH, F, 'base', [], [('w', 'scripts/tests/lib/helper.sh', '2\n')], 'full', FULL_PATH, []),
     ('new lib file', PUSH, F, 'base', [], [('w', 'scripts/tests/lib/new.py', '\n')], 'full', FULL_PATH, []),
     ('host check', PUSH, F, 'base', [], [('w', 'scripts/tests/host/check.c', '\n')], 'full', FULL_PATH, []),

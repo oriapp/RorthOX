@@ -81,8 +81,8 @@
 # row is briefly on it twice. Wait for the program's marker in the debug log (wait_log, run_program, wait_ready)
 # and read the screen after that.
 #
-# Env: QEMU=qemu-system-i386   QEMU_FLAGS="extra flags"   QEMU_TIMEOUT=180 (hard limit per QEMU run, seconds)
-#      RORTHOX_ACCEL=tcg|kvm|auto (default tcg) and QEMU_CPU=qemu32: see scripts/qemu-accel.sh. qemu_start
+# Env: QEMU defaults to QEMU_SYSTEM from the build config   QEMU_FLAGS="extra flags"   QEMU_TIMEOUT=180 (hard limit per QEMU run, seconds)
+#      RORTHOX_ACCEL=tcg|kvm|auto (default tcg) and QEMU_CPU defaults to QEMU_CPU_DEFAULT from the build config: see scripts/qemu-accel.sh. qemu_start
 #      adds the accelerator and the CPU itself, and refuses QEMU_FLAGS that choose either. With KVM the
 #      first monitor command is "info kvm", and qemu_stop fails a QEMU that didn't say it runs with KVM.
 #      Q_SERIAL=none: the -serial backend for COM1 (e.g. file:<path>); a -serial in QEMU_FLAGS would be COM2.
@@ -96,7 +96,7 @@ CONFIG_ENV="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/config/rortho
 . "$CONFIG_ENV"
 . "$(dirname "${BASH_SOURCE[0]}")/qemu-accel.sh"
 
-QEMU="${QEMU:-qemu-system-i386}"
+QEMU="${QEMU:-${QEMU_SYSTEM:-qemu-system-i386}}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 failures=0    # failed checks
 Q_CHECKS=0    # checks so far: the n of the TAP result lines
@@ -160,7 +160,7 @@ qemu_start() {
     # QEMU_TIMEOUT). QEMU doesn't get this descriptor.
     exec 3<> "$Q_TMP/monitor"
     timeout "$QEMU_TIMEOUT" "$QEMU" -m "$QEMU_RAM_MIB" -display none -no-reboot \
-        -accel "$Q_ACCEL" -cpu "${QEMU_CPU:-qemu32}" \
+        -accel "$Q_ACCEL" -cpu "${QEMU_CPU:-${QEMU_CPU_DEFAULT:-qemu32}}" \
         -drive "file=${Q_DRIVE_FILE:-$Q_IMAGE},format=raw,index=0,media=disk${Q_DRIVE_OPTS:+,$Q_DRIVE_OPTS}" \
         -debugcon "file:$Q_LOG" -serial "${Q_SERIAL:-none}" -monitor stdio \
         ${Q_EXIT_DEVICE[@]+"${Q_EXIT_DEVICE[@]}"} ${Q_KERNEL_ARGS[@]+"${Q_KERNEL_ARGS[@]}"} \
@@ -659,7 +659,7 @@ host_build() {
     while [ $# -gt 0 ] && [ "$1" != -- ]; do flags+=("$1"); shift; done
     shift
     if "$HOST_CC" -std=gnu99 -g "$HOST_OPT" -fno-builtin -no-pie -fno-pie -w ${flags[@]+"${flags[@]}"} \
-            -I kernel -I kernel/arch/i686 -I kernel/arch/i686/task -I kernel/arch/x86 -I kernel/arch/i686/include -I include -I build/config -I scripts/tests/host "$@" -o "$OUT/host-$name" > "$OUT/host-$name-build.log" 2>&1; then
+            -I kernel -I "kernel/arch/$RORTHOX_ARCH" -I "kernel/arch/$RORTHOX_ARCH/task" -I kernel/arch/x86 -I "kernel/arch/$RORTHOX_ARCH/include" -I include -I build/config -I scripts/tests/host "$@" -o "$OUT/host-$name" > "$OUT/host-$name-build.log" 2>&1; then
         return 0
     fi
     echo "  host build of $name failed, see $OUT/host-$name-build.log"

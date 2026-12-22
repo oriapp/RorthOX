@@ -13,7 +13,7 @@
 #   --timings F  run times for --shard (default scripts/test-timings.json); a test that isn't
 #                there counts as the median. Checked on every run, also without --shard.
 #   --list       print the tests that would run (with --shard: that shard's), one per line, in the
-#                order they would start, and run nothing
+#                order they would start; architecture skips show their reasons and counts. Run nothing.
 #   --results D  put the run's directory at D (new or empty) instead of build/tests/runs/run.XXXXXX
 #   test.sh ...  only these tests (a test named twice runs twice); default: scripts/smoke.sh and
 #                every scripts/tests/*.sh
@@ -106,17 +106,39 @@ for t in "${tests[@]}"; do
     [ -f "$t" ] || { echo "no such test: $t" >&2; exit 2; }
 done
 # The helper checks the timings and picks the shard's tests.
-plan_args=(--timings "$timings")
+# The build env belongs to this tree's build; fixtures may explicitly choose an architecture.
+if [ -f build/config/rorthox-config.env ]; then
+    . build/config/rorthox-config.env
+fi
+arch=${RORTHOX_TEST_ARCH:-${RORTHOX_ARCH:-i686}}
+skip_table=${RORTHOX_ARCH_SKIP_TABLE:-scripts/tests/arch-skip.tbl}
+skips_file=$(mktemp) || exit 2
+plan_args=(--timings "$timings" --arch "$arch" --skip-table "$skip_table" --skips-out "$skips_file")
 [ "$shard_set" = no ] || plan_args+=(--shard "$shard")
 plan="$(mktemp)" || exit 2
 if ! python3 -B scripts/run-tests.py plan "${plan_args[@]}" -- "${tests[@]}" > "$plan"; then
-    rm -f "$plan"
+    rm -f "$plan" "$skips_file"
     exit 2
 fi
 mapfile -d '' tests < "$plan"
 rm -f "$plan"
+declare -A skip_reasons=()
+mapfile -d '' skip_rows < "$skips_file"
+rm -f "$skips_file"
+for ((i = 0; i < ${#skip_rows[@]}; i += 2)); do
+    skip_reasons[${skip_rows[i]}]=${skip_rows[i+1]}
+done
 if [ "$list" = yes ]; then
-    [ ${#tests[@]} -eq 0 ] || printf '%s\n' "${tests[@]}"
+    for t in "${tests[@]}"; do
+        if [ -n "${skip_reasons[$t]:-}" ]; then
+            printf '%s [skipped: %s]\n' "$t" "${skip_reasons[$t]}"
+        else
+            printf '%s\n' "$t"
+        fi
+    done
+    if [ "$arch" != i686 ]; then
+        echo "# $arch: $((${#tests[@]} - ${#skip_rows[@]} / 2)) runnable, $((${#skip_rows[@]} / 2)) skipped"
+    fi
     exit 0
 fi
 
@@ -135,9 +157,10 @@ monotonic || { echo "run-tests.sh needs /proc/uptime for its clock" >&2; exit 2;
 # runner inside the test checks its own runs, and a test keeps QEMU stand-ins there).
 . scripts/qemu-accel.sh
 accel_select || exit 2
-qemu_version=$("${QEMU:-qemu-system-i386}" --version 2> /dev/null | head -n 1)
+QEMU=${QEMU:-${QEMU_SYSTEM:-qemu-system-i386}}
+qemu_version=$("$QEMU" --version 2> /dev/null | head -n 1)
 qemu_version=${qemu_version:-unknown}
-cpu_model=${QEMU_CPU:-qemu32}
+cpu_model=${QEMU_CPU:-${QEMU_CPU_DEFAULT:-qemu32}}
 
 if [ -n "$results" ]; then
     mkdir -p "$results" || exit 2
@@ -394,7 +417,20 @@ finish_test() {
 nfailed=0
 while :; do
     while [ -z "$cancel" ] && [ "${#active[@]}" -lt "$jobs" ] && [ "$next" -lt "${#tests[@]}" ]; do
-        start_test "$next"
+        if [ -n "${skip_reasons[${tests[next]}]:-}" ]; then
+            t=${tests[next]}
+            root="$run_dir/$(printf '%03d' $((next + 1)))-$(basename "$t" .sh)"
+            mkdir -p "$root"
+            printf '%s\0%s\0' "$((next + 1))" "${root##*/}" >> "$run_dir/instances"
+            printf '%s\n' "${skip_reasons[$t]}" > "$root/skip-reason"
+            printf '77 0 done\n' > "$root/result"
+            : > "$root/output.log"
+            statuses[next]=77
+            printf '0.0 77 %s\n' "$t" >> "$run_dir/durations.txt"
+            printf '=== %s\n[skip] skipped: %s\n' "$(one_line "$t")" "${skip_reasons[$t]}"
+        else
+            start_test "$next"
+        fi
         next=$((next + 1))
     done
     [ "${#active[@]}" -gt 0 ] || break
@@ -465,7 +501,7 @@ else
 fi
 [ "$reports" = ok ] || echo "=== the reports could not be written"
 for t in "${failed[@]}"; do echo "FAILED: $(one_line "$t")"; done
-for t in "${skipped[@]}"; do echo "SKIPPED: $(one_line "$t")"; done
+for t in "${skipped[@]}"; do echo "SKIPPED: $(one_line "$t")${skip_reasons[$t]:+ (${skip_reasons[$t]})}"; done
 
 # CI uploads build/tests, and its artifact upload refuses a file whose path has one of
 # " : < > | * ? or a carriage return or newline in it. A top-level run fails when a name in its run

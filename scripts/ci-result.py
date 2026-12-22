@@ -36,6 +36,8 @@ def main(root, build, shards):
     ok = valid and build == 'success' and (shards == 'skipped' if mode == 'none' else shards == 'success')
     lines.append(f'| build | {build} | — | — | — | — |')
     if mode == 'none':
+        if 'X86_RESULT' in os.environ:
+            ok &= os.environ['X86_RESULT'] == 'skipped'
         if valid:
             lines.append(f'| tests | no tests selected: {safe_reason} | — | — | — | — |')
         lines.extend(['', f'Overall: {"success" if ok else "failure"}.'])
@@ -45,6 +47,25 @@ def main(root, build, shards):
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
                 f.write(summary)
         return 0 if ok else 1
+    if 'X86_RESULT' in os.environ:
+        x86 = os.environ['X86_RESULT']
+        path = pathlib.Path(root) / 'results-x86-64/results.json'
+        try:
+            data = json.loads(path.read_text())
+            reported = data['tests']
+            expected = set(names) if mode == 'subset' else {
+                'scripts/smoke.sh', *(f'scripts/tests/{f.name}' for f in pathlib.Path('scripts/tests').glob('*.sh'))
+            }
+            listed = [t['name'] for t in reported]
+            if (x86 != 'success' or data['selected'] != len(reported) or set(listed) != expected or
+                    len(listed) != len(expected) or data['failed'] != 0 or
+                    any(t['result'] not in ('passed', 'skipped') or
+                        t['result'] == 'skipped' and not t.get('reason') for t in reported)):
+                raise ValueError('incomplete or failed x86-64 run')
+            lines.append(f"| x86-64 | reported | {data['accelerator']} | {data['passed']} | 0 | {data['skipped']} |")
+        except (OSError, ValueError, KeyError, TypeError):
+            lines.append(f'| x86-64 | {x86}: missing, failed or incomplete report | — | — | — | — |')
+            ok = False
     tcg_callers = set(callers())
     tcg_selected = tcg_callers if mode == 'full' else tcg_callers.intersection(names)
     observed = []

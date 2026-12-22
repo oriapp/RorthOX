@@ -17,14 +17,19 @@
 # Needs only $QEMU (default qemu-system-i386), grep and coreutils (timeout, head, tail, cut, sort, tr).
 
 ACCEL_KVM_OPTS="kvm,kernel-irqchip=split"
+# A standalone probe also reads the build's architecture defaults.
+if [ -z "${QEMU_SYSTEM:-}" ] && [ -f build/config/rorthox-config.env ]; then
+    . build/config/rorthox-config.env
+fi
+QEMU=${QEMU:-${QEMU_SYSTEM:-qemu-system-i386}}
 
 # accel_probe: 0 if a QEMU with KVM starts, its monitor says "kvm support: enabled" and its device
 # tree has QEMU's own PIC and PIT (isa-i8259, isa-pit), not the in-kernel ones (kvm-i8259, kvm-pit).
 # Sets accel_why and accel_probe_details (QEMU's output without the device tree, cut to 1200).
 accel_probe() {
     local out status rest line devices
-    out=$(printf 'info kvm\ninfo qtree\nquit\n' | timeout "${RORTHOX_ACCEL_PROBE_TIMEOUT:-30}" "${QEMU:-qemu-system-i386}" \
-        -accel "$ACCEL_KVM_OPTS" -cpu "${QEMU_CPU:-qemu32}" -m 16 -display none -nodefaults -no-user-config \
+    out=$(printf 'info kvm\ninfo qtree\nquit\n' | timeout "${RORTHOX_ACCEL_PROBE_TIMEOUT:-30}" "$QEMU" \
+        -accel "$ACCEL_KVM_OPTS" -cpu "${QEMU_CPU:-${QEMU_CPU_DEFAULT:-qemu32}}" -m 16 -display none -nodefaults -no-user-config \
         -serial none -S -monitor stdio 2>&1)
     status=$?
     # info qtree prints "bus: ..." and indented lines; "dev: <type>, id ..." names each device.

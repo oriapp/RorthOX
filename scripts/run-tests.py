@@ -108,14 +108,45 @@ def assign(tests, timings, shards, root):
     return out
 
 
+def load_skips(path, root):
+    """Reject stale, duplicate or malformed rows before running any selected test."""
+    known = {'scripts/smoke.sh'} | {
+        f'scripts/tests/{f}' for f in os.listdir(os.path.join(root, 'scripts/tests'))
+        if f.endswith('.sh') and os.path.isfile(os.path.join(root, 'scripts/tests', f))
+    }
+    skips = {}
+    try:
+        with open(path, encoding='utf-8') as stream:
+            for number, line in enumerate(stream, 1):
+                line = line.rstrip('\n')
+                if not line or line.startswith('#'):
+                    continue
+                fields = line.split(None, 2)
+                if len(fields) != 3 or fields[0] not in known or fields[1] not in ('i686', 'x86_64') or not fields[2].strip():
+                    raise Usage(f'{path}:{number}: invalid or unknown test/architecture/reason')
+                key = (fields[0], fields[1])
+                if key in skips:
+                    raise Usage(f'{path}:{number}: duplicate skip for {key}')
+                skips[key] = fields[2]
+    except OSError as error:
+        raise Usage(f'cannot read architecture skip table: {error}') from error
+    return skips
+
+
 def cmd_plan(args):
-    timings_file, shard, tests = None, None, None
+    timings_file, shard, tests, arch, skip_file, skips_out = None, None, None, None, None, None
     while args:
         a = args.pop(0)
         if a == "--timings" and args:
             timings_file = args.pop(0)
         elif a == "--shard" and args:
             shard = parse_shard(args.pop(0))
+        elif a == "--arch" and args:
+            arch = args.pop(0)
+        elif a == "--skip-table" and args:
+            skip_file = args.pop(0)
+        elif a == "--skips-out" and args:
+            skips_out = args.pop(0)
         elif a == "--":
             tests = args
             break
@@ -124,10 +155,18 @@ def cmd_plan(args):
     if timings_file is None or tests is None:
         raise Usage("plan needs --timings FILE and -- TEST...")
     timings = load_timings(timings_file)
+    if arch not in ('i686', 'x86_64') or not skip_file or not skips_out:
+        raise Usage('plan needs --arch, --skip-table and --skips-out')
+    skips = load_skips(skip_file, repo_root())
     if shard is None:
         chosen = tests
     else:
         chosen = [tests[i] for i in assign(tests, timings, shard[1], repo_root())[shard[0] - 1]]
+    with open(skips_out, 'wb') as stream:
+        for t in chosen:
+            reason = skips.get((test_key(t, repo_root()), arch))
+            if reason:
+                stream.write(os.fsencode(t) + b"\0" + reason.encode() + b"\0")
     out = sys.stdout.buffer
     for t in chosen:
         out.write(os.fsencode(t) + b"\0")
@@ -273,7 +312,14 @@ def cmd_report(args):
                     how, {0: "passed", 77: "skipped"}.get(status, "failed"))
             except (OSError, ValueError):
                 result = "no result"
-        tests.append({"name": path.decode("utf-8", "surrogateescape"), "instance": f"{i + 1:03d}",
+        reason = None
+        if d is not None and result == 'skipped':
+            try:
+                with open(os.path.join(run_dir, d, 'skip-reason'), encoding='utf-8') as stream:
+                    reason = stream.read().strip() or None
+            except OSError:
+                pass
+        tests.append({"reason": reason, "name": path.decode("utf-8", "surrogateescape"), "instance": f"{i + 1:03d}",
                       "result": result, "exit_status": status, "duration": duration,
                       "output_dir": d, "raw_name": path})
     count = {r: sum(t["result"] == r for t in tests) for r in ("passed", "skipped", "not run")}
@@ -298,7 +344,7 @@ def cmd_report(args):
                              time=f"{t['duration'] or 0:.1f}")
         why = "" if t["exit_status"] is None else f" (exit status {t['exit_status']})"
         if t["result"] == "skipped":
-            ET.SubElement(case, "skipped", message="skipped" + why)
+            ET.SubElement(case, "skipped", message=t["reason"] or "skipped" + why)
         elif t["result"] == "not run":
             ET.SubElement(case, "error", message="not run: the run was interrupted")
         elif t["result"] != "passed":
@@ -326,7 +372,7 @@ def cmd_report(args):
         why = "" if t["result"] in ("passed", "skipped") or t["exit_status"] is None \
             else f" (exit status {t['exit_status']})"
         time_s = "" if t["duration"] is None else f"{t['duration']:.1f} s"
-        rows.append(f"| {markdown(t['raw_name'])} | {t['result']}{why} | {time_s} |\n")
+        rows.append(f"| {markdown(t['raw_name'])} | {t['result']}{' : ' + markdown(t['reason']) if t['reason'] else why} | {time_s} |\n")
     out = head + rows[:2]
     size = len("".join(out).encode())
     for k, line in enumerate(rows[2:]):
