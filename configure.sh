@@ -58,7 +58,12 @@ check_host_tools() {
         command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
     done
     if command -v gcc >/dev/null 2>&1 &&
-       ! printf '#include <gmp.h>\n#include <mpfr.h>\n#include <mpc.h>\n' | gcc -E -x c - >/dev/null 2>&1; then
+       ! gcc -E -x c - >/dev/null 2>&1 <<'HEADERS'
+#include <gmp.h>
+#include <mpfr.h>
+#include <mpc.h>
+HEADERS
+    then
         missing+=("libgmp-libmpfr-libmpc-dev")
     fi
 }
