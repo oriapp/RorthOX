@@ -35,6 +35,8 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# int_max sends about 4 billion characters through the formatter: at -O0 that is 8 s of CPU, too close to its 60 s limit on a busy 2-CPU runner.
+HOST_OPT=${HOST_OPT:--O2}
 . ./scripts/qemu-lib.sh
 
 host_begin formatting build/kernel.map
