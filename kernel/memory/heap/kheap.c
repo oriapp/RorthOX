@@ -16,8 +16,11 @@
 // reserved guard block over it keeps a write past that top off the table.
 #define KHEAP_FLOOR (RORTHOX_KERNEL_TSS_STACK_TOP + RORTHOX_HEAP_BLOCK_SIZE)
 
-// The heap's table describes every 4 KiB frame from address 0 up (heap->saddr is 0), so a block's
-// address is its physical address.
+// heap.c indexes blocks with int.
+_Static_assert(ARCH_PHYS_LIMIT / RORTHOX_HEAP_BLOCK_SIZE <= INT32_MAX, "the frame table must fit int block numbers");
+
+// The heap's table describes every 4 KiB frame from physical address 0 up, and heap->saddr is
+// phys_to_virt(0), so block i is the frame at physical i * 4 KiB, seen through the direct map.
 struct heap kernel_heap;
 struct heap_table kernel_heap_table;
 
@@ -29,7 +32,7 @@ static uint8_t *kheap_poisoned;
 static uint32_t kheap_checked_blocks;
 
 // The part of a usable region at or above floor and below ARCH_PHYS_LIMIT, cut inward to whole blocks.
-// Clipped in 64 bits first, so a region above 4 GiB can't wrap to low memory. 0 when nothing is left.
+// Clipped in 64 bits first, so a region past ARCH_PHYS_LIMIT can't wrap to low memory. 0 when nothing is left.
 static int kheap_usable(const struct memmap_region *region, uint64_t floor, uint64_t *start, uint64_t *end)
 {
     uint64_t s = region->base;
@@ -84,21 +87,30 @@ void kheap_init(const struct memmap *map)
     uint32_t checked = IS_ENABLED(CONFIG_HEAP_CHECKS) ? blocks : 0;
     uint64_t table_bytes = (uint64_t)checked * sizeof(uint32_t) + blocks + (checked + 7) / 8;
     table_bytes = (table_bytes + KHEAP_BLOCK_MASK) & ~KHEAP_BLOCK_MASK;
+    // Only under the boot-time map (ARCH_EARLY_PHYS_MAX) can the table be written now.
+    uint64_t early_end = (uint64_t)ARCH_EARLY_PHYS_MAX + 1;
     for (uint32_t i = 0; i < map->count && !place; i++)
     {
-        if (kheap_usable(&map->region[i], KHEAP_FLOOR, &start, &end) && end - start >= table_bytes)
+        if (!kheap_usable(&map->region[i], KHEAP_FLOOR, &start, &end) || start >= early_end)
+        {
+            continue;
+        }
+        end = end > early_end ? early_end : end;
+        if (end - start >= table_bytes)
         {
             place = start;
         }
     }
     if (!place)
     {
-        klog_err("heap", "no usable region above 0x%x holds the %u KiB table for %u frames",
-                 (unsigned int)KHEAP_FLOOR, (unsigned int)(table_bytes / 1024), (unsigned int)blocks);
+        klog_err("heap", "no usable region from 0x%x to 0x%x holds the %u KiB table for %u frames",
+                 (unsigned int)KHEAP_FLOOR, (unsigned int)ARCH_EARLY_PHYS_MAX, (unsigned int)(table_bytes / 1024),
+                 (unsigned int)blocks);
         panic(KHEAP_PANIC_NO_MEMORY);
     }
+    KASSERT(place + table_bytes <= early_end);
 
-    uint8_t *tables = (uint8_t *)(uintptr_t)place;
+    uint8_t *tables = phys_to_virt((uintptr_t)place);
     kheap_sizes = (uint32_t *)tables;
     kernel_heap_table.entries = tables + checked * sizeof(uint32_t);
     kernel_heap_table.total = blocks;
@@ -107,7 +119,7 @@ void kheap_init(const struct memmap *map)
     memset(kheap_sizes, 0, checked * sizeof(uint32_t));
     memset(kheap_poisoned, 0, (checked + 7) / 8);
 
-    int res = heap_create(&kernel_heap, 0, (void *)(uintptr_t)top, &kernel_heap_table);
+    int res = heap_create(&kernel_heap, phys_to_virt(0), phys_to_virt((uintptr_t)top), &kernel_heap_table);
     KASSERT(res == 0);
 
     // Every block starts free: reserve the gaps between the usable regions (the map is sorted and
@@ -139,15 +151,23 @@ void kheap_init(const struct memmap *map)
 
 int kheap_holds(const void *ptr, size_t size)
 {
+    // Checked as the offset from the heap's start (the frame's physical address), so a direct-map
+    // pointer is measured against the floor and the top.
     uintptr_t address = (uintptr_t)ptr;
+    uintptr_t start = (uintptr_t)kernel_heap.saddr;
     uintptr_t top = (uintptr_t)kernel_heap_table.total * RORTHOX_HEAP_BLOCK_SIZE;
-    if (address < KHEAP_FLOOR || !size || size > top || address > top - size)
+    if (address < start)
+    {
+        return 0;
+    }
+    uintptr_t offset = address - start;
+    if (offset < KHEAP_FLOOR || !size || size > top || offset > top - size)
     {
         return 0;
     }
 
-    uintptr_t last = (address + size - 1) / RORTHOX_HEAP_BLOCK_SIZE;
-    for (uintptr_t block = address / RORTHOX_HEAP_BLOCK_SIZE; block <= last; block++)
+    uintptr_t last = (offset + size - 1) / RORTHOX_HEAP_BLOCK_SIZE;
+    for (uintptr_t block = offset / RORTHOX_HEAP_BLOCK_SIZE; block <= last; block++)
     {
         if ((kernel_heap_table.entries[block] & HEAP_BLOCK_TABLE_ENTRY_TYPE_MASK) != HEAP_BLOCK_TABLE_ENTRY_TAKEN)
         {

@@ -7,6 +7,7 @@
 # 1 MiB under the RAM QEMU was given (the BIOS keeps the hole under 1 MiB and a little at the top):
 #   boot sector   the E820 entries kernel/arch/x86/boot/boot.asm read, -m QEMU_RAM_MIB (rorthox-config.env)
 #   -kernel       the mmap of QEMU's Multiboot loader, with -m 1024
+# On x86-64 one more boot with -m 5120 checks that the heap's frame table reaches RAM above 4 GiB.
 #
 # Env: BOOT_TIMEOUT=60 (seconds to wait for the line)   HOST_CC=cc
 
@@ -41,5 +42,20 @@ boot boot-sector "$QEMU_RAM_MIB"
 Q_KERNEL=bin/kernel.bin
 boot multiboot 1024
 unset Q_KERNEL
+
+# The x86-64 kernel's frame table reaches RAM above 4 GiB through the direct map: with -m 5120 QEMU puts 2 GiB at
+# 4-6 GiB, so the frames the kernel logs (one line, kheap.c) must cover more than 4 GiB. (i686 clips at 4 GiB: the host check.)
+if [ "$RORTHOX_ARCH" = x86_64 ]; then
+    FRAMES_ERE='^I \[[0-9]+\] mem: [0-9]+ frames, '
+    echo "memory-map: frame table above 4 GiB, -m 5120"
+    QEMU_RAM_MIB=5120
+    qemu_start "$OUT/disk.bin" "$OUT/above-4g"
+    wait_log "$FRAMES_ERE" "$BOOT_TIMEOUT" || true
+    qemu_stop || true
+    frames=$(klog_lines "$OUT/above-4g/debugcon.log" | sed -nE 's/^I \[[0-9]+\] mem: ([0-9]+) frames, .*/\1/p' | head -n 1)
+    echo "  ${frames:-none} frames"
+    check_that "above-4g: the frame table covers more than 4 GiB" test "${frames:-0}" -gt $((4096 * 256))
+    check "above-4g: no kernel panic" "$OUT/above-4g/debugcon.log" "$Q_PANIC" absent
+fi
 
 host_end

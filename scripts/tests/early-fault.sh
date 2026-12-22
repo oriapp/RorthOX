@@ -27,7 +27,7 @@ command -v python3 > /dev/null || { echo "early-fault: python3 not found" >&2; e
 cp bin/os.bin "$OUT/os.bin"
 
 # x86-64 (no debugger port of this test yet): the fault comes from the test-build boot argument
-# fault=, which kernel_main raises right after the memory map (arch_test_fault), through QEMU's
+# fault=, which kernel_main raises right after the memory map and the frame table (arch_test_fault), through QEMU's
 # Multiboot loader. Each boot waits for the panic and reads the halted CPU from the monitor:
 #   ud  ud2: the exception line for #UD, the panic line, the reason on the panic screen, a halt
 #       with interrupts off and no reset, and backtrace frame #0 named arch_test_fault by both

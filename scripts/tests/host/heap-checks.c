@@ -39,6 +39,11 @@
 #include "memory/heap/heap.h"
 #include "memory/heap/kheap.h"
 #include "memory/memmap.h"
+#include <asm/page.h>
+
+#ifndef ARCH_TEST_DIRECT_MAP_OFFSET
+#error "build with -DARCH_TEST_DIRECT_MAP_OFFSET (heap-checks.sh)"
+#endif
 
 #define BLOCK RORTHOX_HEAP_BLOCK_SIZE
 #define REGION_START 0x01000000
@@ -137,11 +142,11 @@ static void scenario(void (*body)(long), long arg)
         {
             if (kernel_heap.table->entries[i] == HEAP_BLOCK_TABLE_ENTRY_FREE)
             {
-                heap_start = (unsigned char *)(i * BLOCK);
+                heap_start = phys_to_virt(i * BLOCK);
             }
         }
-        heap_end = (unsigned char *)REGION_START + REGION_BYTES;
-        if (heap_start < (unsigned char *)REGION_START)
+        heap_end = phys_to_virt(REGION_START + REGION_BYTES);
+        if (heap_start < (unsigned char *)phys_to_virt(REGION_START))
         {
             _exit(2);
         }
@@ -561,9 +566,9 @@ int main(int argc, char **argv)
     };
 
     // The region the kernel's heap is built in, and the counters the scenario processes add to.
-    void *region = mmap((void *)REGION_START, REGION_BYTES, 3, 0x2 | 0x20 | 0x4000 | 0x100000, -1, 0);
+    void *region = mmap(phys_to_virt(REGION_START), REGION_BYTES, 3, 0x2 | 0x20 | 0x4000 | 0x100000, -1, 0);
     tally = mmap(0, 4096, 3, 0x1 | 0x20, -1, 0);
-    if (region != (void *)REGION_START || tally == (void *)-1)
+    if (region != phys_to_virt(REGION_START) || tally == (void *)-1)
     {
         printf("can't map the heap at 0x%x\n", REGION_START);
         return 2;

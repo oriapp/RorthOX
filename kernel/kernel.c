@@ -67,6 +67,7 @@ void kernel_main(void)
     boot_args_init();       // before kheap_init, whose tables may cover the Multiboot information; sets the log level for the lines below
     klog_info("kernel", "%s %s, %s build (-O%s)", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE, RORTHOX_OPT_LEVEL);
     boot_memmap_init();       // before kheap_init too, which builds the heap from it; panics with no usable memory
+    kheap_init(&boot_memmap); // before anything that allocates; its table lies under the boot-time map
 #if IS_ENABLED(CONFIG_TEST_HOOKS)
     if (boot_test_fault)
     {
@@ -78,7 +79,6 @@ void kernel_main(void)
         protocol_line(PROTOCOL_HALT, "early", 0);
         PAUSE();
     }
-    kheap_init(&boot_memmap); // before anything that allocates: the disk's FAT16 resolve, paging, the shell load
     do_initcalls();           // needs the heap; pit_init, fs_init, keyboard_init, disk_search_and_init (only the disk probe allocates)
 
     // Needs the heap; kernel_chunk must be set before the first interrupt from ring 3 (kernel_page)

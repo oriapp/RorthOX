@@ -16,8 +16,9 @@ struct memmap;
 
 // Builds the heap from the firmware's memory map: one table entry per 4 KiB frame from address 0 to the end
 // of the highest usable region, with everything but the usable regions above the kernel's fixed area
-// (RORTHOX_KERNEL_TSS_STACK_TOP) and one guard block over it reserved. Panics when the map has too little
-// memory for that.
+// (RORTHOX_KERNEL_TSS_STACK_TOP) and one guard block over it reserved. The table lies under the boot-time map
+// (ARCH_EARLY_PHYS_MAX), so it can run before the kernel builds its own page tables. Panics when the map has
+// too little memory for that.
 void kheap_init(const struct memmap *map);
 void *kmalloc(size_t size);
 void *kzalloc(size_t size);

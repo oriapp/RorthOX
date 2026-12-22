@@ -14,9 +14,12 @@
 
 #define ARCH_PAGE_INLINE static inline __attribute__((always_inline))
 
-// The heap's frame table covers the first 4 GiB for now, like on i686.
-#define ARCH_PHYS_LIMIT 0xFFFFF000ULL
+// The physical memory the heap's frame table covers: 64 GiB. The direct map of that much fits in one
+// PML4 entry (512 GiB), and the table with the heap checks' side tables (about 5 bytes per frame,
+// 82 MiB at the limit) still fits under ARCH_EARLY_PHYS_MAX, where kheap_init must write it.
+#define ARCH_PHYS_LIMIT 0x1000000000ULL
 // The last physical byte the boot code can read through phys_to_virt before the kernel builds its own tables.
+// kheap_init puts the frame table under it too.
 #define ARCH_EARLY_PHYS_MAX 0x3FFFFFFFU
 // Host checks may set ARCH_TEST_DIRECT_MAP_OFFSET to put the direct map where they can map memory
 // (as on i686, asm/page.h there).
