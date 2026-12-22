@@ -4,3 +4,4 @@ obj-y += tty.o
 obj-y += console.o
 obj-y += serial.o
 obj-y += idt/
+obj-y += panic_screen.o

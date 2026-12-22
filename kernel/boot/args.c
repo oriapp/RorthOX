@@ -16,6 +16,7 @@ char boot_args_strace[BOOT_ARGS_STRACE_SIZE];
 #endif
 #if IS_ENABLED(CONFIG_TEST_HOOKS)
 uint32_t ata_slow_kcycles;
+int boot_test_fault;
 #endif
 
 // The bytes of the Multiboot information read here: flags up to and including cmdline.
@@ -88,6 +89,18 @@ void boot_args_init(void)
         ata_slow_kcycles = args.ata_slow;
 #else
         klog_warn("boot", "ata_slow: not in this build (CONFIG_TEST_HOOKS)");
+#endif
+    }
+    if (args.bad_fault)
+    {
+        klog_warn("boot", "fault: value ignored (ud or df)");
+    }
+    if (args.fault)
+    {
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+        boot_test_fault = args.fault;
+#else
+        klog_warn("boot", "fault: not in this build (CONFIG_TEST_HOOKS)");
 #endif
     }
     if (args.strace[0])

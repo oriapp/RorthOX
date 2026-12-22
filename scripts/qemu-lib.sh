@@ -100,7 +100,7 @@ QEMU="${QEMU:-${QEMU_SYSTEM:-qemu-system-i386}}"
 QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 failures=0    # failed checks
 Q_CHECKS=0    # checks so far: the n of the TAP result lines
-# The start of the kernel's panic line in the debug log (PANIC in kernel/arch/i686/sys.c). It starts with ESC,
+# The start of the kernel's panic line in the debug log (PANIC in kernel/arch/x86/panic_screen.c). It starts with ESC,
 # and no program can write that byte to the log (syscall 26 refuses it, the kernel prints paths with '?').
 Q_PANIC=$'\033[1m[PANIC]'
 

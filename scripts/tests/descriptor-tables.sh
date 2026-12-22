@@ -13,7 +13,7 @@
 #    after gdt_load the GDTR is gdt_real with limit 0x2f and the six descriptors in memory are right;
 #    at tss_load (before LTR) the TSS holds esp0, ss0 and an I/O map base of 104; after LTR, TR has
 #    the TSS selector, base and limit 0x67, and the descriptor is busy. Then the debugger leaves, the
-#    shell must start and run blank.elf.
+#    shell must start and run blank.elf, and LDTR holds a null selector (ldtr_null).
 # Ring 3 port I/O must still fault with the new limit: scripts/tests/tss-io.sh.
 # bin/os.bin must not change.
 #
@@ -31,6 +31,62 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 command -v python3 > /dev/null || { echo "descriptor-tables: python3 not found" >&2; exit 1; }
 [ -f build/kernel.map ] || { echo "descriptor-tables: run 'make all' first" >&2; exit 1; }
+
+# ldtr_null <monitor.log>: the last "info registers" shows no LDT. LDTR starts with the reset
+# cache (selector 0, base 0, limit 0xffff, present: Intel SDM Vol. 3A 9.1.1, Table 9-1), which
+# makes linear 0..0xffff a table ring 3 can index with a TI=1 selector; lldt with a null selector
+# leaves every LDT reference #GP. QEMU then shows limit 0 under TCG, not present under KVM.
+ldtr_null() {
+    local sel base limit flags rest
+    read -r sel base limit flags rest < <(grep -a '^LDT=' "$1" | tail -n 1 | cut -c 5-) || return 1
+    [ -n "$flags" ] && (((16#$sel & 0xfffc) == 0 && (16#$limit == 0 || (16#$flags & 0x8000) == 0)))
+}
+
+# x86-64: the GDT, TSS and IDT the kernel loads (kernel/arch/x86_64/gdt.c, tss.c, idt.c), read from
+# the monitor once the kernel has stopped at its early halt (scripts/tests/lib/descriptors64.py):
+# GDTR, IDTR and TR hold the kernel-window addresses of gdt, idt and tss (not the bootstrap GDT's
+# low one) with limits 0x3f, 0xfff and 0x67; CS 0x08 and the data segments 0x10 were reloaded;
+# 64-bit kernel and user code (L=1, D=0), DPL 3 user segments, null slots 0 and 0x18; the TSS
+# descriptor busy with the tss's base; IST1-3 set and IST4-7 empty, no I/O bitmap; all 256 gates
+# present 64-bit interrupt gates into the kernel's code, DPL 3 only for #BP and #OF, IST 1 for #DF,
+# 2 for NMI, 3 for #MC and 0 for the rest; LDTR null (ldtr_null) and both 8259s masked until they
+# are remapped (the BIOS's master base 0x08 is the exception vectors).
+if [ "$RORTHOX_ARCH" = x86_64 ]; then
+    symbol() { awk -v s="$1" '$2 == s && $1 ~ /^0x/ { print $1; exit }' build/kernel.map; }
+    cp bin/os.bin "$OUT/disk.bin"
+    trap qemu_exit EXIT
+    echo "descriptor-tables: boot"
+    qemu_start "$OUT/disk.bin" "$OUT"
+    wait_log '^# halt early$' "$BOOT_TIMEOUT" || true
+    qemu_cmd "stop"
+    qemu_cmd "info registers"
+    qemu_cmd "info pic"
+    qemu_cmd "x /8gx $(symbol gdt)"
+    qemu_cmd "x /13gx $(symbol tss)"
+    qemu_cmd "x /512gx $(symbol idt)"
+    qemu_stop || true
+    python3 -B scripts/tests/lib/descriptors64.py "$OUT/monitor.log" build/kernel.map > "$OUT/result.txt" 2>&1 || true
+    sed 's/^/  /' "$OUT/result.txt"
+    r="$OUT/result.txt"
+    check "GDTR: gdt in the kernel window, limit 0x3f"            "$r" "PASS gdtr" line
+    check "IDTR: idt in the kernel window, limit 0xfff"           "$r" "PASS idtr" line
+    check "TR: selector 0x30, tss, limit 0x67, a 64-bit TSS"     "$r" "PASS tr" line
+    check "CS 0x08, SS, DS and ES 0x10 reloaded"                 "$r" "PASS segments" line
+    check "kernel code L=1 D=0 and data, DPL 0"                  "$r" "PASS gdt_kernel" line
+    check "slots 0 and 0x18 null"                                "$r" "PASS gdt_null_0x18" line
+    check "user code L=1 D=0 and data, DPL 3"                    "$r" "PASS gdt_user" line
+    check "TSS descriptor: tss's base, limit 0x67, busy"         "$r" "PASS tss_descriptor" line
+    check "TSS: IST1-3 set and 16-byte aligned, IST4-7 empty"    "$r" "PASS tss_ist" line
+    check "TSS: I/O map base 104 (no bitmap)"                    "$r" "PASS tss_iomap_base" line
+    check "IDT: 256 present interrupt gates into kernel code"    "$r" "PASS idt_gates" line
+    check "IDT: DPL 3 only for #BP and #OF"                      "$r" "PASS idt_dpl" line
+    check "IDT: IST 1 #DF, 2 NMI, 3 #MC, 0 for the rest"         "$r" "PASS idt_ist" line
+    check "no kernel panic (debugcon)"                           "$OUT/debugcon.log" "$Q_PANIC" absent
+    check_that "LDTR: no LDT (null selector)"                     ldtr_null "$OUT/monitor.log"
+    check_that "both 8259s mask every line" test "$(grep -aEc '^pic[01]: .* imr=ff ' "$OUT/monitor.log")" = 2
+    finish descriptor-tables
+    exit 0
+fi
 
 echo "descriptor-tables: struct tss layout"
 # field:offset:size of the 32-bit TSS
@@ -87,6 +143,7 @@ if wait_shell "$BOOT_TIMEOUT"; then
     run_program "blank.elf tables" "$STEP_TIMEOUT" || true
     blank="${Q_STATUS:-none}"
 fi
+qemu_cmd "info registers"
 qemu_stop || true
 rm -rf "$GDB_DIR"
 
@@ -125,6 +182,7 @@ check "TR selector is the TSS selector"                 "$r" "PASS tr_selector" 
 check "TR base is the tss object"                       "$r" "PASS tr_base" line
 check "TR limit is 104 - 1 = 0x67"                      "$r" "PASS tr_limit" line
 check "TSS descriptor busy in memory after LTR"         "$r" "PASS tss_descriptor_busy" line
+check_that "LDTR: no LDT (null selector)"               ldtr_null "$OUT/monitor.log"
 check "no kernel panic (debugcon)"                      "$OUT/debugcon.log" "$Q_PANIC" absent
 check_that "shell ready after the debugger left"        test "$ready" = 0
 check_that "blank.elf ran from the shell and exited with status 0" test "$blank" = 0

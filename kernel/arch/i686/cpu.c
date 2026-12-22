@@ -1,4 +1,6 @@
 #include "arch/arch.h"
+#include "include/kernel/klog.h"
+#include "boot/args.h"
 #include "gdt/gdt.h"
 #include "idt/idt.h"
 #include "task/tss.h"
@@ -16,3 +18,19 @@ int arch_boot_continue(void)
 {
     return 1;
 }
+
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+void arch_test_fault(int kind)
+{
+    if (kind == BOOT_FAULT_UD)
+    {
+        asm volatile("ud2");
+    }
+    if (kind == BOOT_FAULT_DF)
+    {
+        // No page under the boot stack faults here, and the #DF gate has no stack of its own:
+        // the pushes would run over .bss and the kernel image.
+        klog_warn("boot", "fault=df: not on i686");
+    }
+}
+#endif

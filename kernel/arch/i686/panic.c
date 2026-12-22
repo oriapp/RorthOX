@@ -144,7 +144,7 @@ static void panic_backtrace(const uint32_t *first, int count, uint32_t ebp)
     }
 }
 
-void arch_panic_registers(const struct interrupt_frame *frame, uint32_t cr2, uintptr_t panic_ebp)
+void arch_panic_registers(const struct interrupt_frame *frame, uintptr_t cr2, uintptr_t panic_ebp)
 {
     struct panic_line line = {.len = 0};
     if (frame)

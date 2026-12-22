@@ -1,4 +1,10 @@
-"""Static Multiboot 1 address-fields contract for the shared flat kernel."""
+"""Static Multiboot 1 address-fields contract for the shared flat kernel.
+
+i686: the header and the Multiboot entry are in the 512-byte bootstrap (kernel.asm), which joins
+the boot sector's path at kernel_boot_init, and the loader zeroes up to __bss_end. x86-64: the
+header and entry are in .boot32 (boot32.asm), and the loader zeroes up to __boot32_bss_end, past
+the bootstrap page tables. The bootstrap object's ELF class says which.
+"""
 
 import struct
 import sys
@@ -29,9 +35,10 @@ def bootstrap_size(path):
 
 def main(kernel_path, map_path, config_path, object_path):
     image = Path(kernel_path).read_bytes()
-    symbols, _ = read_map(map_path)
+    symbols, sections = read_map(map_path)
     config = read_config(config_path)
     failures = []
+    x86_64 = Path(object_path).read_bytes()[:5] == b"\x7fELF\x02"
 
     def check(name, ok, detail):
         print(("PASS " if ok else "FAIL ") + name + ": " + detail)
@@ -40,8 +47,15 @@ def main(kernel_path, map_path, config_path, object_path):
 
     load = config["KERNEL_LOAD_ADDRESS"]
     check("raw entry", symbols.get("_start") == load, "_start == %#x" % load)
-    size = bootstrap_size(object_path)
-    check("bootstrap size", size == 512, ".text is %d bytes (expected 512)" % size)
+    if x86_64:
+        boot32 = sections.get(".boot32", (0, 0))
+        size = min(boot32[1], 8192)
+        check("bootstrap", boot32[0] == load and size > 32, ".boot32 at %#x, %d bytes" % boot32)
+    else:
+        size = bootstrap_size(object_path)
+        check("bootstrap size", size == 512, ".text is %d bytes (expected 512)" % size)
+        size = 512
+    bss_symbol = "__boot32_bss_end" if x86_64 else "__bss_end"
     # Do not silently select a later header if the first magic has bad fields.
     magic = struct.pack("<I", 0x1BADB002)
     offsets = [i for i in range(0, min(len(image), 8192) - 3, 4) if image[i:i + 4] == magic]
@@ -49,7 +63,7 @@ def main(kernel_path, map_path, config_path, object_path):
     if not offsets:
         return 1
     offset = offsets[0]
-    check("header extent", offset + 32 <= min(512, len(image)),
+    check("header extent", offset + 32 <= min(size, len(image)),
           "offset %#x, 32 bytes, entirely in bootstrap and first 8192 bytes" % offset)
     if offset + 32 > min(8192, len(image)):
         return 1
@@ -68,17 +82,18 @@ def main(kernel_path, map_path, config_path, object_path):
           "%#x == header_addr - load_addr" % offset)
     check("load address", load_addr == load, "%#x == configured %#x" % (load_addr, load))
     check("load end", load_end == 0, "%#x (load the rest of the file)" % load_end)
-    check("bss end symbol", bss_end == symbols.get("__bss_end"),
-          "%#x == __bss_end" % bss_end)
+    check("bss end symbol", bss_end == symbols.get(bss_symbol),
+          "%#x == %s" % (bss_end, bss_symbol))
     check("bss covers file", bss_end >= load_addr + len(image),
           "%#x >= %#x + %d" % (bss_end, load_addr, len(image)))
     check("separate entry", entry == symbols.get("multiboot_entry") and entry != symbols.get("_start"),
           "%#x == multiboot_entry != _start" % entry)
-    check("entry extent", load <= entry < load + min(512, len(image)),
-          "%#x is inside the first 512 loaded bytes" % entry)
-    join = symbols.get("kernel_boot_init")
-    check("shared join symbol", join is not None and load < join < load + 512,
-          "kernel_boot_init is exported inside the bootstrap")
+    check("entry extent", load <= entry < load + min(size, len(image)),
+          "%#x is inside the first %d loaded bytes" % (entry, size))
+    if not x86_64:
+        join = symbols.get("kernel_boot_init")
+        check("shared join symbol", join is not None and load < join < load + 512,
+              "kernel_boot_init is exported inside the bootstrap")
     print("multiboot-header: %d failed" % len(failures))
     return int(bool(failures))
 

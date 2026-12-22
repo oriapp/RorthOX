@@ -28,9 +28,13 @@ _start:
     mov esp, ebp
     ; Set data registers - End
 
-    ; Enable the A20 line
+    ; A20 on through port 0x92 (System Control Port A), only if it is off: bit 1 is A20, bit 0 a
+    ; fast reset, written as 0. The boot sector has turned it on already, so this never writes.
     in al, 0x92
+    test al, 2
+    jnz kernel_boot_init
     or al, 2
+    and al, 0xfe
     out 0x92, al
 
 ; The Multiboot entry joins here, with the same segments, stack and IF=0

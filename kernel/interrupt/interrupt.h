@@ -44,7 +44,7 @@ int irq_callback_running(void);
 // stack it drops holds the frames of any callback still counted.
 void irq_callback_abandon(void);
 // Called from the stubs in idt.asm only.
-void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr2);
+void interrupt_handler(int interrupt, struct interrupt_frame *frame, uintptr_t cr2);
 void *isr80h_handler(int command, struct interrupt_frame *frame);
 
 #endif // !INTERRUPT_H

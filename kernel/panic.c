@@ -32,7 +32,7 @@ extern struct task *task_head;
 // Set by panic_set_exception; NULL for a PANIC without an exception.
 static const struct interrupt_frame *panic_frame;
 static int panic_vector;
-static uint32_t panic_cr2;
+static uintptr_t panic_cr2;
 static struct panic_line panic_exception_line;
 
 // Intel SDM Vol. 3A, Table 6-1; 28, 29 and 30 are AMD's (APM Vol. 2), "-" is reserved.
@@ -76,20 +76,32 @@ void panic_line_dec(struct panic_line *line, uint32_t value)
     panic_line_str(line, &digits[i]);
 }
 
-// "0x........"
-static void line_word(struct panic_line *line, uint32_t value)
+// "0x" and the lowest digits hex digits of value (at most 16).
+static void line_digits(struct panic_line *line, uint64_t value, int digits)
 {
-    char hex[11] = "0x";
-    for (int i = 0; i < 8; i++)
+    char hex[19] = "0x";
+    for (int i = 0; i < digits; i++)
     {
-        hex[2 + i] = "0123456789abcdef"[(value >> (28 - 4 * i)) & 0xf];
+        hex[2 + i] = "0123456789abcdef"[(value >> (4 * (digits - 1 - i))) & 0xf];
     }
-    hex[10] = 0;
+    hex[2 + digits] = 0;
     panic_line_str(line, hex);
 }
 
-// " name=0x........" (no space at the start of a line or after one).
-void panic_line_hex(struct panic_line *line, const char *name, uint32_t value)
+// "0x........"
+static void line_word(struct panic_line *line, uint32_t value)
+{
+    line_digits(line, value, 8);
+}
+
+// "0x" and as many digits as a pointer has.
+static void line_addr(struct panic_line *line, uintptr_t value)
+{
+    line_digits(line, value, 2 * sizeof(uintptr_t));
+}
+
+// " name=" or " " (no space at the start of a line or after one), before a number.
+static void line_name(struct panic_line *line, const char *name)
 {
     if (line->len && line->text[line->len - 1] != ' ')
     {
@@ -100,7 +112,19 @@ void panic_line_hex(struct panic_line *line, const char *name, uint32_t value)
         panic_line_str(line, name);
         panic_line_str(line, "=");
     }
+}
+
+// " name=0x........" (no space at the start of a line or after one).
+void panic_line_hex(struct panic_line *line, const char *name, uint32_t value)
+{
+    line_name(line, name);
     line_word(line, value);
+}
+
+void panic_line_addr(struct panic_line *line, const char *name, uintptr_t value)
+{
+    line_name(line, name);
+    line_addr(line, value);
 }
 
 // Writes the line and a newline to the consoles and empties it.
@@ -112,7 +136,7 @@ void panic_line_end(struct panic_line *line)
     line->text[0] = 0;
 }
 
-void panic_set_exception(int vector, const struct interrupt_frame *frame, uint32_t cr2)
+void panic_set_exception(int vector, const struct interrupt_frame *frame, uintptr_t cr2)
 {
     panic_frame = frame;
     panic_vector = vector;
@@ -124,7 +148,7 @@ void panic_set_exception(int vector, const struct interrupt_frame *frame, uint32
     panic_line_hex(line, "error", arch_frame_error(frame));
     if (vector == 14)
     {
-        panic_line_hex(line, "cr2", cr2);
+        panic_line_addr(line, "cr2", cr2);
     }
     // Written now, before the panic line; the screen gets the same text later.
     console_write(line->text, line->len);
@@ -137,7 +161,7 @@ void panic_nested_exception(int vector, const struct interrupt_frame *frame)
     panic_line_str(&line, "exception during the panic report:");
     panic_line_hex(&line, "vector", vector);
     panic_line_hex(&line, "error", arch_frame_error(frame));
-    panic_line_hex(&line, "eip", arch_frame_ip(frame));
+    panic_line_addr(&line, "ip", arch_frame_ip(frame));
     panic_line_end(&line);
 }
 
@@ -175,7 +199,7 @@ static void panic_task(void)
              !task->process || !panic_heap_object(task->process, sizeof(*task->process)))
     {
         // Not a task the kernel allocated, or one without a process: don't follow it.
-        panic_line_hex(&line, 0, (uintptr_t)task);
+        panic_line_addr(&line, 0, (uintptr_t)task);
     }
     else
     {
@@ -251,7 +275,7 @@ static void panic_tasks(void)
         }
         else
         {
-            line_word(&line, (uintptr_t)owner);
+            line_addr(&line, (uintptr_t)owner);
         }
         panic_line_str(&line, "/");
         panic_line_dec(&line, depth);
@@ -426,6 +450,20 @@ void panic_report(uintptr_t panic_ebp)
             if (error & 16)
             {
                 panic_line_str(&line, " fetch");
+            }
+        }
+        else if (panic_vector >= 10 && panic_vector <= 13 && arch_frame_error(frame))
+        {
+            // #TS, #NP, #SS and #GP name a selector, Intel SDM Vol. 3A 6.13: EXT (bit 0), the IDT
+            // (bit 1) or else the GDT or LDT (TI, bit 2), and the index (bits 15:3).
+            uint32_t error = arch_frame_error(frame);
+            const char *table = error & 4 ? " ldt[" : " gdt[";
+            panic_line_str(&line, error & 2 ? " idt[" : table);
+            panic_line_dec(&line, (error & 0xffff) >> 3);
+            panic_line_str(&line, "]");
+            if (error & 1)
+            {
+                panic_line_str(&line, " external");
             }
         }
         panic_line_end(&line);

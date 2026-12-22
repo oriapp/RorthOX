@@ -1,8 +1,8 @@
 #ifndef _ASM_ARCH_H
 #define _ASM_ARCH_H
 
-// The x86-64 side of kernel/arch/arch.h (which includes this file). Long mode, its tasks and its
-// FPU code come later: until then each call that needs them stops in arch_unimplemented.
+// The x86-64 side of kernel/arch/arch.h (which includes this file). Tasks and FPU code come
+// later: until then each call that needs them stops in arch_unimplemented.
 
 #include <stdint.h>
 #include <asm/frame.h>

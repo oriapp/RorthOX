@@ -47,7 +47,7 @@ void syscall_record_restore(const struct syscall_record *record)
     current_syscall_args = record->args;
 }
 
-static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct interrupt_frame *frame, uint32_t cr2, const char *msg)
+static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct interrupt_frame *frame, uintptr_t cr2, const char *msg)
 {
     exception_fatal = 1;
     // The exception line, and the frame for PANIC's report (registers and backtrace).
@@ -58,7 +58,7 @@ static void __attribute__((noreturn)) exception_fatal_stop(int interrupt, struct
 // CPU exceptions (vectors below 0x20). A fault in ring 3 ends the process of the task that
 // was running, the same way as an exit. A fault in the kernel and a double fault halt.
 // Only a ring 0 NMI returns.
-static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, uint32_t cr2)
+static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, uintptr_t cr2)
 {
     // The interrupted code may have had user segments loaded. Don't touch CR3 here: the
     // IDT is live before the kernel page directory exists.
@@ -133,7 +133,7 @@ static void idt_handle_exception(int interrupt, struct interrupt_frame *frame, u
     task_next();
 }
 
-void interrupt_handler(int interrupt, struct interrupt_frame *frame, uint32_t cr2)
+void interrupt_handler(int interrupt, struct interrupt_frame *frame, uintptr_t cr2)
 {
     if (interrupt < 0x20)
     {

@@ -1,12 +1,12 @@
 /*
- * Host check for scripts/tests/panic-screen.sh: the real PANIC (kernel/arch/i686/sys.c) with the
+ * Host check for scripts/tests/panic-screen.sh: the real PANIC (kernel/arch/x86/panic_screen.c) with the
  * real terminal (tty.c) and string functions (string.c), built with the host C compiler and
  * AddressSanitizer. The terminal writes to a VGA text page mapped at 0xB8000 with unmapped pages
  * around it; the bytes after the 80 x 25 screen hold a pattern that must stay.
  *
  * Stubs: outb (port 0xE9 bytes are kept as the debugcon output), IRQ_OFF (records how much had
  * been output by then), PAUSE (the halt: jumps back to the case), and kmalloc/kzalloc/kfree/
- * malloc/free, which fail the case. sys.c is built with itoa and strcat renamed to functions that
+ * malloc/free, which fail the case. panic_screen.c is built with itoa and strcat renamed to functions that
  * fail the case too: the line number goes through a local buffer, not itoa's shared one, and the
  * debug line is not built by concatenation.
  *
@@ -139,10 +139,14 @@ char *panic_itoa(int i) { forbidden("itoa (shared static buffer)"); return 0; }
 char *panic_strcat(char *d, const char *s) { forbidden("strcat"); return 0; }
 // The registers, backtrace and log after the screen (panic.c) are checked in QEMU
 // (kernel-exceptions.sh, panic.sh); here they write nothing.
-void panic_report(uintptr_t panic_ebp) {}
-// arch_cycles (sys.c) asks fpu.asm for CPUID; PANIC never times anything, so no CPUID here.
-int fpu_has_cpuid(void) { return 0; }
-void fpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *edx) { *eax = 0; *edx = 0; }
+void panic_report(uintptr_t panic_ebp)
+{
+}
+// tty.c asserts that interrupts are off; PANIC turned them off (IRQ_OFF).
+int irqs_disabled(void)
+{
+    return 1;
+}
 extern volatile int panic_in_progress;
 
 // --- guarded strings ----------------------------------------------------------------------------

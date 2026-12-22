@@ -71,11 +71,17 @@ SECTIONS
 /* boot32.asm stores the Multiboot information's address with paging off. */
 multiboot_info_addr_phys = multiboot_info_addr - KERNEL_VIRTUAL_BASE;
 
+/* The kernel's code (.text and .asm), for the panic report's check of return addresses
+   (panic.c). Absolute symbols, so no tool names a function after them. */
+__text_start = ABSOLUTE(ADDR(.text));
+__text_end = ABSOLUTE(ADDR(.asm) + SIZEOF(.asm));
+
 ASSERT((__initcall_end - __initcall_start) % 16 == 0, "the initcall table must hold whole 16-byte entries")
 
 /* The boot sector jumps to KERNEL_LOAD_ADDRESS. A Multiboot header must be 32-bit aligned and
-   lie entirely within the first 8192 bytes of the file. */
-ASSERT(__boot32_bss_end <= KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE, ".bss or the bootstrap page tables overlap the boot stack")
+   lie entirely within the first 8192 bytes of the file. The page right under the boot stack is
+   left out of the bootstrap map (boot32.asm), so nothing may be there. */
+ASSERT(__boot32_bss_end <= KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE - 4096, ".bss or the bootstrap page tables overlap the boot stack or the page under it")
 ASSERT(_start == KERNEL_LOAD_ADDRESS, "_start must be at KERNEL_LOAD_ADDRESS")
 ASSERT(DEFINED(multiboot_header) ? multiboot_header % 4 == 0 : 1, "Multiboot header must be 4-byte aligned")
 ASSERT(DEFINED(multiboot_header) ? multiboot_header >= KERNEL_LOAD_ADDRESS && multiboot_header + 32 <= KERNEL_LOAD_ADDRESS + 8192 : 1, "Multiboot header must be in the first 8192 bytes")

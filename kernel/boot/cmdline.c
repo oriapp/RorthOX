@@ -104,6 +104,8 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
     const size_t strace_key_len = sizeof(strace_key) - 1;
     static const char ata_slow_key[] = "ata_slow=";
     const size_t ata_slow_key_len = sizeof(ata_slow_key) - 1;
+    static const char fault_key[] = "fault=";
+    const size_t fault_key_len = sizeof(fault_key) - 1;
     const char *p = cmdline;
     const char *word;
     size_t len;
@@ -118,6 +120,8 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
     args->bad_strace = 0;
     args->ata_slow = 0;
     args->bad_ata_slow = 0;
+    args->fault = 0;
+    args->bad_fault = 0;
     while (*p)
     {
         while (*p == ' ')
@@ -161,6 +165,23 @@ void boot_args_parse(const char *cmdline, struct boot_args *args)
             else
             {
                 args->ata_slow = number;
+            }
+            continue;
+        }
+        // fault=<ud|df>: the last valid one wins.
+        if (len >= fault_key_len && boot_args_word_is(word, fault_key_len, fault_key))
+        {
+            if (boot_args_word_is(word + fault_key_len, len - fault_key_len, "ud"))
+            {
+                args->fault = BOOT_FAULT_UD;
+            }
+            else if (boot_args_word_is(word + fault_key_len, len - fault_key_len, "df"))
+            {
+                args->fault = BOOT_FAULT_DF;
+            }
+            else
+            {
+                args->bad_fault++;
             }
             continue;
         }

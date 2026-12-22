@@ -91,9 +91,14 @@ ARCH_INLINE void arch_fpu_task_init(struct task *task);
 // or NULL for a PANIC without one; panic_ebp is PANIC's frame pointer and panic_return the
 // address panic_report returns to in PANIC.
 // The registers: the frame's and the control registers (cr2 is the exception's, or read now).
-void arch_panic_registers(const struct interrupt_frame *frame, uint32_t cr2, uintptr_t panic_ebp);
+void arch_panic_registers(const struct interrupt_frame *frame, uintptr_t cr2, uintptr_t panic_ebp);
 // The backtrace: the faulting address (or PANIC's), then the kernel stack's frame chain.
 void arch_backtrace(const struct interrupt_frame *frame, uintptr_t panic_ebp, uintptr_t panic_return);
+
+// Test builds (CONFIG_TEST_HOOKS) only, from kernel_main once the memory map is read: raises, in
+// ring 0, the CPU fault a fault= boot argument names (BOOT_FAULT_*, boot/args.h). Returns when
+// the architecture can't raise that one.
+void arch_test_fault(int kind);
 
 // Memory: <asm/page.h> defines these (included above, as their types come first). Any IF state,
 // any stack.

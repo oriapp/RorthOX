@@ -11,7 +11,8 @@
  *           initcall_debug, exactly, turns on initcall debugging; strace=<program> names the program
  *           the tracer follows: the last name of at most 31 characters wins, a longer one is counted;
  *           ata_slow=<n> (a test-build word, thousands of TSC cycles per ATA pause): n is decimal and
- *           at least 1, the last valid one wins, an empty, non-numeric, zero or huge value is counted
+ *           at least 1, the last valid one wins, an empty, non-numeric, zero or huge value is counted;
+ *           fault=ud or fault=df (a test-build word): the last valid one wins, any other value is counted
  *   copy    fixed lines: a whole line is copied as it is, a long line is cut to 127 bytes and the word
  *           the cut went through is dropped (loglevel=3x can't become loglevel=3), a byte that isn't
  *           printable ASCII ends the copy the same way
@@ -115,6 +116,16 @@ static void ata_slow_is(const char *line, uint32_t want, int bad)
     expect(args.ata_slow == want && args.bad_ata_slow == bad && args.initcall_debug == 0, what);
 }
 
+static void fault_is(const char *line, int want, int bad)
+{
+    struct boot_args args = {99, 99, 99};
+    char what[300];
+    boot_args_parse(line, &args);
+    snprintf(what, sizeof(what), "\"%s\" gives fault %d, %d bad (got %d, %d)", line, want, bad, args.fault,
+             args.bad_fault);
+    expect(args.fault == want && args.bad_fault == bad && args.ata_slow == 0, what);
+}
+
 static void case_parse(void)
 {
     parse_is("loglevel=debug", KLOG_DEBUG, 0);
@@ -205,6 +216,15 @@ static void case_parse(void)
     ata_slow_is("ATA_SLOW=1500", 0, 0);
     ata_slow_is("\"ata_slow=1500\"", 0, 0);
     parse_is("ata_slow=1500 loglevel=warn ata_slow=x", KLOG_WARN, 0);
+
+    /* fault=<ud|df>: the last valid one wins; any other value counts as bad */
+    fault_is("fault=ud", BOOT_FAULT_UD, 0);
+    fault_is("bin/kernel.bin fault=df loglevel=err", BOOT_FAULT_DF, 0);
+    fault_is("fault=ud fault=df", BOOT_FAULT_DF, 0);
+    fault_is("fault=df fault=x", BOOT_FAULT_DF, 1);
+    fault_is("fault= fault=UD fault=udx fault=u", 0, 4);
+    fault_is("fault xfault=ud FAULT=ud \"fault=ud\"", 0, 0);
+    parse_is("fault=ud loglevel=warn fault=x", KLOG_WARN, 0);
 }
 
 /* ---- copy ---- */

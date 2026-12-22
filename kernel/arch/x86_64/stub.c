@@ -1,13 +1,10 @@
 #include <stdint.h>
 #include "arch/arch.h"
-#include "include/kernel/panic.h"
 #include "isr80h/syscall.h"
 
-// The x86-64 kernel links the whole portable kernel, but the descriptor tables, paging, tasks and
-// the panic report come in later steps. Until then every arch call that needs them ends here, in a
-// halt. kernel_main stops before the first of them (arch_boot_continue, cpu.c).
-
-volatile int panic_halted;
+// The x86-64 kernel links the whole portable kernel, but paging and tasks come in later steps.
+// Until then every arch call that needs them ends here, in a halt. kernel_main stops before the
+// first of them (arch_boot_continue, cpu.c).
 
 void arch_unimplemented(const char *what)
 {
@@ -18,10 +15,9 @@ void arch_unimplemented(const char *what)
     }
 }
 
-void PANIC(const char *msg, const char *file, int line)
+void IRQ_OFF(void)
 {
-    panic_halted = 1;
-    arch_unimplemented(msg);
+    asm volatile("cli");
 }
 
 void PAUSE(void)
@@ -47,14 +43,6 @@ int irqs_disabled(void)
 int arch_cycles(uint64_t *cycles)
 {
     return 0;
-}
-
-void arch_panic_registers(const struct interrupt_frame *frame, uint32_t cr2, uintptr_t panic_ebp)
-{
-}
-
-void arch_backtrace(const struct interrupt_frame *frame, uintptr_t panic_ebp, uintptr_t panic_return)
-{
 }
 
 void arch_syscall_args(const struct interrupt_frame *frame, struct syscall_args *args)

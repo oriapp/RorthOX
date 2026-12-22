@@ -26,6 +26,56 @@ command -v python3 > /dev/null || { echo "early-fault: python3 not found" >&2; e
 [ -f build/kernel.map ] && [ -f build/config/rorthox-config.h ] || { echo "early-fault: run 'make all' first" >&2; exit 1; }
 cp bin/os.bin "$OUT/os.bin"
 
+# x86-64 (no debugger port of this test yet): the fault comes from the test-build boot argument
+# fault=, which kernel_main raises right after the memory map (arch_test_fault), through QEMU's
+# Multiboot loader. Each boot waits for the panic and reads the halted CPU from the monitor:
+#   ud  ud2: the exception line for #UD, the panic line, the reason on the panic screen, a halt
+#       with interrupts off and no reset, and backtrace frame #0 named arch_test_fault by both
+#       symbolize.sh and nm, and the RBP chain walked down to kernel_start64, where it starts
+#       (at -O2 the frameless hook leaves kernel_main out, as an RBP chain does for any leaf).
+#   df  pushes until the page under the boot stack, which the bootstrap map leaves out: the #PF
+#       can't push its frame there either, so the CPU raises #DF. Its gate's IST1 stack takes it:
+#       the panic halts with RSP under the TSS's IST1 top (within 64 KiB of it, far from the boot
+#       stack) instead of a triple fault and a reset.
+if [ "$RORTHOX_ARCH" = x86_64 ]; then
+    . ./scripts/tests/lib/backtrace.sh
+    trap qemu_exit EXIT
+    for kind in ud df; do
+        echo "early-fault: fault=$kind"
+        D="$OUT/$kind"
+        Q_KERNEL=bin/kernel.bin Q_APPEND="fault=$kind" qemu_start "$OUT/os.bin" "$D"
+        wait_log "$(printf '%s' "$Q_PANIC" | sed 's/\[/\\[/g')" "$STEP_TIMEOUT" || true
+        wait_halted "$D/halt.txt"
+        if qemu_running; then echo "running" > "$D/qemu.txt"; else echo "gone" > "$D/qemu.txt"; fi
+        # The TSS's IST1 pointer, at offset 0x24 from the task register's base.
+        tr=$(grep -a -o 'TR =0030 [0-9a-f]*' "$D/monitor.log" | tail -n 1 | cut -d' ' -f3) || true
+        ist1_at=$(printf '%x' $((16#${tr:-0} + 0x24)))
+        qemu_running && qemu_cmd "x /1gx 0x$ist1_at" && screen_snapshot
+        qemu_stop || true
+        rsp=$(grep -a -o 'RSP=[0-9a-f]*' "$D/monitor.log" | tail -n 1 | cut -d= -f2) || true
+        ist1=$(grep -a -o "$ist1_at: 0x[0-9a-f]*" "$D/monitor.log" | tail -n 1 | sed 's/.*0x//') || true
+        echo "  RSP=${rsp:-?} IST1=${ist1:-?}"
+        echo "${rsp:-0} ${ist1:-0}" > "$D/stack.txt"
+        check "$kind: kernel panic on debugcon"                   "$D/debugcon.log" "$Q_PANIC"
+        check "$kind: CPU halted"                                 "$D/halt.txt" "halted" line
+        check "$kind: interrupts off"                             "$D/halt.txt" "interrupts off" line
+        check "$kind: QEMU still running (no triple fault reset)" "$D/qemu.txt" "running" line
+    done
+    check "ud: exception line for vector 6 on debugcon"            "$OUT/ud/debugcon.log" "exception: vector=0x00000006"
+    check "ud: the reason on the panic screen"                     "$OUT/ud/screen.txt" "Reason: Kernel exception"
+    symbolized "$OUT/ud/debugcon.log" "$OUT/ud/frames.txt" || true
+    f0=$(frame_function "$OUT/ud/frames.txt" 0)
+    check_that "ud: backtrace frame 0 is arch_test_fault (symbolize.sh and nm)" \
+        test "$f0" = arch_test_fault -a "$(function_at build/kernel.elf "$(frame_address "$OUT/ud/debugcon.log" 0)")" = arch_test_fault
+    check_that "ud: the backtrace walks down to kernel_start64" grep -q '^#[1-9][0-9]* kernel_start64 ' "$OUT/ud/frames.txt"
+    check "df: exception line for vector 8 on debugcon"            "$OUT/df/debugcon.log" "exception: vector=0x00000008"
+    read -r rsp ist1 < "$OUT/df/stack.txt"
+    check_that "df: the panic ran on the IST1 stack" \
+        bash -c '(( 0x$2 - 0x$1 > 0 && 0x$2 - 0x$1 <= 0x10000 ))' _ "$rsp" "$ist1"
+    finish early-fault
+    exit 0
+fi
+
 GDB_DIR=
 cleanup() { [ -z "$GDB_DIR" ] || rm -rf "$GDB_DIR"; }
 Q_CLEANUP=cleanup

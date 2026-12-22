@@ -6,7 +6,7 @@
 
 // What an interrupt entry hands the C code in long mode: the general registers, the vector, the
 // error code (the CPU's, or 0), then the CPU's frame. In long mode the CPU always pushes ss and
-// rsp, also from ring 0 (Intel SDM Vol. 3A 6.14.2). The entry stubs come with the IDT.
+// rsp, also from ring 0 (Intel SDM Vol. 3A 6.14.2). The entry stubs are in idt.asm.
 struct interrupt_frame
 {
     uint64_t r15;
@@ -33,9 +33,12 @@ struct interrupt_frame
     uint64_t ss;
 };
 
+_Static_assert(offsetof(struct interrupt_frame, vector) == 120, "the vector comes after the 15 registers");
 _Static_assert(offsetof(struct interrupt_frame, error_code) == 128, "the error code comes after 16 words");
 _Static_assert(offsetof(struct interrupt_frame, ip) == 136, "the CPU frame starts after the error code");
+_Static_assert(offsetof(struct interrupt_frame, rsp) == 160, "the interrupted RSP is the CPU frame's fourth word");
 _Static_assert(sizeof(struct interrupt_frame) == 176, "struct interrupt_frame must stay 176 bytes");
+_Static_assert(sizeof(struct interrupt_frame) % 16 == 0, "idt.asm calls C with the frame at a 16-byte aligned RSP");
 
 // A task's ring 3 registers while it isn't running (struct task's registers).
 struct registers

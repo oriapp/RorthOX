@@ -1,5 +1,10 @@
 obj-y += boot32.asm.o
 obj-y += cpu.o
+obj-y += gdt.o
+obj-y += idt.o
+obj-y += idt.asm.o
 obj-y += io.o
+obj-y += panic.o
 obj-y += stack_protector.o
 obj-y += stub.o
+obj-y += tss.o

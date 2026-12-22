@@ -18,12 +18,10 @@ scripts/tests/coreutils.sh x86_64 not ported yet
 scripts/tests/current-directory.sh x86_64 not ported yet
 scripts/tests/debug-launch.sh x86_64 not ported yet
 scripts/tests/debugger-step.sh x86_64 not ported yet
-scripts/tests/descriptor-tables.sh x86_64 not ported yet
 scripts/tests/disk-concurrency.sh x86_64 not ported yet
 scripts/tests/disk-irq.sh x86_64 not ported yet
 scripts/tests/disk-read.sh x86_64 not ported yet
 scripts/tests/disk-slow-io.sh x86_64 not ported yet
-scripts/tests/early-fault.sh x86_64 not ported yet
 scripts/tests/edit.sh x86_64 not ported yet
 scripts/tests/elf-limit.sh x86_64 not ported yet
 scripts/tests/elf-segments.sh x86_64 not ported yet
@@ -80,7 +78,6 @@ scripts/tests/kvm-debugger.sh x86_64 not ported yet
 scripts/tests/load-unwind.sh x86_64 not ported yet
 scripts/tests/long-mode.sh i686 long mode is the x86-64 kernel's
 scripts/tests/memory-size.sh x86_64 not ported yet
-scripts/tests/multiboot-header.sh x86_64 not ported yet
 scripts/tests/null-page.sh x86_64 not ported yet
 scripts/tests/old-image-read.sh x86_64 not ported yet
 scripts/tests/open-oom.sh x86_64 not ported yet

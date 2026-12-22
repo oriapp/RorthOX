@@ -21,10 +21,12 @@ frame_function() {
 }
 
 function_at() {
-    local elf="$1" addr=$(($2)) a t name best=
+    # Bash numbers are signed 64-bit: flipping the top bit keeps the unsigned order of x86-64 kernel
+    # addresses (0xffffffff8...) when they are compared.
+    local elf="$1" addr=$(($2 ^ (1 << 63))) a t name best=
     while read -r a t name; do
         case "$t" in T | t) ;; *) continue ;; esac
-        (( 16#$a <= addr )) && best="$name" || break
-    done < <(i686-elf-nm -n "$elf")
+        (( (16#$a ^ (1 << 63)) <= addr )) && best="$name" || break
+    done < <("${RORTHOX_ARCH:-i686}"-elf-nm -n "$elf")
     echo "$best"
 }

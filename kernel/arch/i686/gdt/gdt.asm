@@ -7,6 +7,11 @@ gdt_load:
     mov ax, [esp+8]
     mov [gdt_descriptor], ax
     lgdt [gdt_descriptor]
+    ; No LDT: LDTR still holds its reset cache (base 0, limit 0xffff), which would let a TI=1
+    ; selector read descriptors from linear 0..0xffff. A null selector leaves every later LDT
+    ; reference #GP (Intel SDM Vol. 2A LLDT).
+    xor eax, eax
+    lldt ax
     ret
 
 section .data

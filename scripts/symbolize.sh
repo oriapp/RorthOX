@@ -12,8 +12,8 @@
 # Usage: scripts/symbolize.sh <log> [kernel.elf]
 #   kernel.elf defaults to build/kernel.elf (the test build); the debug and release builds have
 #   theirs in out/<profile>/build/kernel.elf. It must come from the build that wrote the log.
-# Needs i686-elf-addr2line, i686-elf-nm and i686-elf-objdump on PATH (or ADDR2LINE, NM and
-# OBJDUMP set).
+# Needs the addr2line, nm and objdump of the kernel's architecture on PATH: i686-elf-* for an
+# ELF32 kernel, x86_64-elf-* for an ELF64 one (or ADDR2LINE, NM and OBJDUMP set).
 
 set -euo pipefail
 
@@ -23,30 +23,40 @@ if [ $# -lt 1 ] || [ $# -gt 2 ]; then
 fi
 log=$1
 elf=${2:-build/kernel.elf}
-ADDR2LINE=${ADDR2LINE:-i686-elf-addr2line}
-NM=${NM:-i686-elf-nm}
-OBJDUMP=${OBJDUMP:-i686-elf-objdump}
 [ -r "$log" ] || { echo "symbolize: can't read $log" >&2; exit 1; }
 [ -r "$elf" ] || { echo "symbolize: can't read $elf (build it with make first)" >&2; exit 1; }
+# The ELF class (byte 4 of the header: 1 = 32-bit, 2 = 64-bit) names the architecture, so a kernel
+# from out/<arch>/ gets its own tools whatever this tree is built for.
+case $(od -An -tu1 -j4 -N1 "$elf" | tr -d ' ') in
+    1) cross=i686-elf- digits=8 ;;
+    2) cross=x86_64-elf- digits=16 ;;
+    *) echo "symbolize: $elf is not an ELF file" >&2; exit 1 ;;
+esac
+ADDR2LINE=${ADDR2LINE:-${cross}addr2line}
+NM=${NM:-${cross}nm}
+OBJDUMP=${OBJDUMP:-${cross}objdump}
 for tool in "$ADDR2LINE" "$NM" "$OBJDUMP"; do
     command -v "$tool" > /dev/null || { echo "symbolize: $tool not found" >&2; exit 1; }
 done
 
 # Text symbols by address ("<address> <name>", decimal) and the code sections ("<start> <end>").
+# Bash numbers are signed 64-bit: every address here has its top bit flipped (xor top), so x86-64
+# kernel addresses (0xffffffff8...) compare in their unsigned order.
+top=$((1 << 63))
 symbols=()
 while read -r a t name; do
-    case "$t" in T | t) symbols+=("$((16#$a)) $name") ;; esac
+    case "$t" in T | t) symbols+=("$((16#$a ^ top)) $name") ;; esac
 done < <("$NM" -n "$elf")
 code=()
 # objdump -h: "  0 .text  000113d5  00100000 ...", then the section's flags line (CODE for code).
 while read -r vma size; do
-    code+=("$((16#$vma)) $((16#$vma + 16#$size))")
+    code+=("$((16#$vma ^ top)) $(((16#$vma + 16#$size) ^ top))")
 done < <("$OBJDUMP" -h "$elf" |
          awk '$1 ~ /^[0-9]+$/ { size = $3; vma = $4; next } size != "" && /CODE/ { print vma, size } { size = "" }')
 
 # nearest_symbol <address>: sets $fn to the last text symbol at or below the address.
 nearest_symbol() {
-    local addr=$1 entry inside=
+    local addr=$(($1 ^ top)) entry inside=
     fn="??"
     for entry in "${code[@]}"; do
         (( ${entry% *} <= addr && addr < ${entry#* } )) && inside=1
@@ -58,7 +68,7 @@ nearest_symbol() {
     done
 }
 
-frame='^[[:space:]]*#([0-9]+) 0x([0-9a-fA-F]{1,8})[[:space:]]*$'
+frame="^[[:space:]]*#([0-9]+) 0x([0-9a-fA-F]{1,$digits})[[:space:]]*\$"
 while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     if [[ ! $line =~ $frame ]]; then

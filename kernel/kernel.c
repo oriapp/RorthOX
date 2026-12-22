@@ -67,6 +67,12 @@ void kernel_main(void)
     boot_args_init();       // before kheap_init, whose tables may cover the Multiboot information; sets the log level for the lines below
     klog_info("kernel", "%s %s, %s build (-O%s)", RORTHOX_NAME, RORTHOX_VERSION, RORTHOX_PROFILE, RORTHOX_OPT_LEVEL);
     boot_memmap_init();       // before kheap_init too, which builds the heap from it; panics with no usable memory
+#if IS_ENABLED(CONFIG_TEST_HOOKS)
+    if (boot_test_fault)
+    {
+        arch_test_fault(boot_test_fault); // fault=: the exception path before anything allocates
+    }
+#endif
     if (!arch_boot_continue())
     {
         protocol_line(PROTOCOL_HALT, "early", 0);

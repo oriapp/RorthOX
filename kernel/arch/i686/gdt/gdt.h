@@ -26,7 +26,7 @@ struct gdt_structured
     uint8_t type;
 };
 
-// limit is the GDTR limit: the offset of the last byte of the table (its size - 1)
+// Loads GDTR (limit: the offset of the last byte of the table, its size - 1) and a null LDT
 void gdt_load(struct gdt *gdt, int limit);
 void gdt_structured_to_gdt(struct gdt *gdt, struct gdt_structured *structured_gdt, int total_entires);
 void gdt_init(void);

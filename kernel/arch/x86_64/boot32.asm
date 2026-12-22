@@ -21,7 +21,14 @@ DIRECT_MAP_OFFSET equ 0xffff800000000000
 PAGE_PRESENT equ 1 << 0
 PAGE_WRITE   equ 1 << 1
 PAGE_LARGE   equ 1 << 7         ; PS in a page-directory entry: a 2 MiB page
+PAGE_SIZE    equ 0x1000
 LARGE_PAGE_SIZE equ 0x200000
+; The page under the boot stack, left out of the map: a kernel stack overflow faults there (and
+; the #DF runs on its own stack, IST1) instead of writing over what lies below.
+BOOT_STACK_GUARD equ KERNEL_BOOT_STACK_TOP - KERNEL_BOOT_STACK_SIZE - PAGE_SIZE
+%if KERNEL_BOOT_STACK_TOP > LARGE_PAGE_SIZE
+%fatal "the boot stack must lie in the first 2 MiB, which boot_pt maps in 4 KiB pages"
+%endif
 CR0_WP  equ 1 << 16
 CR0_PG  equ 1 << 31
 CR4_PAE equ 1 << 5
@@ -45,9 +52,13 @@ _start:
     mov gs, ax
     mov ss, ax
     mov esp, KERNEL_BOOT_STACK_TOP
-    ; A20 on (port 0x92 bit 1, as the i686 _start does)
+    ; A20 on through port 0x92 (System Control Port A), only if it is off: bit 1 is A20, bit 0 a
+    ; fast reset, written as 0. The boot sector has turned it on already, so this never writes.
     in al, 0x92
+    test al, 2
+    jnz boot32_common
     or al, 2
+    and al, 0xfe
     out 0x92, al
     jmp boot32_common
 
@@ -114,9 +125,10 @@ boot32_common:
     mov esi, edx                ; for the NX bit below
 
     ; The bootstrap page tables. No loader has to zero them (the boot sector loads only the file),
-    ; so they are cleared here first. One page directory of 2 MiB pages maps the first 1 GiB three
-    ; times: at 0 (this code runs there while paging comes on), at the direct map and at the kernel
-    ; window. Identity and direct map share one PDPT (both use its entry 0).
+    ; so they are cleared here first. One page directory maps the first 1 GiB three times: at 0
+    ; (this code runs there while paging comes on), at the direct map and at the kernel window.
+    ; Identity and direct map share one PDPT (both use its entry 0). Its first 2 MiB are 4 KiB
+    ; pages (boot_pt), all present but the boot stack's guard page; the rest are 2 MiB pages.
     mov edi, boot_pml4
     mov ecx, (boot_tables_end - boot_pml4) / 4
     xor eax, eax
@@ -135,6 +147,17 @@ boot32_common:
     add edi, 8
     dec ecx
     jnz .fill_pd
+    mov edi, boot_pt
+    mov eax, PAGE_PRESENT + PAGE_WRITE
+    mov ecx, LARGE_PAGE_SIZE / PAGE_SIZE
+.fill_pt:
+    mov [edi], eax
+    add eax, PAGE_SIZE
+    add edi, 8
+    dec ecx
+    jnz .fill_pt
+    mov dword [boot_pt + BOOT_STACK_GUARD / PAGE_SIZE * 8], 0
+    mov dword [boot_pd], boot_pt + PAGE_PRESENT + PAGE_WRITE
 
     ; Our GDT first, while protected mode still runs on the old CS: its data segment works in both
     ; modes, its code segment only once long mode is active.
@@ -245,4 +268,5 @@ boot_pml4:      resb 4096
 boot_pdpt_low:  resb 4096
 boot_pdpt_high: resb 4096
 boot_pd:        resb 4096
+boot_pt:        resb 4096
 boot_tables_end:
