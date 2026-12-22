@@ -9,4 +9,5 @@ obj-y += panic.o
 obj-y += stack_protector.o
 obj-y += stub.o
 obj-y += tss.o
+obj-y += vm.o
 obj-$(CONFIG_DEBUG_WX) += wx_check.o

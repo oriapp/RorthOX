@@ -177,6 +177,18 @@ uint64_t paging_lookup(const uint64_t *pml4, uintptr_t va, uint64_t *leaf)
     return 0;
 }
 
+void paging_load_directory(uint64_t *pml4)
+{
+    asm volatile("mov %0, %%cr3" : : "r"((uint64_t)virt_to_phys(pml4)) : "memory");
+}
+
+uint64_t paging_loaded_directory(void)
+{
+    uint64_t cr3;
+    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+    return cr3 & PTE_ADDR;
+}
+
 // Before CR3 changes: everything the kernel touches from the CR3 write on, and everything an
 // NMI or #DF entry touches, must be in the new tables. Run on the bootstrap tables, so a miss
 // still gives a whole panic report instead of a triple fault.
@@ -284,7 +296,7 @@ void paging_init(const struct memmap *map)
     paging_check();
     // CR4.PGE is off, so this drops every translation of the bootstrap tables (Intel SDM Vol.
     // 3A 4.10.4.1). They are never used again.
-    asm volatile("mov %0, %%cr3" : : "r"(virt_to_phys(kernel_pml4)) : "memory");
+    paging_load_directory(kernel_pml4);
     paging_final = true;
     klog_info("paging", "kernel page tables on, %u KiB, nx %s", (unsigned int)(paging_tables * (PAGE_4K / 1024)),
               pte_nx ? "on" : "off");

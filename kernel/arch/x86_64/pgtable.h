@@ -8,6 +8,7 @@
 #define PTE_P 0x1ULL                   // present
 #define PTE_W 0x2ULL                   // writable
 #define PTE_U 0x4ULL                   // reachable from ring 3
+#define PTE_A 0x20ULL                  // accessed: the CPU sets it on a walk through the entry
 #define PTE_PS 0x80ULL                 // in a PDPT or PD entry: a 1 GiB or 2 MiB page, not a table
 #define PTE_NX (1ULL << 63)            // no instruction fetch; a reserved bit unless EFER.NXE is set
 #define PTE_ADDR 0x000FFFFFFFFFF000ULL // bits 51:12: the next table's or the 4 KiB page's address
@@ -29,5 +30,9 @@
 // gets the leaf entry with the permission of the whole walk: PTE_W and PTE_U only when every
 // level has them, PTE_NX when any level has it.
 uint64_t paging_lookup(const uint64_t *pml4, uintptr_t va, uint64_t *leaf);
+// Loads CR3 with the physical address of pml4 (a direct-map or window pointer).
+void paging_load_directory(uint64_t *pml4);
+// The physical address of the PML4 CR3 holds now (bits 51:12).
+uint64_t paging_loaded_directory(void);
 
 #endif // !ARCH_X86_64_PGTABLE_H

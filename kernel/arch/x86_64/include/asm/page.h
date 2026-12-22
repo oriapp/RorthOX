@@ -4,7 +4,7 @@
 // The x86-64 side of the memory part of kernel/arch/arch.h. The address space it describes:
 // physical memory at the direct map (ARCH_DIRECT_MAP_OFFSET + phys), the kernel image and its
 // stacks at the kernel window (RORTHOX_KERNEL_VIRTUAL_BASE + phys), programs in the lower half.
-// The tables come later; the arch_vm_* calls are placeholders in stub.c until then.
+// The kernel's tables are built in paging.c, the user address spaces (arch_vm_*) in vm.c.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -55,6 +55,8 @@ ARCH_PAGE_INLINE int arch_is_user_addr(user_addr_t addr)
 
 typedef struct paging_4gb_chunk arch_vm_t;
 
+// Mapping flags (arch_vm_map_range): present is implied. VM_EXEC isn't a PTE bit (bit 3 is PWT):
+// a page mapped without it gets NX when the CPU has NX on.
 #define VM_WRITE PAGING_IS_WRITEABLE
 #define VM_USER PAGING_ACCESS_FROM_ALL
 #define VM_EXEC 0x8

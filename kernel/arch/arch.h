@@ -117,7 +117,9 @@ void arch_test_fault(int kind);
 //   ARCH_PHYS_LIMIT: the end of the physical memory the heap may use.
 //   KERNEL_STACK_VA(phys): the address the kernel uses for a kernel stack slot at phys.
 // User address spaces (arch_vm_t): one per task, sharing the kernel's mappings. Change one only
-// with IF=0, under kernel CR3, while it is not loaded.
+// with IF=0, under kernel CR3, while it is not loaded (arch_vm_map_range refuses the loaded one).
+// Every return to ring 3 loads the task's with arch_vm_switch; with no PCID and no global user
+// pages that drops every old user translation, so a change needs no TLB flush of its own.
 //   arch_vm_t *arch_vm_new(const arch_vm_t *kernel);
 //     A new one from the kernel's (kernel_paging_chunk), NULL when the heap is full.
 //   void arch_vm_free(arch_vm_t *vm);

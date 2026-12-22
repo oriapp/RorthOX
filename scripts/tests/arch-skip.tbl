@@ -129,6 +129,7 @@ scripts/tests/tty-backspace.sh x86_64 not ported yet
 scripts/tests/tty-scroll.sh x86_64 not ported yet
 scripts/tests/user-pages.sh x86_64 not ported yet
 scripts/tests/user-pointers.sh x86_64 not ported yet
+scripts/tests/vm-x86-64.sh i686 the user address spaces are the x86-64 kernel's
 scripts/tests/wait-queue.sh x86_64 not ported yet
 scripts/tests/wait.sh x86_64 not ported yet
 scripts/tests/worm.sh x86_64 not ported yet
