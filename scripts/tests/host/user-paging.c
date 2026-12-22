@@ -3,7 +3,7 @@
 #include "kalloc.h"
 #include "memory/paging/paging.h"
 #include "status.h"
-extern int paging_user_translate(uint32_t *, uint32_t, int, void **) __attribute__((weak));
+extern int paging_user_translate(uint32_t *, user_addr_t, int, void **) __attribute__((weak));
 void paging_load_directory(uint32_t *directory) {}
 int main(void)
 {

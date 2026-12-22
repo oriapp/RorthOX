@@ -28,18 +28,26 @@ struct process_allocation
 struct command_argument
 {
     char argument[RORTHOX_COMMAND_ARGUMENT_SIZE];
-    struct command_argument *next;    
+    // In a program's list (syscall 7) the user address of the next node; in the kernel's copy of
+    // the list the kernel pointer to it. Both as wide as a pointer, so the layout is the program's.
+    union
+    {
+        struct command_argument *next;
+        user_addr_t user_next;
+    };
 };
+_Static_assert(sizeof(user_addr_t) == sizeof(struct command_argument *), "a user address is as wide as a pointer");
 
 _Static_assert(RORTHOX_MAX_COMMAND_ARGUMENTS > 0 && RORTHOX_MAX_COMMAND_ARGUMENTS < RORTHOX_MAX_PROGRAM_ALLOCATIONS,
     "command arguments must leave an allocation slot for argv");
 _Static_assert(RORTHOX_MAX_COMMAND_ARGUMENTS <= (UINT32_MAX - (PAGING_PAGE_SIZE - 1)) / sizeof(struct command_argument),
     "command snapshot and its page rounding must fit the allocation size");
 
+// What syscall 8 writes: argv is the user address of an array of argc user addresses.
 struct process_arguments
 {
     int argc;
-    char **argv;
+    user_addr_t argv;
 };
 
 // A traced program's name with its NUL (syscall 29 and the boot word strace=).
@@ -172,13 +180,19 @@ struct process_spawn_options
 };
 
 int process_switch(struct process *process);
+// size bytes of zeroed whole pages the program can read and write, at user address
+// process_user_address(the result). Returns the kernel's pointer to them, NULL if refused.
 void *process_malloc(struct process *process, size_t size);
-void process_free(struct process *process, void *ptr);
+// The user address a program uses for ptr, a kernel pointer to memory the kernel gave it
+// (process_malloc, its argv): the only place that turns one into the other.
+user_addr_t process_user_address(const void *ptr);
+// Frees the allocation at user address address, if the process owns one that starts there.
+void process_free(struct process *process, user_addr_t address);
 // Store the exact remaining owned bytes at address in *available, without page rounding.
-int process_user_span(struct process *process, uint32_t address, int write, uint32_t *available);
+int process_user_span(struct process *process, user_addr_t address, int write, uint32_t *available);
 // Argument lists passed to the injector and loader must be trusted kernel nodes.
 int process_inject_arguments(struct process *process, struct command_argument *root_argument);
-void process_get_arguments(struct process *process, int *argc, char ***argv);
+void process_get_arguments(struct process *process, int *argc, user_addr_t *argv);
 int process_load(const char *filename, struct process **process, uint32_t promises);
 // A NULL list means no injected arguments; non-NULL lists contain trusted kernel nodes.
 // promises is the new process's set of syscall categories: its starter's, or all for the first program.

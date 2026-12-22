@@ -1,4 +1,6 @@
-/* Whole user pages: malloc and raw program backing cleared to the page end, raw program stack zero, ownership exact. */
+/* Whole user pages: malloc and raw program backing cleared to the page end, raw program stack zero, ownership exact.
+ * Built with a fake direct map (ARCH_TEST_DIRECT_MAP_OFFSET, user-pages.sh): the kernel's pointer to a program's
+ * memory and the program's address of it differ, so mixing them up fails here. */
 #include "host.h"
 #include "kalloc.h"
 #include "process-host.h"
@@ -7,6 +9,7 @@
 #include "memory/memory.h"
 #include "memory/paging/paging.h"
 #include "task/process.h"
+#include "isr80h/syscall.h"
 
 #define PAGE PAGING_PAGE_SIZE
 #define ROUND(n) (((uint64_t)(n) + PAGE - 1) / PAGE * PAGE)
@@ -59,13 +62,13 @@ static int first_nonzero(const unsigned char *ptr, uint64_t from, uint64_t to)
     return -1;
 }
 
-static int span(struct process *p, uint32_t a, int expected, uint32_t length, const char *what)
+static int span(struct process *p, user_addr_t a, int expected, uint32_t length, const char *what)
 {
     uint32_t n = 0;
     int rc = process_user_span(p, a, 0, &n);
     if (rc != expected || (!rc && n != length))
     {
-        printf("%s: span %#x rc=%d length=%u, want %d/%u\n", what, a, rc, n, expected, length);
+        printf("%s: span %#lx rc=%d length=%u, want %d/%u\n", what, (unsigned long)a, rc, n, expected, length);
         return 1;
     }
     return 0;
@@ -84,6 +87,71 @@ static int used_entries(struct process *p)
     for (int i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)
         n += p->allocations[i].ptr != 0;
     return n;
+}
+
+// Mappings since the last host_reset whose physical range the kernel sees as no live allocation.
+static int unbacked_mappings(const char *what)
+{
+    int bad = 0;
+    for (int i = 0; i < host_map_log_count && i < HOST_MAX_MAP_LOG; i++)
+    {
+        struct host_map_record *r = &host_map_log[i];
+        void *base;
+        if (!kalloc_live_overlapping(phys_to_virt((uintptr_t)r->phys), phys_to_virt((uintptr_t)r->phys_end), &base, 1))
+        {
+            printf("%s: mapping %d (user %p) is backed by no allocation\n", what, i, r->virt);
+            bad = 1;
+        }
+    }
+    return bad;
+}
+
+// The program's view: malloc gives a user address, copies reach the bytes through it, free takes
+// it, argv holds user addresses; the kernel's pointer is none of the program's addresses.
+static struct process *caller(void);
+static int user_address_case(void)
+{
+    const char *what = "user addresses";
+    struct process *p = caller();
+    int bad = unbacked_mappings(what);
+    user_addr_t u = (user_addr_t)HOST_SYSCALL(malloc, 64);
+    unsigned char *k = phys_to_virt(u);
+    if (!u || !arch_is_user_addr(u) || !kalloc_is_live(k) || !entry(p, k))
+    {
+        printf("%s: malloc gave %#lx, not the user address of a new allocation\n", what, (unsigned long)u);
+        return 1;
+    }
+    const char text[] = "user";
+    char back[sizeof(text)] = {0};
+    bad |= task_copy_to_user(p->task, user_ptr_from_word(u + 3), text, sizeof(text)) != 0 || memcmp(k + 3, text, sizeof(text));
+    bad |= task_copy_from_user(p->task, back, user_ptr_from_word(u + 3), sizeof(back)) != 0 || memcmp(back, text, sizeof(text));
+    bad |= task_copy_from_user(p->task, back, user_ptr_from_word((user_addr_t)k), 1) != -EFAULT;
+    HOST_SYSCALL(free, (user_addr_t)k);
+    bad |= !kalloc_is_live(k) || !entry(p, k);
+    HOST_SYSCALL(free, u);
+    bad |= kalloc_is_live(k) || entry(p, k) != 0;
+    if (bad)
+        printf("%s: malloc, copies or free mixed up user and kernel addresses\n", what);
+
+    struct command_argument nodes[2] = {{"blank.elf"}, {"word"}};
+    nodes[0].next = &nodes[1];
+    user_addr_t argv[2] = {0};
+    char word[sizeof(nodes[0].argument)];
+    int rc = process_inject_arguments(p, nodes);
+    rc = rc ? rc : task_copy_from_user(p->task, argv, user_ptr_from_word(p->arguments.argv), sizeof(argv));
+    for (int i = 0; i < 2 && !rc; i++)
+    {
+        rc = task_copy_string_from_user(p->task, user_ptr_from_word(argv[i]), word, sizeof(word));
+        rc = rc ? rc : strcmp(word, nodes[i].argument) != 0;
+    }
+    if (rc)
+    {
+        printf("%s: argv is not readable through user addresses (%d)\n", what, rc);
+        bad = 1;
+    }
+    if (!bad)
+        printf("%s: malloc, copies, free and argv use user addresses\n", what);
+    return bad;
 }
 
 static const uint32_t good_sizes[] = {1, 19, PAGE - 1, PAGE, PAGE + 1, 2 * PAGE + 5};
@@ -117,14 +185,17 @@ static int malloc_case(uint32_t size)
     struct process_allocation *a = entry(p, ptr);
     if (!a || a->size != size)
     { printf("%s: recorded size %u, want %u\n", what, a ? (unsigned)a->size : 0, size); bad = 1; }
-    if (host_map_log_count != maps + 1 || host_map_log[maps].virt != ptr || host_map_log[maps].phys != ptr ||
-        host_map_log[maps].phys_end != ptr + ROUND(size))
-    { printf("%s: not mapped as its whole pages\n", what); bad = 1; }
-    uint32_t base = (uint32_t)(unsigned long)ptr;
+    user_addr_t base = virt_to_phys(ptr);
+    if (host_map_log_count != maps + 1 || host_map_log[maps].virt != (void *)base || host_map_log[maps].phys != (void *)base ||
+        host_map_log[maps].phys_end != (void *)(base + ROUND(size)))
+    {
+        printf("%s: not mapped as its whole pages at its user address\n", what);
+        bad = 1;
+    }
     bad |= span(p, base, 0, size, what);
     bad |= span(p, base + size - 1, 0, 1, what);
     if (size % PAGE) bad |= span(p, base + size, -EINVARG, 0, what);
-    process_free(p, ptr);
+    process_free(p, virt_to_phys(ptr));
     if (kalloc_is_live(ptr) || entry(p, ptr) || kalloc_bad_frees())
     { printf("%s: not freed cleanly\n", what); bad = 1; }
     if (!bad) printf("%s: %llu bytes zero, %u owned\n", what, (unsigned long long)ROUND(size), size);
@@ -160,7 +231,7 @@ static int raw_case(uint32_t size)
     if (rc || !out || out->filetype != PROCESS_FILETYPE_BINARY)
     { printf("%s: load returned %d\n", what, rc); return 1; }
     unsigned char *ptr = out->ptr;
-    int bad = not_stale_backing(what, ptr, ROUND(size));
+    int bad = not_stale_backing(what, ptr, ROUND(size)) | unbacked_mappings(what);
     if (kalloc_size(ptr) != (long)ROUND(size))
     { printf("%s: backing is %ld bytes, want %llu\n", what, kalloc_size(ptr), (unsigned long long)ROUND(size)); bad = 1; }
     if (memcmp(ptr, content, size)) { printf("%s: payload changed\n", what); bad = 1; }
@@ -184,7 +255,10 @@ static int run(int n)
     if (n < GOOD) return malloc_case(good_sizes[n]);
     n -= GOOD;
     if (n < BAD) return refused_case(bad_sizes[n]);
-    return raw_case(raw_sizes[n - BAD]);
+    n -= BAD;
+    if (n < RAW)
+        return raw_case(raw_sizes[n]);
+    return user_address_case();
 }
 
 int main(int argc, char **argv)
@@ -193,7 +267,7 @@ int main(int argc, char **argv)
     blank_size = fd < 0 ? -1 : read(fd, blank, sizeof(blank));
     if (blank_size < 52 || blank_size == sizeof(blank)) return 2;
     close(fd);
-    int total = GOOD + BAD + RAW, failed = 0;
+    int total = GOOD + BAD + RAW + 1, failed = 0;
     for (int n = 0; n < total; n++)
     {
         fflush(0); int pid = fork();

@@ -134,7 +134,7 @@ int task_copy_to_user(struct task *task, struct user_ptr destination, const void
     return -EINVARG;
 }
 
-void process_get_arguments(struct process *process, int *argc, char ***argv)
+void process_get_arguments(struct process *process, int *argc, user_addr_t *argv)
 {
 }
 

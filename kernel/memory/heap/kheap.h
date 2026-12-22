@@ -9,9 +9,6 @@ extern "C" {
 
 struct memmap;
 
-// The physical memory the heap can describe: the top of the 32-bit address space, minus the last page so
-// that the end still fits in 32 bits. Usable memory above it is left out.
-#define ARCH_PHYS_LIMIT 0xFFFFF000ULL
 // The fewest free bytes the heap must have after boot, or the kernel panics: the kernel's page tables, which
 // kernel_main allocates next (paging_new_4gb: 1024 tables, the directory and the chunk, a 4 KiB block each),
 // and 1 MiB for the rest of the boot and the console shells.

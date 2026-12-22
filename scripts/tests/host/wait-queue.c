@@ -79,15 +79,11 @@ uint32_t paging_get(uint32_t *directory, void *virt)
 {
     return 0;
 }
-void *paging_get_physical_address(uint32_t *directory, void *virt)
-{
-    return virt;
-}
-int process_user_span(struct process *p, uint32_t a, int w, uint32_t *n)
+int process_user_span(struct process *p, user_addr_t a, int w, uint32_t *n)
 {
     exit(4);
 }
-int paging_user_translate(uint32_t *d, uint32_t a, int w, void **p)
+int paging_user_translate(uint32_t *d, user_addr_t a, int w, void **p)
 {
     exit(4);
 }

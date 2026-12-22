@@ -23,6 +23,8 @@
 
 #include <stdint.h>
 #include "include/kernel/sys.h"
+// The memory part ("Memory" below), first: other parts may use its types.
+#include <asm/page.h>
 
 #define ARCH_INLINE static inline __attribute__((always_inline))
 
@@ -88,6 +90,35 @@ ARCH_INLINE void arch_fpu_task_init(struct task *task);
 void arch_panic_registers(const struct interrupt_frame *frame, uint32_t cr2, uintptr_t panic_ebp);
 // The backtrace: the faulting address (or PANIC's), then the kernel stack's frame chain.
 void arch_backtrace(const struct interrupt_frame *frame, uintptr_t panic_ebp, uintptr_t panic_return);
+
+// Memory: <asm/page.h> defines these (included above, as their types come first). Any IF state,
+// any stack.
+//   uintptr_t virt_to_phys(const void *virt); void *phys_to_virt(uintptr_t phys);
+//     The physical address of the memory at a kernel pointer, and the kernel pointer to a
+//     physical address. A page the kernel allocates for a program is mapped at user address
+//     virt_to_phys(ptr): portable code keeps the kernel pointer and the user address apart, as on
+//     x86-64 they differ.
+//   int arch_is_user_addr(user_addr_t addr);
+//     1 when addr is below the top of the user part of the address space.
+//   ARCH_PHYS_LIMIT: the end of the physical memory the heap may use.
+//   KERNEL_STACK_VA(phys): the address the kernel uses for a kernel stack slot at phys.
+// User address spaces (arch_vm_t): one per task, sharing the kernel's mappings. Change one only
+// with IF=0, under kernel CR3, while it is not loaded.
+//   arch_vm_t *arch_vm_new(const arch_vm_t *kernel);
+//     A new one from the kernel's (kernel_paging_chunk), NULL when the heap is full.
+//   void arch_vm_free(arch_vm_t *vm);
+//     Frees what arch_vm_new and the mappings allocated, never the kernel's part.
+//   int arch_vm_map_range(arch_vm_t *vm, user_addr_t uaddr, uintptr_t phys, size_t count, int flags);
+//     Maps count pages from user address uaddr to physical address phys (both page-aligned) with
+//     flags (VM_USER, VM_WRITE, VM_EXEC; present is implied). All or nothing: 0, or -EINVARG
+//     (bad arguments, a range that wraps) or -ENOMEM and no translation has changed. Without
+//     VM_USER the pages are kernel-only (process_free revokes a program's access so).
+//   int arch_vm_user_translate(arch_vm_t *vm, user_addr_t uaddr, int write, uintptr_t *phys);
+//     The physical address behind uaddr in *phys when ring 3 may read it (write: and write it)
+//     at every level of the tables; else -EINVARG and *phys unchanged. Checks the tables only,
+//     not who owns the memory (process_user_span).
+//   void arch_vm_switch(arch_vm_t *vm);
+//     Loads vm (task_switch, task_page_task).
 
 #include <asm/arch.h>
 

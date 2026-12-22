@@ -14,6 +14,7 @@
 #include "../../include/rorthox/process.h"
 #include "string/string.h"
 #include "memory/heap/kheap.h"
+#include "memory/memory.h"
 #include "include/kernel/time/pit.h"
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
@@ -155,7 +156,7 @@ static struct command_argument *isr80h_copy_command_arguments(struct task *task,
             goto out;
         }
 
-        address = user_ptr_from_word((uint32_t)(uintptr_t)argument->next);
+        address = user_ptr_from_word(argument->user_next);
         argument->next = 0;
         if (count > 0)
         {
@@ -206,7 +207,9 @@ SYSCALL_DEFINE1(invoke_system_command, struct user_ptr, root)
 SYSCALL_DEFINE1(get_program_arguments, struct user_ptr, destination)
 {
     struct task *task = task_current();
-    struct process_arguments arguments = {0};
+    struct process_arguments arguments;
+    // Clears the padding too (after argc when user addresses are 64 bits): it is copied to the program.
+    memset(&arguments, 0, sizeof(arguments));
     process_get_arguments(task->process, &arguments.argc, &arguments.argv);
     int res = task_copy_to_user(task, destination, &arguments, sizeof(arguments));
     if (res < 0)

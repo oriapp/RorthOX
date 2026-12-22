@@ -8,6 +8,7 @@
 #include "include/kernel/sys.h"
 #include "include/kernel/assert.h"
 #include "memory/memmap.h"
+#include <asm/page.h>
 #include <stdbool.h>
 
 #define KHEAP_BLOCK_MASK ((uint64_t)RORTHOX_HEAP_BLOCK_SIZE - 1)

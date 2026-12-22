@@ -48,7 +48,7 @@ extern int host_open_files;
 // what a kill meets in a process that is ending.
 extern void (*host_fclose_hook)(void);
 
-// Every mapping paging_map_to() made since the last host_reset (not the unmappings), in order.
+// Every mapping paging_map_range() or host_map() made since the last host_reset (not the unmappings), in order.
 #define HOST_MAX_MAP_LOG 64
 struct host_map_record
 {
@@ -60,6 +60,8 @@ struct host_map_record
 };
 extern struct host_map_record host_map_log[HOST_MAX_MAP_LOG];
 extern int host_map_log_count;
+// Records a mapping of [phys, phys_end) at virt like paging_map_range, with a byte-exact end.
+int host_map(struct paging_4gb_chunk *directory, void *virt, void *phys, void *phys_end, int flags);
 
 // Problems found by the paging stand-ins (0 = none); host_paging_problem says which.
 extern int host_paging_problems;

@@ -9,7 +9,7 @@
 #include "task/process.h"
 #include "isr80h/syscall.h"
 #include "loader/formats/elfloader.h"
-extern int process_user_span(struct process *, uint32_t, int, uint32_t *) __attribute__((weak));
+extern int process_user_span(struct process *, user_addr_t, int, uint32_t *) __attribute__((weak));
 extern int task_copy_to_user(struct task *, struct user_ptr, const void *, uint32_t) __attribute__((weak));
 extern int task_copy_from_user(struct task *, void *, struct user_ptr, uint32_t) __attribute__((weak));
 unsigned int alarm(unsigned int);
@@ -27,7 +27,8 @@ static int one(int mode)
 {
     kalloc_init(); kalloc_set_alignment(4096); host_reset(); host_file_serve(blank, blank_size);
     struct process *p = host_load_caller();
-    p->arguments.argc = 17; p->arguments.argv = (void *)0x123456;
+    p->arguments.argc = 17;
+    p->arguments.argv = 0x123456;
     uint32_t *operand = process_malloc(p, 4);
     /* A readable but unowned target must remain untouched. */
     if (mode == 0)
@@ -50,7 +51,8 @@ static int one(int mode)
         unsigned char *mem=process_malloc(p,19); uint32_t a=(uint32_t)(unsigned long)mem;
         bad |= span(p,a+3,1,0,16); bad |= span(p,a+19,0,-EINVARG,0);
         bad |= span(p,a-1,0,-EINVARG,0);
-        process_free(p,mem); bad |= span(p,a,0,-EINVARG,0);
+        process_free(p, virt_to_phys(mem));
+        bad |= span(p, a, 0, -EINVARG, 0);
         bad |= span(p,(uint32_t)(unsigned long)p->stack,0,-EINVARG,0);
         bad |= span(p, (uint32_t)(unsigned long)p->elf_file->header, 0, -EINVARG, 0);
         for (unsigned int i = 0; i < p->elf_file->segment_count; i++)
@@ -81,15 +83,16 @@ static int one(int mode)
     p->allocations[10].ptr=(void *)(unsigned long)base; p->allocations[10].size=8192;
     paging_map(p->task->page_directory,(void *)(unsigned long)base,a,7);
     paging_map(p->task->page_directory,(void *)(unsigned long)(base+4096),b, mode==3 || mode==12?5:mode==4 || mode==13?2:7);
-    uint32_t target=base+4092;
+    user_addr_t target = base + 4092;
     if(mode==5) p->allocations[10].size=4096; /* second half unowned */
     if(mode==6) { p->allocations[10].size=4096; p->allocations[11].ptr=(void *)(unsigned long)(base+4096); p->allocations[11].size=4096; }
     if(mode==7) { p->allocations[10].size=4096; p->allocations[11].ptr=(void *)(unsigned long)(base+4097); p->allocations[11].size=4095; }
     if(mode==8)
     {
-        target=0xfffffffcU;
-        p->allocations[10].ptr=(void *)0xfffff000U; p->allocations[10].size=4096;
-        paging_map(p->task->page_directory,(void *)0xfffff000U,a,7);
+        target = (user_addr_t)-4; /* wraps at the top of a user address */
+        p->allocations[10].ptr = (void *)(target & ~(user_addr_t)4095);
+        p->allocations[10].size = 4096;
+        paging_map(p->task->page_directory, p->allocations[10].ptr, a, 7);
     }
     if(mode==14)
     {
@@ -117,7 +120,8 @@ static int one(int mode)
     host_snapshot_take(&after,msg,sizeof(msg));
     int good=mode==2 || mode==6 || mode==10;
     unsigned char expected[sizeof(struct process_arguments)];
-    struct process_arguments result={17,(void *)0x123456}; memcpy(expected,&result,sizeof(result));
+    struct process_arguments result = {17, 0x123456};
+    memcpy(expected, &result, sizeof(result));
     int bad = rc != (good ? 0 : -EFAULT) || host_snapshot_compare(&before, &after, msg, sizeof(msg));
     for(int i=0;i<4096;i++)
     {

@@ -203,7 +203,7 @@ static void free_nothing(struct process *p, void *ptr, const char *what)
 {
     uint32_t before = USED(p);
     int slots = slots_used(p), live = kalloc_live();
-    process_free(p, ptr);
+    process_free(p, virt_to_phys(ptr));
     if (USED(p) != before || slots_used(p) != slots || kalloc_live() != live)
     {
         FAIL("%s: usage %u -> %u, slots %d -> %d, live allocations %d -> %d", what, before, USED(p),
@@ -216,7 +216,7 @@ static void free_all(struct process *p, void *ptr, const char *what)
 {
     struct process_allocation *slot = slot_of(p, ptr);
     uint32_t before = USED(p), size = slot ? slot->size : 0;
-    process_free(p, ptr);
+    process_free(p, virt_to_phys(ptr));
     if (!slot || slot_of(p, ptr) || kalloc_is_live(ptr))
     {
         FAIL("%s: the allocation was not freed", what);
@@ -465,7 +465,7 @@ static void underflow_case(int used, int unused)
     caller->heap_used_bytes = used;
     panic_process = caller;
     panic_used = used;
-    process_free(caller, a);
+    process_free(caller, virt_to_phys(a));
     FAIL("freeing a page with %d bytes charged did not stop the kernel (heap_used_bytes is now %u)", used,
          USED(caller));
 }

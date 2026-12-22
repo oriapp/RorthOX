@@ -7,7 +7,8 @@
 # loading with every free heap block full of stale bytes, and checks that the backing came from
 # those blocks, is cleared to the page end, and that ownership stays exact; sizes of 0, sizes that
 # can't be rounded up and sizes too big for the heap are refused without a mapping, an entry or a
-# kept block.
+# kept block. It is built with a fake direct map, so the kernel's pointers and the program's
+# addresses differ: malloc, free, the copies, argv and every mapping must use the right one.
 #
 # QEMU part: programs/pagetest fills heap blocks with 0xA5, frees them and asks for less; first
 # fit must give back the same blocks (checked), and they must read as zero; syscalls still accept
@@ -28,9 +29,11 @@ QEMU_TIMEOUT="${QEMU_TIMEOUT:-180}"
 
 PROGRAM=programs/pagetest/build/pagetest.elf
 host_begin user-pages programs/blank/build/blank.elf
-host_check user-pages -rdynamic -Wl,--wrap=kzalloc -- \
+# A fake direct map, so kernel pointers differ from user addresses. kalloc's MAP_32BIT arena must lie
+# at or above 1 GiB (Linux puts it in [1, 2) GiB), else virt_to_phys wraps and process_user_address panics.
+host_check user-pages -rdynamic -Wl,--wrap=kzalloc -DARCH_TEST_DIRECT_MAP_OFFSET=0x3F000000UL -- \
     scripts/tests/host/user-pages.c scripts/tests/host/process-host.c scripts/tests/host/kalloc.c \
-    kernel/isr80h/process.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
+    kernel/isr80h/process.c kernel/isr80h/heap.c kernel/task/process.c kernel/task/task.c kernel/loader/formats/elfloader.c \
     kernel/string/string.c kernel/memory/memory.c -- programs/blank/build/blank.elf
 [ "${HOST_ONLY:-0}" = 0 ] || { host_end; exit 0; }
 

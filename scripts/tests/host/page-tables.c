@@ -78,7 +78,10 @@ struct elf32_phdr *elf_program_header(struct elf_file *file, int index)
 {
     return 0;
 }
-void *elf_phdr_phys_address(struct elf_file *file, struct elf32_phdr *phdr) { return 0; }
+void *elf_phdr_segment_address(struct elf_file *file, struct elf32_phdr *phdr)
+{
+    return 0;
+}
 int elf_load(const char *filename, struct elf_file **file_out) { return -EIO; }
 void elf_close(struct elf_file *file) {}
 struct task *task_new(struct process *process) { return 0; }
@@ -663,7 +666,7 @@ static void process_cases(void)
           (d[a >> 22] & U) && (d[(a + PAGE) >> 22] & U), "process_malloc: both pages user-writable identity, PDEs opened");
     uint32_t allowed[] = {a, a + PAGE, (uint32_t)(-1 - (int)(a >> 22)), (uint32_t)(-1 - (int)((a + PAGE) >> 22))};
     check(p && changed_entries(d, saved_a, allowed, 4) == 0, "process_malloc: nothing else changed");
-    process_free(&process, p);
+    process_free(&process, virt_to_phys(p));
     check(p && entry_is(pte(d, a), a | P | W) && entry_is(pte(d, a + PAGE), (a + PAGE) | P | W) &&
           !translates(d, a, 0) && !translates(d, a + PAGE, 0), "process_free: supervisor identity pages, no user translation");
     check(!kalloc_is_live(p) && kalloc_live() == base && kalloc_bad_frees() == 0, "process_free: backing freed");
@@ -707,11 +710,11 @@ static void process_cases(void)
         uint32_t keep_r = d[ra >> 22];
         d[ra >> 22] = keep_r & ~P;
         copy_directory(d, saved_a);
-        process_free(&process, r);
+        process_free(&process, virt_to_phys(r));
         check(kalloc_is_live(r) && process.allocations[0].ptr == r && changed_entries(d, saved_a, 0, 0) == 0,
               "process_free with a refused revocation keeps the page owned and its backing live");
         d[ra >> 22] = keep_r;
-        process_free(&process, r);
+        process_free(&process, virt_to_phys(r));
         check(!kalloc_is_live(r) && process.allocations[0].ptr == 0 && entry_is(pte(d, ra), ra | P | W) && !translates(d, ra, 0),
               "process_free then revokes and frees it");
     }

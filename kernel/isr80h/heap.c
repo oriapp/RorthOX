@@ -6,13 +6,14 @@
 
 SYSCALL_DEFINE1(malloc, size_t, size)
 {
-    return (intptr_t)process_malloc(task_current()->process, size);
+    void *ptr = process_malloc(task_current()->process, size);
+    return ptr ? (intptr_t)process_user_address(ptr) : 0;
 }
 
 SYSCALL_DEFINE1(free, struct user_ptr, address)
 {
-    // process_free only acts on an address equal to one of the process's allocations; it never
-    // reads through the user's word.
-    process_free(task_current()->process, (void*)address.addr);
+    // process_free only acts on an address equal to the user address of one of the process's
+    // allocations; it never reads through the user's word.
+    process_free(task_current()->process, address.addr);
     return 0;
 }

@@ -181,14 +181,14 @@ static int check_started(const char *what, const struct host_snapshot *before, s
         say("%s: the new process does not get the keyboard\n", what);
         return 1;
     }
-    if (child->arguments.argc != ARGS || !kalloc_is_live(child->arguments.argv))
+    if (child->arguments.argc != ARGS || !kalloc_is_live(phys_to_virt(child->arguments.argv)))
     {
         say("%s: argc is %d, expected %d\n", what, child->arguments.argc, ARGS);
         return 1;
     }
     for (int i = 0; i < ARGS; i++)
     {
-        char *arg = child->arguments.argv[i];
+        char *arg = phys_to_virt(((user_addr_t *)phys_to_virt(child->arguments.argv))[i]);
         if (!kalloc_is_live(arg) || arg == nodes[i]->argument || strncmp(arg, words[i], 100) != 0)
         {
             say("%s: argv[%d] is not a copy of \"%s\"\n", what, i, words[i]);

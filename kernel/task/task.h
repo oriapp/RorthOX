@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 #include "config.h"
-#include "memory/paging/paging.h"
+#include <asm/page.h> // arch_vm_t, user_addr_t
 #include "include/kernel/fpu.h"
 #include <asm/frame.h> // struct registers
 
@@ -42,7 +42,7 @@ struct task
     /*
     *   The page directory of the task
     */
-    struct paging_4gb_chunk *page_directory;
+    arch_vm_t *page_directory;
 
     /*
     *   The registers of the task when the task is not running
@@ -245,18 +245,18 @@ void task_current_save_state(struct interrupt_frame *frame);
 // An address in a program's memory. The kernel never dereferences it: it reaches the bytes only
 // through the checked copies below. A struct, so the compiler refuses to mix it up with a count
 // or a kernel pointer. It covers top-level syscall arguments; pointer fields inside copied ABI
-// structs (command_argument.next, process_arguments.argv) stay raw and are only zeroed, followed
-// through the copy functions, or written.
+// structs (command_argument.user_next, process_arguments.argv) are user_addr_t too and are only
+// zeroed, followed through the copy functions, or written.
 // No arithmetic helper on purpose: a caller that steps through a user structure needs one that
 // refuses to wrap.
 struct user_ptr
 {
-    uint32_t addr;
+    user_addr_t addr;
 };
-_Static_assert(sizeof(struct user_ptr) == 4, "a user pointer is one argument word");
-// Takes a uint32_t so that passing a pointer is a compile error; a raw pointer field
+_Static_assert(sizeof(struct user_ptr) == sizeof(uintptr_t), "a user pointer is one argument word");
+// Takes an integer so that passing a pointer is a compile error; a raw pointer field
 // is cast by its caller where it can be seen.
-static inline struct user_ptr user_ptr_from_word(uint32_t word)
+static inline struct user_ptr user_ptr_from_word(user_addr_t word)
 {
     return (struct user_ptr){ word };
 }
@@ -274,7 +274,6 @@ int task_copy_to_user(struct task *task, struct user_ptr destination, const void
 int task_validate_user_span(struct task *task, struct user_ptr address, uint32_t size, int write);
 int task_copy_path_from_user(struct task *task, struct user_ptr address, char *out, uint32_t size);
 int task_copy_string_from_user(struct task *task, struct user_ptr address, char *out, int max);
-void *task_virtual_address_to_physical(struct task *task, void *virtual_address);
 
 #ifdef __cplusplus
 }

@@ -10,6 +10,7 @@
 #include "environment.h"
 #include "memory/heap/kheap.h"
 #include "memory/paging/paging.h"
+#include "arch/arch.h"
 #include "kernel.h"
 #include "include/kernel/err.h"
 #include "include/kernel/errname.h"
@@ -228,6 +229,31 @@ static void process_uncharge_allocation(struct process *process, size_t size)
     process->heap_used_bytes -= charge;
 }
 
+user_addr_t process_user_address(const void *ptr)
+{
+    user_addr_t address = virt_to_phys(ptr);
+    // A kernel address given to a program would let it name kernel memory (x86-64: the direct map).
+    KASSERT(arch_is_user_addr(address));
+    return address;
+}
+
+// Maps the whole pages under the size bytes at kernel pointer ptr at user address address (with
+// the same offset in its page). All or nothing, like arch_vm_map_range. A different offset is
+// refused: mapping whole pages would then show the program kernel bytes next to ptr.
+static int process_map_pages(struct process *process, user_addr_t address, const void *ptr, uint32_t size, int flags)
+{
+    uintptr_t phys = virt_to_phys(ptr);
+    if ((address ^ phys) & (PAGING_PAGE_SIZE - 1))
+    {
+        return -EINVARG;
+    }
+
+    uintptr_t start = phys & ~(uintptr_t)(PAGING_PAGE_SIZE - 1);
+    size_t count = (size_t)(((uint64_t)(phys - start) + size + PAGING_PAGE_SIZE - 1) / PAGING_PAGE_SIZE);
+    return arch_vm_map_range(process->task->page_directory, address & ~(user_addr_t)(PAGING_PAGE_SIZE - 1), start,
+                             count, flags);
+}
+
 // User mappings are changed with IF=0, under kernel CR3, while the task directory is inactive.
 void *process_malloc(struct process *process, size_t size)
 {
@@ -253,8 +279,9 @@ void *process_malloc(struct process *process, size_t size)
     process_check_user_memory(ptr);
     // The heap never hands out the kernel's fixed area (kheap_init), so a user address equal to the
     // physical one is never in the program window, the user stack or the kernel stacks.
-    KASSERT((uintptr_t)ptr >= RORTHOX_KERNEL_TSS_STACK_TOP);
-    int res = paging_map_to(process->task->page_directory, ptr, ptr, paging_align_address((uint8_t *)ptr + size), PAGING_IS_WRITEABLE | PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL);
+    user_addr_t address = process_user_address(ptr);
+    KASSERT(address >= RORTHOX_KERNEL_TSS_STACK_TOP);
+    int res = process_map_pages(process, address, ptr, size, VM_USER | VM_WRITE);
     if (res < 0)
     {
         // Range mapping is atomic: no user mapping was published on failure.
@@ -281,18 +308,18 @@ _Static_assert(RORTHOX_HEAP_BLOCK_SIZE == PAGING_PAGE_SIZE,
 _Static_assert(USER_PROGRAM_STACK_SIZE % PAGING_PAGE_SIZE == 0,
     "user stack backing must contain whole pages");
 
-static int process_region_span(uint32_t address, uint32_t start, uint32_t size, uint32_t *available)
+static int process_region_span(user_addr_t address, user_addr_t start, uint32_t size, uint32_t *available)
 {
     if (address < start || address - start >= size)
     {
         return -EINVARG;
     }
 
-    *available = size - (address - start);
+    *available = size - (uint32_t)(address - start);
     return 0;
 }
 
-int process_user_span(struct process *process, uint32_t address, int write, uint32_t *available)
+int process_user_span(struct process *process, user_addr_t address, int write, uint32_t *available)
 {
     if (!process || !address || !available)
     {
@@ -308,8 +335,8 @@ int process_user_span(struct process *process, uint32_t address, int write, uint
     for (int i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)
     {
         struct process_allocation *allocation = &process->allocations[i];
-        if (allocation->ptr && process_region_span(address, (uint32_t)allocation->ptr,
-            allocation->size, available) == 0)
+        if (allocation->ptr && process_region_span(address, process_user_address(allocation->ptr),
+                                                   allocation->size, available) == 0)
         {
             return 0;
         }
@@ -337,40 +364,31 @@ int process_user_span(struct process *process, uint32_t address, int write, uint
     return -EINVARG;
 }
 
-static void process_allocation_unjoin(struct process *process, void *ptr)
+// The allocation whose user address is address, NULL if the process has none there. Matched
+// against each allocation's own user address: the user's value is never turned into a pointer.
+static struct process_allocation *process_get_allocation_by_addr(struct process *process, user_addr_t address)
 {
     for (int i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)
     {
-        if (process->allocations[i].ptr == ptr)
+        struct process_allocation *allocation = &process->allocations[i];
+        if (allocation->ptr && process_user_address(allocation->ptr) == address)
         {
-            process->allocations[i].ptr = 0x00;
-            process->allocations[i].size = 0;
-        }
-    }
-}
-
-static struct process_allocation *process_get_allocation_by_addr(struct process *process, void *addr)
-{
-    for (int i = 0; i < RORTHOX_MAX_PROGRAM_ALLOCATIONS; i++)
-    {
-        if (process->allocations[i].ptr == addr)
-        {
-            return &process->allocations[i];
+            return allocation;
         }
     }
 
     return 0;
 }
 
-void process_free(struct process *process, void *ptr)
+void process_free(struct process *process, user_addr_t address)
 {
-    if (!process || !ptr)
+    if (!process || !address)
     {
         return;
     }
 
     // Revoke user access before removing ownership or reusing the backing blocks.
-    struct process_allocation *allocation = process_get_allocation_by_addr(process, ptr);
+    struct process_allocation *allocation = process_get_allocation_by_addr(process, address);
     if (!allocation)
     {
         // Oops its not our pointer
@@ -379,18 +397,18 @@ void process_free(struct process *process, void *ptr)
 
     // The map in process_malloc made every table of the range private, so the revocation needs
     // no allocation and can only fail on a corrupted directory.
-    void *end = paging_align_address((uint8_t *)allocation->ptr + allocation->size);
-    KASSERT(paging_range_is_private(process->task->page_directory, allocation->ptr, end));
-    int res = paging_map_to(process->task->page_directory, allocation->ptr, allocation->ptr, end, PAGING_IS_PRESENT | PAGING_IS_WRITEABLE);
+    void *ptr = allocation->ptr;
+    KASSERT(paging_range_is_private(process->task->page_directory, (void *)address,
+                                    (void *)(address + process_allocation_charge(allocation->size))));
+    int res = process_map_pages(process, address, ptr, allocation->size, VM_WRITE);
     if (res < 0)
     {
         return;
     }
 
     process_uncharge_allocation(process, allocation->size);
-
-    // Unjoin the allocation
-    process_allocation_unjoin(process, ptr);
+    allocation->ptr = 0x00;
+    allocation->size = 0;
 
     // We can now free the memory
     kfree(ptr);
@@ -403,7 +421,7 @@ static int process_terminate_allocation(struct process *process)
     {
         if (process->allocations[i].ptr)
         {
-            process_free(process, process->allocations[i].ptr); // or kfree?
+            process_free(process, process_user_address(process->allocations[i].ptr));
         }
     }
 
@@ -706,7 +724,7 @@ int process_kill(struct process *process, int killer_pid)
     return 0;
 }
 
-void process_get_arguments(struct process *process, int *argc, char ***argv)
+void process_get_arguments(struct process *process, int *argc, user_addr_t *argv)
 {
     *argc = process->arguments.argc;
     *argv = process->arguments.argv;
@@ -752,7 +770,7 @@ int process_inject_arguments(struct process *process, struct command_argument *r
         goto out;
     }
 
-    char **argv = process_malloc(process, sizeof(const char*) * argc);
+    user_addr_t *argv = process_malloc(process, sizeof(user_addr_t) * argc);
     if (!argv)
     {
         res = -ENOMEM;
@@ -769,13 +787,13 @@ int process_inject_arguments(struct process *process, struct command_argument *r
         }
 
         strncpy(argument_str, current->argument, sizeof(current->argument));
-        argv[i] = argument_str;
+        argv[i] = process_user_address(argument_str);
         current = current->next;
         i++;
     }
 
     process->arguments.argc = argc;
-    process->arguments.argv = argv;
+    process->arguments.argv = process_user_address(argv);
     goto out;
 
 out_free:
@@ -783,7 +801,7 @@ out_free:
     {
         process_free(process, argv[--i]);
     }
-    process_free(process, argv);
+    process_free(process, process_user_address(argv));
 out:
     return res;
 }
@@ -871,7 +889,7 @@ static int process_load_data(const char *filename, struct process *process, int 
 static int process_map_binary(struct process *process)
 {
     process_check_user_memory(process->ptr);
-    return paging_map_to(process->task->page_directory, (void*) RORTHOX_PROGRAM_VIRTUAL_ADDRESS, process->ptr, paging_align_address((uint8_t *)process->ptr + process->size), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
+    return process_map_pages(process, RORTHOX_PROGRAM_VIRTUAL_ADDRESS, process->ptr, process->size, VM_USER | VM_WRITE | VM_EXEC);
 }
 
 static int process_map_elf(struct process *process)
@@ -888,14 +906,18 @@ static int process_map_elf(struct process *process)
         {
             continue;
         }
-        void *phdr_phys_address = elf_phdr_phys_address(elf_file, phdr);
+        void *segment = elf_phdr_segment_address(elf_file, phdr);
         process_check_user_memory(elf_file->segment_memory[i]);
-        int flags = PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL;
+        int flags = VM_USER;
         if (phdr->p_flags & PF_W)
         {
-            flags |= PAGING_IS_WRITEABLE;
+            flags |= VM_WRITE;
         }
-        res = paging_map_to(process->task->page_directory, paging_align_to_lower_page((void*)phdr->p_vaddr), paging_align_to_lower_page(phdr_phys_address), paging_align_address((uint8_t *)phdr_phys_address + phdr->p_memsz), flags);
+        if (phdr->p_flags & PF_X)
+        {
+            flags |= VM_EXEC;
+        }
+        res = process_map_pages(process, phdr->p_vaddr, segment, phdr->p_memsz, flags);
         if (res < 0)
         {
             break;
@@ -930,8 +952,8 @@ int process_map_memory(struct process *process)
 
     // Finally map the stack
     process_check_user_memory(process->stack);
-    KASSERT((uintptr_t)process->stack >= RORTHOX_KERNEL_TSS_STACK_TOP);
-    res = paging_map_to(process->task->page_directory, (void*)RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, paging_align_address((uint8_t *)process->stack + USER_PROGRAM_STACK_SIZE), PAGING_IS_PRESENT | PAGING_ACCESS_FROM_ALL | PAGING_IS_WRITEABLE);
+    KASSERT(virt_to_phys(process->stack) >= RORTHOX_KERNEL_TSS_STACK_TOP);
+    res = process_map_pages(process, RORTHOX_PROGRAM_VIRTUAL_STACK_ADDRESS_END, process->stack, USER_PROGRAM_STACK_SIZE, VM_USER | VM_WRITE);
 
 out:
     return res;

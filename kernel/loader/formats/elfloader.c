@@ -45,7 +45,7 @@ static struct elf32_phdr *elf_file_phdrs(struct elf_file *file)
     return (struct elf32_phdr *)((uint8_t *)file->elf_memory + header->e_phoff);
 }
 
-void *elf_phdr_phys_address(struct elf_file *file, struct elf32_phdr *phdr)
+void *elf_phdr_segment_address(struct elf_file *file, struct elf32_phdr *phdr)
 {
     unsigned int index = phdr - elf_program_headers(file);
     return (uint8_t *)file->segment_memory[index] + (phdr->p_vaddr & (PAGING_PAGE_SIZE - 1));

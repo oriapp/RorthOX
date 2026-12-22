@@ -40,9 +40,9 @@
 // A handler that returns must return on the task that entered: frame belongs to that task.
 //
 // Arguments: a user pointer arrives as struct user_ptr (task.h). That covers top-level syscall
-// arguments only; pointer fields inside copied ABI structs (command_argument.next,
-// process_arguments.argv) stay raw and are only zeroed, followed through the copy functions, or
-// written. A range check on a signed argument casts it to unsigned first, as in
+// arguments only; pointer fields inside copied ABI structs (command_argument.user_next,
+// process_arguments.argv) are user_addr_t and are only zeroed, followed through the copy
+// functions, or written. A range check on a signed argument casts it to unsigned first, as in
 // (uint32_t)mode > RORTHOX_FILE_APPEND, so a negative value is refused by the same check.
 
 // The number and the arguments of one syscall, as syscall_dispatch() hands them to an entry.

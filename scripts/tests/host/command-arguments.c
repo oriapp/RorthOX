@@ -71,7 +71,7 @@ static int command_case(int mode)
         list[RORTHOX_MAX_COMMAND_ARGUMENTS-1].next=(void *)(unsigned long)forbidden;
     }
     if(mode==12) /* Owned readable nodes need no W permission. */
-        paging_map_to(caller->task->page_directory,list,list,(char *)list+(RORTHOX_MAX_COMMAND_ARGUMENTS+1)*sizeof(*list),5);
+        host_map(caller->task->page_directory, list, list, (char *)list + (RORTHOX_MAX_COMMAND_ARGUMENTS + 1) * sizeof(*list), 5);
     if(mode==13) {static struct process foreign;process_switch(&foreign);}
     if(mode==14) {memset(list[1].argument,'x',sizeof(list[1].argument));list[1].argument[sizeof(list[1].argument)-1]=0;}
     if(mode==16) list[RORTHOX_MAX_COMMAND_ARGUMENTS-1].next=&list[RORTHOX_MAX_COMMAND_ARGUMENTS];
@@ -101,7 +101,7 @@ static int command_case(int mode)
             bad |= child->arguments.argc!=count;
             for(int i=0;i<child->arguments.argc && i<count;i++)
             {
-                char *a=child->arguments.argv[i];
+                char *a = phys_to_virt(((user_addr_t *)phys_to_virt(child->arguments.argv))[i]);
                 bad |= !kalloc_is_live(a) || strncmp(a,saved[i].argument,sizeof(saved[i].argument));
             }
         }

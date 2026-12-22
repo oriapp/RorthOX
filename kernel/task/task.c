@@ -180,7 +180,7 @@ void task_discard(struct task *task)
 
     if (task->page_directory)
     {
-        paging_free_4gb(task->page_directory);
+        arch_vm_free(task->page_directory);
     }
 
     // Finally free the task data
@@ -456,7 +456,7 @@ uint32_t task_kernel_stack_top(const struct task *task)
 {
     // process_load_for_slot_with_arguments checks the id before task_new.
     KASSERT(task->process->id < RORTHOX_MAX_PROCESSES);
-    return RORTHOX_KERNEL_TSS_STACK_TOP - (uint32_t)task->process->id * TASK_KERNEL_STACK_SIZE;
+    return KERNEL_STACK_VA(RORTHOX_KERNEL_TSS_STACK_TOP - (uint32_t)task->process->id * TASK_KERNEL_STACK_SIZE);
 }
 
 // Every way back to ring 3 comes through here (task_page for the same task), with IF=0 and
@@ -486,7 +486,7 @@ int task_switch(struct task *task)
     // The task's next entry from ring 3 starts at the top of its own slot. Whatever runs now, on
     // the caller's stack, leaves through iret or returns before that.
     arch_set_kernel_stack(task_kernel_stack_top(task));
-    paging_switch(task->page_directory);
+    arch_vm_switch(task->page_directory);
     return 0;
 }
 
@@ -516,15 +516,19 @@ void task_enter_user(struct task *task)
     arch_task_return(task);
 }
 
-static int task_user_fragment(struct task *task, uint32_t address, uint32_t remaining,
-    int write, void **physical, uint32_t *size)
+// The bytes at a user address as the kernel reaches them (*kernel), and how many of the remaining
+// ones go on there: up to the end of the owned region and of the page.
+static int task_user_fragment(struct task *task, user_addr_t address, uint32_t remaining,
+                              int write, void **kernel, uint32_t *size)
 {
     uint32_t available = 0;
+    uintptr_t physical = 0;
     if (process_user_span(task->process, address, write, &available) < 0 ||
-        paging_user_translate(task->page_directory->directory_entry, address, write, physical) < 0)
+        arch_vm_user_translate(task->page_directory, address, write, &physical) < 0)
     {
         return -EFAULT;
     }
+    *kernel = phys_to_virt(physical);
 
     uint32_t page_remaining = PAGING_PAGE_SIZE - (address & (PAGING_PAGE_SIZE - 1));
     *size = remaining;
@@ -540,13 +544,13 @@ static int task_user_fragment(struct task *task, uint32_t address, uint32_t rema
 }
 
 // Kernel CR3 and IF=0 keep ownership and mappings stable across both passes.
-static int task_copy_user(struct task *task, uint32_t address, void *buffer, uint32_t size, int write)
+static int task_copy_user(struct task *task, user_addr_t address, void *buffer, uint32_t size, int write)
 {
     if (!task || !task->process || !task->page_directory || !buffer || !size)
     {
         return -EINVARG;
     }
-    if (!address || size - 1 > UINT32_MAX - address)
+    if (!address || size - 1 > UINTPTR_MAX - address)
     {
         return -EFAULT;
     }
@@ -555,13 +559,13 @@ static int task_copy_user(struct task *task, uint32_t address, void *buffer, uin
     for (int copy = 0; copy < 2; copy++)
     {
         uint32_t remaining = size;
-        uint32_t current = address;
+        user_addr_t current = address;
         char *position = buffer;
         while (remaining)
         {
-            void *physical = 0;
+            void *kernel = 0;
             uint32_t fragment = 0;
-            int res = task_user_fragment(task, current, remaining, write, &physical, &fragment);
+            int res = task_user_fragment(task, current, remaining, write, &kernel, &fragment);
             if (res < 0)
             {
                 return res;
@@ -570,11 +574,11 @@ static int task_copy_user(struct task *task, uint32_t address, void *buffer, uin
             {
                 if (write)
                 {
-                    memcpy(physical, position, fragment);
+                    memcpy(kernel, position, fragment);
                 }
                 else
                 {
-                    memcpy(position, physical, fragment);
+                    memcpy(position, kernel, fragment);
                 }
             }
             remaining -= fragment;
@@ -592,12 +596,12 @@ static int task_copy_user(struct task *task, uint32_t address, void *buffer, uin
 // Validate the whole request, looking up ownership once per region.
 int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t size, int write)
 {
-    uint32_t address = user.addr;
+    user_addr_t address = user.addr;
     if (!task || !task->process || !task->page_directory || !size)
     {
         return -EINVARG;
     }
-    if (!address || size - 1 > UINT32_MAX - address)
+    if (!address || size - 1 > UINTPTR_MAX - address)
     {
         return -EFAULT;
     }
@@ -615,8 +619,8 @@ int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t si
         }
         while (available)
         {
-            void *physical = 0;
-            if (paging_user_translate(task->page_directory->directory_entry, address, write, &physical) < 0)
+            uintptr_t physical = 0;
+            if (arch_vm_user_translate(task->page_directory, address, write, &physical) < 0)
             {
                 return -EFAULT;
             }
@@ -639,7 +643,7 @@ int task_validate_user_span(struct task *task, struct user_ptr user, uint32_t si
 // Unlike the print-string helper, a path must fit including its terminating NUL.
 int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out, uint32_t size)
 {
-    uint32_t address = user.addr;
+    user_addr_t address = user.addr;
     if (!task || !task->process || !task->page_directory || !out || !size)
     {
         return -EINVARG;
@@ -653,15 +657,15 @@ int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out,
 
     while (size)
     {
-        void *physical = 0;
+        void *kernel = 0;
         uint32_t fragment = 0;
-        int res = task_user_fragment(task, address, size, 0, &physical, &fragment);
+        int res = task_user_fragment(task, address, size, 0, &kernel, &fragment);
         if (res < 0)
         {
             *start = 0;
             return res;
         }
-        const char *in = physical;
+        const char *in = kernel;
         for (uint32_t i = 0; i < fragment; i++)
         {
             out[i] = in[i];
@@ -671,7 +675,7 @@ int task_copy_path_from_user(struct task *task, struct user_ptr user, char *out,
             }
         }
         size -= fragment;
-        if (fragment > UINT32_MAX - address)
+        if (fragment > UINTPTR_MAX - address)
         {
             *start = 0;
             return -EFAULT;
@@ -698,7 +702,7 @@ int task_copy_to_user(struct task *task, struct user_ptr destination, const void
 // A string longer than max - 1 is cut and still terminated.
 int task_copy_string_from_user(struct task *task, struct user_ptr user, char *out, int max)
 {
-    uint32_t address = user.addr;
+    user_addr_t address = user.addr;
     if (!task || !task->process || !task->page_directory || !out || max <= 0)
     {
         return -EINVARG;
@@ -713,16 +717,16 @@ int task_copy_string_from_user(struct task *task, struct user_ptr user, char *ou
     uint32_t remaining = (uint32_t)max - 1;
     while (remaining)
     {
-        void *physical = 0;
+        void *kernel = 0;
         uint32_t fragment = 0;
-        int res = task_user_fragment(task, address, remaining, 0, &physical, &fragment);
+        int res = task_user_fragment(task, address, remaining, 0, &kernel, &fragment);
         if (res < 0)
         {
             *start = 0;
             return res;
         }
 
-        const char *in = physical;
+        const char *in = kernel;
         for (uint32_t i = 0; i < fragment; i++)
         {
             out[i] = in[i];
@@ -732,7 +736,7 @@ int task_copy_string_from_user(struct task *task, struct user_ptr user, char *ou
             }
         }
 
-        if (fragment > UINT32_MAX - address)
+        if (fragment > UINTPTR_MAX - address)
         {
             *start = 0;
             return -EFAULT;
@@ -774,7 +778,7 @@ int task_page(void)
 int task_page_task(struct task *task)
 {
     arch_user_segments();
-    paging_switch(task->page_directory);
+    arch_vm_switch(task->page_directory);
     return 0;
 }
 
@@ -812,7 +816,7 @@ int task_init(struct task *task, struct process *process)
     // Keep kernel storage supervisor-writable, including entry and return stacks: the kernel's
     // tables are shared. Only owned user pages are overlaid, in private copies of the tables they
     // fall in, under kernel CR3 before task CR3 reload.
-    task->page_directory = paging_new_directory(kernel_paging_chunk());
+    task->page_directory = arch_vm_new(kernel_paging_chunk());
     if (!task->page_directory)
     {
         return -EIO;
@@ -830,10 +834,4 @@ int task_init(struct task *task, struct process *process)
     task->wake_tick = 0;
 
     return 0;
-}
-
-// Unchecked translation: use checked copies for user pointers, not this helper.
-void *task_virtual_address_to_physical(struct task *task, void *virtual_address)
-{
-    return paging_get_physical_address(task->page_directory->directory_entry, virtual_address);
 }

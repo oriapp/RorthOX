@@ -57,7 +57,7 @@ uint32_t host_read_bytes;
 
 void host_file_size(uint32_t size) { advertised_size = size; }
 
-// One mapping made with paging_map_to(): the live allocations it covered at the time.
+// One mapping made with host_map() or paging_map_range(): the live allocations it covered at the time.
 struct mapping
 {
     struct paging_4gb_chunk *directory;
@@ -100,6 +100,9 @@ void host_reset(void)
     host_switch_count = 0;
     host_task_return_armed = 0;
     host_task_return_regs = 0;
+    // Whole pages like the kernel heap: process_map_pages refuses a buffer whose offset in its page
+    // differs from the user address's.
+    kalloc_set_alignment(PAGING_PAGE_SIZE);
 }
 
 static void problem(const char *text)
@@ -291,11 +294,11 @@ void paging_switch(struct paging_4gb_chunk *directory)
     host_switch_count++;
 }
 
-int paging_map_to(struct paging_4gb_chunk *directory, void *virt, void *phys, void *phys_end, int flags)
+int host_map(struct paging_4gb_chunk *directory, void *virt, void *phys, void *phys_end, int flags)
 {
     if (!known_directory(directory))
     {
-        problem("paging_map_to() on a page directory that is not live");
+        problem("paging_map_range() on a page directory that is not live");
         return -EINVARG;
     }
     if (flags == (PAGING_IS_PRESENT | PAGING_IS_WRITEABLE) && virt == phys)
@@ -330,7 +333,7 @@ int paging_map_to(struct paging_4gb_chunk *directory, void *virt, void *phys, vo
     }
     if (mapping_count == MAX_MAPPINGS)
     {
-        printf("paging_map_to: too many mappings\n");
+        printf("host_map: too many mappings\n");
         exit(2);
     }
     if (host_map_log_count < HOST_MAX_MAP_LOG)
@@ -350,13 +353,20 @@ int paging_map_to(struct paging_4gb_chunk *directory, void *virt, void *phys, vo
     m->size = (char *)phys_end - (char *)phys;
     m->flags = flags;
     // Remember the live allocations the mapped range touches.
-    m->base_count = kalloc_live_overlapping(phys, phys_end, m->bases, MAX_BASES);
+    // phys is a physical address: the allocations are where the kernel sees it.
+    m->base_count = kalloc_live_overlapping(phys_to_virt((uintptr_t)phys), phys_to_virt((uintptr_t)phys_end), m->bases, MAX_BASES);
     return 0;
+}
+
+// What arch_vm_map_range calls.
+int paging_map_range(struct paging_4gb_chunk *directory, void *virt, void *phys, int count, int flags)
+{
+    return host_map(directory, virt, phys, (char *)phys + (long)count * PAGING_PAGE_SIZE, flags);
 }
 
 int paging_map(struct paging_4gb_chunk *directory, void *virt, void *phys, int flags)
 {
-    return paging_map_to(directory, virt, phys, (char *)phys + PAGING_PAGE_SIZE, flags);
+    return host_map(directory, virt, phys, (char *)phys + PAGING_PAGE_SIZE, flags);
 }
 
 // Tables are not modelled: every live directory counts as having its own.
@@ -366,8 +376,10 @@ bool paging_range_is_private(struct paging_4gb_chunk *chunk, void *virt, void *e
 }
 
 int paging_set(uint32_t *directory, void *virt, uint32_t val) { return 0; }
-uint32_t paging_get(uint32_t *directory, void *virt) { return 0; }
-void *paging_get_physical_address(uint32_t *directory, void *virt) { return virt; }
+uint32_t paging_get(uint32_t *directory, void *virt)
+{
+    return 0;
+}
 
 void *paging_align_address(void *ptr)
 {
@@ -381,7 +393,7 @@ void *paging_align_to_lower_page(void *addr)
 }
 
 int host_translate_calls;
-int paging_user_translate(uint32_t *directory, uint32_t address, int write, void **out)
+int paging_user_translate(uint32_t *directory, user_addr_t address, int write, void **out)
 {
     host_translate_calls++;
     int flags = PAGING_IS_PRESENT | PAGING_IS_WRITEABLE;
